@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#1B1A17</color>
+    <!-- The page background of src/styles.css, seen behind the system bars and before the page loads. -->
+    <color name="page">#F8F7F3</color>
+</resources>

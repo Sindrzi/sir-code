@@ -1,0 +1,15 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "sir-code-probe",
+  "main": "worker.ts",
+  "compatibility_date": "2026-09-29",
+  // The second flag lets the probe reach its own public address, so that its
+  // requests count as requests to the outside.
+  "compatibility_flags": ["nodejs_als", "global_fetch_strictly_public"],
+  "durable_objects": { "bindings": [{ "name": "PROBE", "class_name": "Probe" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Probe"] }],
+  // run.mjs gives every deploy a mark of its own, so that its code differs.
+  "define": { "BUILD": "\"\"" },
+  // CPU figures come from the account's analytics, so the logs stay off.
+  "observability": { "enabled": false }
+}

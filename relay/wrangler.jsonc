@@ -1,0 +1,14 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "sir-code-relay",
+  "main": "worker.ts",
+  "compatibility_date": "2026-09-29",
+  "compatibility_flags": ["nodejs_compat"],
+  "durable_objects": { "bindings": [{ "name": "RELAY", "class_name": "Relay" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Relay"] }],
+  // The ids of the computers this relay serves, separated by spaces. While it
+  // is empty the relay refuses everybody.
+  "vars": { "COMPUTERS": "" },
+  // Logs would keep the addresses of phones.
+  "observability": { "enabled": false }
+}

@@ -1,0 +1,295 @@
+// The prompt queue for one chat: follow-up messages waiting for the current
+// reply to finish. The app edits it in the Queued panel and the agent edits the
+// same rows through its tools, so both see one ordered list. Rows are kept in
+// D1 (not only in the browser) so a queued prompt survives a reload and can be
+// managed while the chat is open in another window.
+
+import { MAX_MESSAGE_CHARS } from '../shared/config'
+import type { InputImage } from '../shared/types'
+import { id, now } from './db'
+import type { ToolOutcome } from './tools'
+
+export type QueuedPrompt = {
+  id: string
+  content: string
+  images?: InputImage[]
+  /** Sent in this mode; without it, in the one the chat has then. */
+  approvals?: 'ask'
+  createdAt: number
+}
+
+type QueueRow = {
+  id: string
+  content: string
+  images: string
+  approvals: string
+  position: number
+  created_at: number
+}
+
+export const isQueueImage = (value: unknown): value is InputImage => {
+  if (!value || typeof value !== 'object') return false
+  const { name, dataUrl } = value as Record<string, unknown>
+  return typeof name === 'string' && typeof dataUrl === 'string' && /^data:image\/(png|jpe?g|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(dataUrl)
+}
+
+const imagesOf = (raw: string): InputImage[] => {
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    return Array.isArray(parsed) ? parsed.filter(isQueueImage) : []
+  } catch {
+    return []
+  }
+}
+
+const map = (row: QueueRow): QueuedPrompt => ({
+  id: row.id,
+  content: row.content,
+  ...(imagesOf(row.images).length ? { images: imagesOf(row.images) } : {}),
+  ...(row.approvals === 'ask' ? { approvals: 'ask' as const } : {}),
+  createdAt: Number(row.created_at),
+})
+
+/** The queue in display order: top is the next prompt to send. */
+export async function listPromptQueue(db: D1Database, owner: string, conversationId: string): Promise<QueuedPrompt[]> {
+  const rows = await db
+    .prepare(`SELECT id, content, images, approvals, position, created_at FROM prompt_queue WHERE owner_sub = ? AND conversation_id = ? ORDER BY position ASC, created_at ASC, rowid ASC`)
+    .bind(owner, conversationId)
+    .all<QueueRow>()
+  return (rows.results ?? []).map(map)
+}
+
+/** Rewrites 1..n positions after a removal or reorder, so ordering is stable. */
+async function reindex(db: D1Database, owner: string, conversationId: string): Promise<QueuedPrompt[]> {
+  const items = await listPromptQueue(db, owner, conversationId)
+  if (items.length) {
+    await db.batch(
+      items.map((item, at) =>
+        db.prepare(`UPDATE prompt_queue SET position = ? WHERE owner_sub = ? AND id = ?`).bind(at + 1, owner, item.id),
+      ),
+    )
+  }
+  return items
+}
+
+const clean = (value: unknown): string => (typeof value === 'string' ? value.replace(/\r\n?/g, '\n').trim() : '')
+
+/**
+ * Adds a prompt. Without a position it goes to the end; with one it is
+ * inserted there (1 is the front). Returns the whole queue after the change.
+ */
+export async function addPromptToQueue(
+  db: D1Database,
+  owner: string,
+  conversationId: string,
+  content: string,
+  images: InputImage[] = [],
+  position?: number,
+  asks = false,
+  /** Chosen by the app, so adding again after a lost answer adds nothing. */
+  rowId: string = id(),
+): Promise<QueuedPrompt[]> {
+  const text = clean(content)
+  if (!text) throw new Error('The queued prompt cannot be empty.')
+  if (text.length > MAX_MESSAGE_CHARS) throw new Error(`Queued prompts can be up to ${MAX_MESSAGE_CHARS.toLocaleString()} characters.`)
+  const items = await listPromptQueue(db, owner, conversationId)
+  const known = items.some((item) => item.id === rowId) || (await db.prepare(`SELECT 1 FROM messages WHERE owner_sub = ? AND conversation_id = ? AND client_id = ?`).bind(owner, conversationId, rowId).first())
+  if (known) return items
+  const at = position === undefined ? items.length + 1 : Math.max(1, Math.min(items.length + 1, Math.trunc(position) || 1))
+  const statements = [
+    db
+      .prepare(`UPDATE prompt_queue SET position = position + 1 WHERE owner_sub = ? AND conversation_id = ? AND position >= ?`)
+      .bind(owner, conversationId, at),
+    db
+      .prepare(`INSERT INTO prompt_queue (id, owner_sub, conversation_id, content, images, approvals, position, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(rowId, owner, conversationId, text, JSON.stringify(images), asks ? 'ask' : '', at, now()),
+    // A pause belongs to the queue it held, not to a new one.
+    ...(items.length ? [] : [resumeQueue(db, owner, conversationId)]),
+  ]
+  await db.batch(statements)
+  return reindex(db, owner, conversationId)
+}
+
+/** Holds a queue that has something in it, for every window and device. */
+export const pauseQueue = (db: D1Database, owner: string, conversationId: string) =>
+  db
+    .prepare(`UPDATE conversations SET queue_paused = 1 WHERE owner_sub = ? AND id = ? AND EXISTS (SELECT 1 FROM prompt_queue WHERE owner_sub = ? AND conversation_id = ?)`)
+    .bind(owner, conversationId, owner, conversationId)
+    .run()
+
+export const resumeQueue = (db: D1Database, owner: string, conversationId: string): D1PreparedStatement =>
+  db.prepare(`UPDATE conversations SET queue_paused = 0 WHERE owner_sub = ? AND id = ?`).bind(owner, conversationId)
+
+export const isQueuePaused = async (db: D1Database, owner: string, conversationId: string): Promise<boolean> =>
+  Boolean((await db.prepare(`SELECT queue_paused FROM conversations WHERE owner_sub = ? AND id = ?`).bind(owner, conversationId).first<{ queue_paused: number }>())?.queue_paused)
+
+/** Part of the write that saves a message: the queued one with its id leaves the queue at the same moment. */
+export const takeFromQueue = (db: D1Database, owner: string, conversationId: string, rowId: string): D1PreparedStatement =>
+  db.prepare(`DELETE FROM prompt_queue WHERE owner_sub = ? AND conversation_id = ? AND id = ?`).bind(owner, conversationId, rowId)
+
+export async function editPromptInQueue(
+  db: D1Database,
+  owner: string,
+  conversationId: string,
+  itemId: string,
+  content: string,
+  asks = false,
+): Promise<QueuedPrompt[] | null> {
+  const text = clean(content)
+  if (!text) throw new Error('The queued prompt cannot be empty.')
+  if (text.length > MAX_MESSAGE_CHARS) throw new Error(`Queued prompts can be up to ${MAX_MESSAGE_CHARS.toLocaleString()} characters.`)
+  const result = await db
+    .prepare(`UPDATE prompt_queue SET content = ?, approvals = CASE WHEN ? THEN 'ask' ELSE approvals END WHERE owner_sub = ? AND conversation_id = ? AND id = ?`)
+    .bind(text, asks ? 1 : 0, owner, conversationId, itemId)
+    .run()
+  if (!result.meta.changes) return null
+  return listPromptQueue(db, owner, conversationId)
+}
+
+export async function removePromptFromQueue(
+  db: D1Database,
+  owner: string,
+  conversationId: string,
+  itemId: string,
+): Promise<QueuedPrompt[] | null> {
+  const result = await db
+    .prepare(`DELETE FROM prompt_queue WHERE owner_sub = ? AND conversation_id = ? AND id = ?`)
+    .bind(owner, conversationId, itemId)
+    .run()
+  if (!result.meta.changes) return null
+  return reindex(db, owner, conversationId)
+}
+
+/** Moves one prompt to a 1-based position, keeping every other item in order. */
+export async function movePromptInQueue(
+  db: D1Database,
+  owner: string,
+  conversationId: string,
+  itemId: string,
+  position: number,
+): Promise<QueuedPrompt[] | null> {
+  const items = await listPromptQueue(db, owner, conversationId)
+  const from = items.findIndex((item) => item.id === itemId)
+  if (from < 0) return null
+  const [item] = items.splice(from, 1)
+  const at = Math.max(0, Math.min(items.length, Math.trunc(position) - 1 || 0))
+  items.splice(at, 0, item)
+  await db.batch(
+    items.map((entry, index) =>
+      db.prepare(`UPDATE prompt_queue SET position = ? WHERE owner_sub = ? AND id = ?`).bind(index + 1, owner, entry.id),
+    ),
+  )
+  return listPromptQueue(db, owner, conversationId)
+}
+
+/** Applies an explicit order, e.g. after dragging rows in the app. */
+export async function reorderPromptQueue(
+  db: D1Database,
+  owner: string,
+  conversationId: string,
+  ids: string[],
+): Promise<QueuedPrompt[]> {
+  const items = await listPromptQueue(db, owner, conversationId)
+  const byId = new Map(items.map((item) => [item.id, item]))
+  const ordered = ids.map((value) => byId.get(value)).filter((item): item is QueuedPrompt => Boolean(item))
+  for (const item of items) if (!ids.includes(item.id)) ordered.push(item)
+  if (ordered.length) {
+    await db.batch(
+      ordered.map((entry, index) =>
+        db.prepare(`UPDATE prompt_queue SET position = ? WHERE owner_sub = ? AND id = ?`).bind(index + 1, owner, entry.id),
+      ),
+    )
+  }
+  return listPromptQueue(db, owner, conversationId)
+}
+
+export async function clearPromptQueue(db: D1Database, owner: string, conversationId: string): Promise<void> {
+  await db.prepare(`DELETE FROM prompt_queue WHERE owner_sub = ? AND conversation_id = ?`).bind(owner, conversationId).run()
+}
+
+// ---------------------------------------------------------------------------
+// Agent tools
+
+const QUEUE_TOOLS = new Set([
+  'list_prompt_queue',
+  'add_prompt_to_queue',
+  'update_queued_prompt',
+  'remove_queued_prompt',
+])
+
+const clipped = (text: string) => (text.length > 2_000 ? `${text.slice(0, 2_000)}…` : text)
+
+const describe = (items: QueuedPrompt[]) =>
+  items.length
+    ? [
+        `${items.length} queued prompt${items.length === 1 ? '' : 's'} (top sends first):`,
+        ...items.map(
+          (item, at) =>
+            `${at + 1}. id=${item.id}${item.images?.length ? ` (${item.images.length} image${item.images.length === 1 ? '' : 's'})` : ''}\n${clipped(item.content)}`,
+        ),
+      ].join('\n')
+    : 'The prompt queue is empty.'
+
+const args = (input: unknown): Record<string, unknown> => (input && typeof input === 'object' ? (input as Record<string, unknown>) : {})
+
+/**
+ * Runs one of the agent's prompt-queue tools. Returns null for any other tool
+ * name, so the chat route can fall through to the file and subagent tools.
+ */
+export async function runQueueTool(
+  db: D1Database,
+  owner: string,
+  conversationId: string,
+  name: string,
+  input: unknown,
+): Promise<ToolOutcome | null> {
+  if (!QUEUE_TOOLS.has(name)) return null
+  const value = args(input)
+  const itemId = typeof value.id === 'string' ? value.id : ''
+  const position = typeof value.position === 'number' ? value.position : undefined
+  try {
+    switch (name) {
+      case 'list_prompt_queue':
+        return { output: describe(await listPromptQueue(db, owner, conversationId)) }
+      case 'add_prompt_to_queue': {
+        const items =
+          position === undefined
+            ? await addPromptToQueue(db, owner, conversationId, clean(value.content))
+            : await addPromptToQueue(db, owner, conversationId, clean(value.content), [], position)
+        return {
+          output:
+            position === undefined
+              ? `Added to the end of the queue.\n\n${describe(items)}`
+              : `Inserted at position ${Math.max(1, Math.trunc(position))}.\n\n${describe(items)}`,
+        }
+      }
+      case 'update_queued_prompt': {
+        if (!itemId) return { error: 'Say which queued prompt to update; list_prompt_queue shows its id.' }
+        const hasContent = typeof value.content === 'string' && value.content.trim().length > 0
+        if (!hasContent && position === undefined) return { error: 'Send new content, a new position, or both.' }
+        if (hasContent) {
+          const edited = await editPromptInQueue(db, owner, conversationId, itemId, clean(value.content))
+          if (!edited) return { error: 'There is no queued prompt with that id.' }
+        }
+        if (position === undefined) {
+          return { output: `Edited the queued prompt.\n\n${describe(await listPromptQueue(db, owner, conversationId))}` }
+        }
+        const items = await movePromptInQueue(db, owner, conversationId, itemId, position)
+        if (!items) return { error: 'There is no queued prompt with that id.' }
+        return { output: `Updated it at position ${Math.max(1, Math.trunc(position))}.\n\n${describe(items)}` }
+      }
+      case 'remove_queued_prompt': {
+        if (!itemId) {
+          await clearPromptQueue(db, owner, conversationId)
+          return { output: 'The prompt queue is empty.' }
+        }
+        const items = await removePromptFromQueue(db, owner, conversationId, itemId)
+        if (!items) return { error: 'There is no queued prompt with that id.' }
+        return { output: `Removed it.\n\n${describe(items)}` }
+      }
+    }
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : 'The prompt queue could not be changed.' }
+  }
+  return null
+}

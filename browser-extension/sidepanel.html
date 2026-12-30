@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="pl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sir Code</title>
+    <link rel="stylesheet" href="sidepanel.css" />
+  </head>
+  <body>
+    <header class="bar">
+      <img class="mark" src="icons/icon-48.png" alt="" width="20" height="20" />
+      <div class="who">
+        <strong>Sir Code</strong>
+        <span class="status"><i id="dot" class="dot"></i><span id="state">Łączę…</span></span>
+      </div>
+      <button id="reload" class="icon" type="button" title="Odśwież czat" aria-label="Odśwież czat">↻</button>
+      <button id="tab" class="icon" type="button" title="Otwórz Sir Code w karcie" aria-label="Otwórz Sir Code w karcie">⧉</button>
+      <button id="group" class="icon" type="button" title="Dodaj tę kartę do grupy Sir Code" aria-label="Dodaj tę kartę do grupy Sir Code">▤</button>
+    </header>
+
+    <main>
+      <iframe id="app" title="Sir Code" src="about:blank" allow="clipboard-read; clipboard-write"></iframe>
+
+      <section id="offline" class="offline" hidden>
+        <div class="card">
+          <h1>Sir Code nie działa</h1>
+          <p>Czat Sir Code działa w tym panelu, ale potrzebuje aplikacji Sir Code uruchomionej na tym komputerze.</p>
+          <ol>
+            <li>Otwórz aplikację Sir Code.</li>
+            <li>Zostaw ją otwartą — okno możesz zminimalizować.</li>
+            <li>Wróć tutaj; panel połączy się sam.</li>
+          </ol>
+          <button id="retry" type="button">Spróbuj ponownie</button>
+          <p class="hint">Panel ładuje tylko lokalny adres <code>localhost:5173</code>. Nic nie jest wysyłane do internetu.</p>
+        </div>
+      </section>
+    </main>
+
+    <script src="sidepanel.js"></script>
+  </body>
+</html>

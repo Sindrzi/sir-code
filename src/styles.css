@@ -1,0 +1,581 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/inter';
+
+@theme {
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+
+  /* Light: warm paper. Three surfaces step apart by a few percent, and the
+     lines are strong enough to read as outlines, not as texture. */
+  --color-bg: #f8f7f3;
+  --color-surface: #ffffff;
+  --color-surface-2: #f0eee8;
+  --color-raised: #e7e3da;
+  --color-line: #cbc4b5;
+  --color-line-strong: #938d80;
+  --color-fg: #1a1916;
+  --color-muted: #5f5b54;
+  --color-faint: #6f6a61;
+  --color-code-bg: #191816;
+  --color-code-fg: #f4f2ec;
+  --color-accent: #b64a11;
+  --color-accent-soft: #fdebde;
+  --color-focus: #a2430d;
+  --color-selection: rgb(182 74 17 / 0.26);
+  --color-success: #14764c;
+  --color-success-soft: #e1f3e8;
+  --color-warning: #94570c;
+  --color-warning-soft: #f9eed7;
+  --color-danger: #bd3727;
+  --color-danger-soft: #fbe5e1;
+  --color-danger-solid: #bd3727;
+  --color-danger-solid-hover: #a32f22;
+  --color-info: #0b6f83;
+  --color-info-soft: #def0f3;
+
+  --radius-control: 14px;
+  --radius-card: 20px;
+  --radius-dialog: 24px;
+  --radius-tile: 12px;
+  --radius-bubble: 20px;
+
+  --shadow-card: 0 1px 2px rgb(27 26 23 / 0.05), 0 0 0 1px rgb(27 26 23 / 0.06);
+  --shadow-control: 0 1px 1px rgb(27 26 23 / 0.05), 0 1px 2px rgb(27 26 23 / 0.04);
+  --shadow-pop: 0 0 0 1px rgb(27 26 23 / 0.06), 0 12px 40px -12px rgb(27 26 23 / 0.25);
+  --shadow-dialog: 0 0 0 1px rgb(27 26 23 / 0.06), 0 30px 80px -20px rgb(27 26 23 / 0.35);
+  --shadow-composer: 0 1px 2px rgb(27 26 23 / 0.05), 0 8px 32px -12px rgb(27 26 23 / 0.18), 0 0 0 1px rgb(27 26 23 / 0.06);
+}
+
+/* Site tiles: a soft tint behind a dark initial in light, a deep tint behind a
+   light one in dark, with a hairline ring so a tile reads on any surface. */
+:root {
+  --site-1-bg: #fbe8d3;
+  --site-1-fg: #8a4a12;
+  --site-2-bg: #dcefe2;
+  --site-2-fg: #17603f;
+  --site-3-bg: #dde8f8;
+  --site-3-fg: #1d4f8b;
+  --site-4-bg: #ece1f6;
+  --site-4-fg: #6c3a8a;
+  --site-5-bg: #f9e0e3;
+  --site-5-fg: #8b313b;
+  --site-6-bg: #d9eff1;
+  --site-6-fg: #0c5e6a;
+  --site-7-bg: #f1ecd2;
+  --site-7-fg: #6b5a12;
+  --site-8-bg: #efe0e6;
+  --site-8-fg: #7a2c52;
+  --site-ring: rgb(0 0 0 / 0.09);
+}
+
+/* A warm graphite dark theme: softer than black, with the same paper-like
+   warmth as the light palette. */
+html[data-theme='dark'] {
+  /* Dark: warm graphite. Surfaces stay warm so the cream text does not sit on
+     a cold grey; the accent and status colours are lightened for AA contrast. */
+  --color-bg: #201e1a;
+  --color-surface: #292621;
+  --color-surface-2: #34302a;
+  --color-raised: #3f3a33;
+  --color-line: #544d42;
+  --color-line-strong: #7a7264;
+  --color-fg: #eee9de;
+  --color-muted: #b9b2a6;
+  --color-faint: #a0988b;
+  --color-code-bg: #151412;
+  --color-code-fg: #f2eee6;
+  --color-accent: #eda26c;
+  --color-accent-soft: #3e2b1d;
+  --color-focus: #f5b98f;
+  --color-selection: rgb(237 162 108 / 0.32);
+  --color-success: #8ad3a8;
+  --color-success-soft: #243a2e;
+  --color-warning: #e8bf7c;
+  --color-warning-soft: #3c3120;
+  --color-danger: #f4a396;
+  --color-danger-soft: #412a27;
+  --color-danger-solid: #c14d40;
+  --color-danger-solid-hover: #aa4236;
+  --color-info: #83d4e3;
+  --color-info-soft: #213a3f;
+
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.3), 0 0 0 1px rgb(255 255 255 / 0.065);
+  --shadow-control: 0 1px 1px rgb(0 0 0 / 0.35);
+  --shadow-pop: 0 0 0 1px rgb(255 255 255 / 0.07), 0 14px 42px -12px rgb(0 0 0 / 0.6);
+  --shadow-dialog: 0 0 0 1px rgb(255 255 255 / 0.08), 0 32px 84px -20px rgb(0 0 0 / 0.72);
+  --shadow-composer: 0 1px 2px rgb(0 0 0 / 0.3), 0 10px 36px -12px rgb(0 0 0 / 0.55), 0 0 0 1px rgb(255 255 255 / 0.065);
+
+  /* Site tiles: the same slots, deep enough for a light initial. */
+  --site-1-bg: #4a3218;
+  --site-1-fg: #f2c08a;
+  --site-2-bg: #1f3a2c;
+  --site-2-fg: #96d7b0;
+  --site-3-bg: #22344a;
+  --site-3-fg: #a0c5ea;
+  --site-4-bg: #362a44;
+  --site-4-fg: #d0b1e6;
+  --site-5-bg: #40262a;
+  --site-5-fg: #f1abae;
+  --site-6-bg: #1c3a3e;
+  --site-6-fg: #90d4db;
+  --site-7-bg: #3a351f;
+  --site-7-fg: #e5d391;
+  --site-8-bg: #3d2433;
+  --site-8-fg: #e3a9c6;
+  --site-ring: rgb(255 255 255 / 0.10);
+
+  color-scheme: dark;
+}
+
+@layer base {
+  *,
+  *::before,
+  *::after {
+    corner-shape: squircle;
+    border-color: var(--color-line);
+  }
+  .round,
+  .round::before,
+  .round::after {
+    corner-shape: round;
+  }
+  html {
+    background: var(--color-bg);
+    color-scheme: light;
+    overscroll-behavior-y: none;
+  }
+  body {
+    background:
+      radial-gradient(1100px 560px at 52% -18%, rgb(255 255 255 / 0.55), transparent 66%),
+      var(--color-bg);
+    color: var(--color-fg);
+    font-family: var(--font-sans);
+    font-size: 14.5px;
+    letter-spacing: -0.006em;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  html[data-theme='dark'] body {
+    background:
+      radial-gradient(1100px 560px at 52% -18%, rgb(237 162 108 / 0.055), transparent 66%),
+      var(--color-bg);
+  }
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+    letter-spacing: inherit;
+    color: inherit;
+  }
+  :focus-visible {
+    /* The outline is the theme's own focus colour at a fixed weight, so it reads
+       equally on paper and on graphite. */
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+  /* The selection is tuned per theme: warm peach on paper, ember on graphite. */
+  ::selection {
+    background-color: var(--color-selection);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+@utility scrollbar-thin {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--color-line-strong) 55%, transparent) transparent;
+}
+.scrollbar-thin::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+.scrollbar-thin::-webkit-scrollbar-track {
+  background: transparent;
+}
+.scrollbar-thin::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--color-line-strong) 42%, transparent);
+  background-clip: content-box;
+  border: 3px solid transparent;
+  border-radius: 999px;
+}
+.scrollbar-thin::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--color-line-strong) 68%, transparent);
+  background-clip: content-box;
+}
+
+/* The sidebar is a sheet of its own: a little lighter at the top, so it reads
+   as a place beside the conversation rather than a second page. */
+.app-sidebar {
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--color-surface) 28%, transparent), transparent 42%),
+    var(--color-bg);
+}
+@utility text-balance {
+  text-wrap: balance;
+}
+
+/* Assistant replies: Markdown rendered for reading, not decoration. */
+.prose-chat {
+  font-size: 15px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.prose-chat > * + * {
+  margin-top: 0.75em;
+}
+.prose-chat h1,
+.prose-chat h2,
+.prose-chat h3,
+.prose-chat h4 {
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.3;
+  margin-top: 1.25em;
+}
+.prose-chat h1 {
+  font-size: 1.25em;
+}
+.prose-chat h2 {
+  font-size: 1.15em;
+}
+.prose-chat h3,
+.prose-chat h4 {
+  font-size: 1.02em;
+}
+.prose-chat > :first-child {
+  margin-top: 0;
+}
+.prose-chat ul,
+.prose-chat ol {
+  padding-left: 1.4em;
+}
+.prose-chat ul {
+  list-style: disc;
+}
+.prose-chat ol {
+  list-style: decimal;
+}
+.prose-chat li + li {
+  margin-top: 0.3em;
+}
+.prose-chat li > p + p {
+  margin-top: 0.4em;
+}
+.prose-chat a {
+  color: var(--color-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.prose-chat strong {
+  font-weight: 600;
+}
+.prose-chat blockquote {
+  border-left: 2px solid var(--color-line-strong);
+  color: var(--color-muted);
+  padding-left: 1em;
+}
+.prose-chat hr {
+  border: 0;
+  border-top: 1px solid var(--color-line);
+  margin: 1.25em 0;
+}
+.prose-chat code {
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+}
+.prose-chat :not(pre) > code {
+  background: var(--color-surface-2);
+  border: 1px solid var(--color-line);
+  border-radius: 6px;
+  padding: 0.1em 0.38em;
+}
+.prose-chat pre {
+  background: var(--color-code-bg);
+  border: 1px solid color-mix(in srgb, var(--color-code-fg) 9%, transparent);
+  border-radius: var(--radius-tile);
+  color: var(--color-code-fg);
+  font-size: 12.5px;
+  line-height: 1.6;
+  overflow-x: auto;
+  /* Room at the top for the language label and the copy button. */
+  padding: 32px 16px 14px;
+}
+.prose-chat pre code {
+  background: none;
+  font-size: inherit;
+  padding: 0;
+}
+/* Tables: a card of their own that scrolls sideways, with a header that stays
+   put and rows that alternate. */
+.table-wrap {
+  background: var(--color-surface);
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-tile);
+  box-shadow: var(--shadow-card);
+  margin: 1em 0;
+  overflow-x: auto;
+}
+.prose-chat .table-wrap table {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.93em;
+  min-width: 100%;
+}
+.prose-chat .table-wrap th,
+.prose-chat .table-wrap td {
+  border: 0;
+  border-bottom: 1px solid var(--color-line);
+  padding: 8px 12px;
+  text-align: left;
+  vertical-align: top;
+}
+.prose-chat .table-wrap thead th {
+  background: var(--color-surface-2);
+  border-bottom: 1px solid var(--color-line-strong);
+  font-weight: 600;
+  position: sticky;
+  top: 0;
+  white-space: nowrap;
+}
+.prose-chat .table-wrap tbody tr:last-child td {
+  border-bottom: 0;
+}
+.prose-chat .table-wrap tbody tr:nth-child(even) {
+  background: color-mix(in srgb, var(--color-surface-2) 55%, transparent);
+}
+.prose-chat .table-wrap tbody tr:hover {
+  background: color-mix(in srgb, var(--color-accent) 7%, var(--color-surface));
+}
+.prose-chat .table-wrap th[align='right'],
+.prose-chat .table-wrap td[align='right'] {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.prose-chat .table-wrap th[align='center'],
+.prose-chat .table-wrap td[align='center'] {
+  text-align: center;
+}
+
+/* The caret shown while a reply is streaming, at the end of its last block. */
+.streaming:empty::after,
+.streaming > :last-child:not(ul, ol, pre, table)::after,
+.streaming > :is(ul, ol):last-child > li:last-child::after {
+  animation: caret 1s steps(2) infinite;
+  background: var(--color-fg);
+  border-radius: 1px;
+  content: '';
+  display: inline-block;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: -0.15em;
+  width: 2px;
+}
+@keyframes caret {
+  50% {
+    opacity: 0;
+  }
+}
+/* The message box's caret while spoken words are drawn over it. */
+.spoken-caret {
+  animation: caret 1.06s steps(2, jump-none) infinite;
+  border-left: 1px solid var(--color-fg);
+  margin-right: -1px;
+}
+
+/* Three dots while waiting for the first token. */
+.thinking span {
+  animation: thinking 1.2s ease-in-out infinite;
+  background: var(--color-faint);
+  border-radius: 50%;
+  display: inline-block;
+  height: 6px;
+  width: 6px;
+}
+.thinking span:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.thinking span:nth-child(3) {
+  animation-delay: 0.3s;
+}
+@keyframes thinking {
+  0%,
+  60%,
+  100% {
+    opacity: 0.35;
+    transform: translateY(0);
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-3px);
+  }
+}
+
+/* Math. KaTeX sets its own metrics; formulas wider than the column scroll
+   instead of being clipped, and one that will not parse is shown in red. */
+.prose-chat .katex {
+  font-size: 1.04em;
+}
+.prose-chat .katex-display {
+  margin: 0.9em 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.15em 0;
+}
+.prose-chat .katex-error {
+  color: var(--color-danger);
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+}
+
+/* A message someone typed, rendered as Markdown inside its bubble: the same
+   reading rules, tightened so a short message still looks like a message. */
+.prose-user {
+  font-size: 15px;
+  line-height: 1.55;
+}
+.prose-user > * + * {
+  margin-top: 0.5em;
+}
+.prose-user h1,
+.prose-user h2,
+.prose-user h3,
+.prose-user h4 {
+  font-size: 1.02em;
+  margin-top: 0.75em;
+}
+.prose-user ul,
+.prose-user ol {
+  padding-left: 1.25em;
+}
+.prose-user pre {
+  font-size: 12.5px;
+  padding: 28px 12px 10px;
+}
+.prose-user :not(pre) > code {
+  background: color-mix(in srgb, var(--color-surface) 70%, transparent);
+}
+.prose-user .katex-display {
+  margin: 0.5em 0;
+}
+
+/* Badges: a hairline in the badge's own text colour defines the shape on both
+   light and dark surfaces without inventing a second border colour. */
+.badge-ring {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 26%, transparent);
+}
+
+/* Code colouring (highlight.js tokens), tuned for the dark block above. */
+.prose-chat pre code.hljs {
+  color: #f3f1ea;
+}
+
+/* Notes and facts inside a tool card: the same Markdown, at a compact size. */
+.prose-note {
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.prose-note > * + * {
+  margin-top: 0.4em;
+}
+.prose-note h1,
+.prose-note h2,
+.prose-note h3,
+.prose-note h4 {
+  font-size: 1em;
+  margin-top: 0.6em;
+}
+.prose-note ul,
+.prose-note ol {
+  margin-top: 0.2em;
+  padding-left: 1.2em;
+}
+.prose-note li {
+  margin-top: 0.15em;
+}
+
+/* Tool previews: a file's contents and diffs, coloured with the same tokens. */
+.code-view {
+  background: var(--color-code-bg);
+  border-radius: var(--radius-tile);
+  color: var(--color-code-fg);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  max-height: 340px;
+  overflow: auto;
+  padding: 6px 0;
+  tab-size: 2;
+}
+.code-view code {
+  color: inherit;
+  font-family: inherit;
+  font-size: inherit;
+}
+.hljs-comment,
+.hljs-quote {
+  color: #8b8880;
+  font-style: italic;
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-literal,
+.hljs-type,
+.hljs-doctag {
+  color: #f0a878;
+}
+.hljs-string,
+.hljs-attr,
+.hljs-attribute,
+.hljs-template-tag,
+.hljs-addition,
+.hljs-regexp {
+  color: #a8d08d;
+}
+.hljs-number,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-meta,
+.hljs-selector-id,
+.hljs-selector-class {
+  color: #e3c07a;
+}
+.hljs-title,
+.hljs-title.function_,
+.hljs-section,
+.hljs-name {
+  color: #8fc7ea;
+}
+.hljs-variable,
+.hljs-property,
+.hljs-params,
+.hljs-subst {
+  color: #d8d5cc;
+}
+.hljs-built_in,
+.hljs-class .hljs-title,
+.hljs-title.class_ {
+  color: #c9a6ea;
+}
+.hljs-deletion {
+  color: #e88f80;
+}
+.hljs-emphasis {
+  font-style: italic;
+}
+.hljs-strong {
+  font-weight: 600;
+}
+
+/* The text of a message while its format is on the way: it only shows when that takes longer than a moment. */
+@keyframes format-wait {
+  from { opacity: 0; }
+}
+.format-wait {
+  animation: format-wait 120ms linear 500ms backwards;
+}

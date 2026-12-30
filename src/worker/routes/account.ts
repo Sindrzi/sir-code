@@ -1,0 +1,232 @@
+import { Hono } from 'hono'
+
+import {
+  DAILY_MESSAGE_LIMIT,
+  DEFAULT_COMPACT_TOKENS,
+  DEFAULT_SUBAGENT_DEPTH,
+  DEFAULT_SUBAGENT_LIMIT,
+  MAX_COMPACT_TOKENS,
+  MAX_INSTRUCTIONS_CHARS,
+  MAX_SUBAGENT_DEPTH,
+  MIN_COMPACT_TOKENS,
+  MIN_SUBAGENT_DEPTH,
+  NOT_READY,
+  isSubagentLimit,
+  normalizeProviderId,
+} from '../../shared/config'
+import type { Me } from '../../shared/types'
+import { aiConfigured, chatgptAccount, chatgptHasPlanUse, resolveModel } from '../ai'
+import { privateJson } from '../auth'
+import { listedModels, refreshModels } from '../modelList'
+import { CATEGORIES, toolsIn } from '../toolCatalog'
+import { normalizePinned } from '../toolState'
+import { now, repliesToday, utcDay } from '../db'
+import { dropTasks } from '../backgroundTasks'
+import type { AppContext } from '../env'
+import { dropGoals } from '../goals'
+import { replies, stopAndWait } from '../replyRegistry'
+import { dropSecrets } from '../secrets'
+import { seedStatements } from '../seed'
+import { abortAllSubagents } from '../subagents'
+
+export const account = new Hono<AppContext>()
+
+account.get('/me', async (c) => {
+  const user = c.get('user')
+  const db = c.get('db')
+  const known = await db.prepare(`SELECT 1 FROM users WHERE owner_sub = ?`).bind(user.sub).first()
+  if (!known) {
+    const statements = [
+      db.prepare(`INSERT INTO users (owner_sub, created_at) VALUES (?, ?)`).bind(user.sub, now()),
+      // The local single-user profile starts with a sample conversation.
+      ...seedStatements(db, user.sub),
+    ]
+    await db.batch(statements)
+  }
+  const connections = await db.prepare(`SELECT DISTINCT provider FROM ai_connections WHERE owner_sub = ?`).bind(user.sub).all<{ provider: string }>()
+  const chatgpt = await chatgptAccount(c.env, user.sub)
+  const body: Me = {
+    user: { sub: user.sub, name: user.name, email: user.email, picture: user.picture },
+    capabilities: {
+      ai: aiConfigured(c.env) || connections.results.some(({ provider }) => !NOT_READY[normalizeProviderId(provider)]) || Boolean(chatgpt && chatgptHasPlanUse(chatgpt)),
+      database: true,
+    },
+    usage: { used: await repliesToday(db, user.sub), limit: DAILY_MESSAGE_LIMIT, resetsAt: utcDay().end },
+  }
+  return privateJson(c, body)
+})
+
+account.get('/models', async (c) => privateJson(c, await listedModels(c.env, c.get('db'), c.get('user').sub, (work) => c.executionCtx.waitUntil(work))))
+
+/** Asks the providers for their lists again: old ones when the picker opens, all of them on Refresh. */
+account.post('/models/refresh', async (c) => {
+  const { force } = await c.req.json<{ force?: unknown }>().catch(() => ({}) as { force?: unknown })
+  return privateJson(c, await refreshModels(c.env, c.get('db'), c.get('user').sub, force === true))
+})
+
+// The person's own instructions for the assistant: read and edited in
+// Settings, and added to the system prompt of every reply.
+type SettingsRow = {
+  instructions: string
+  compact_tokens: number
+  subagent_depth: number
+  subagent_limit: number
+  pinned_tools: string
+  smart_tool_search: number
+  goal_model: string
+}
+const SETTINGS_COLUMNS = 'instructions, compact_tokens, subagent_depth, subagent_limit, pinned_tools, smart_tool_search, goal_model'
+
+const settingsOf = (row: Partial<SettingsRow> | null) => ({
+  instructions: row?.instructions ?? '',
+  limit: MAX_INSTRUCTIONS_CHARS,
+  compactTokens: Number(row?.compact_tokens) || DEFAULT_COMPACT_TOKENS,
+  subagentDepth: Math.min(
+    MAX_SUBAGENT_DEPTH,
+    Math.max(MIN_SUBAGENT_DEPTH, Number(row?.subagent_depth ?? DEFAULT_SUBAGENT_DEPTH) || 0),
+  ),
+  subagentLimit: isSubagentLimit(Number(row?.subagent_limit)) ? Number(row?.subagent_limit) : DEFAULT_SUBAGENT_LIMIT,
+  pinnedTools: normalizePinned(row?.pinned_tools ?? '[]'),
+  smartToolSearch: Number(row?.smart_tool_search ?? 1) !== 0,
+  goalModel: row?.goal_model ?? '',
+})
+
+account.get('/settings', async (c) => {
+  const row = await c
+    .get('db')
+    .prepare(`SELECT ${SETTINGS_COLUMNS} FROM user_settings WHERE owner_sub = ?`)
+    .bind(c.get('user').sub)
+    .first<SettingsRow>()
+  return privateJson(c, settingsOf(row))
+})
+
+account.put('/settings', async (c) => {
+  type Input = { instructions?: unknown; compactTokens?: unknown; subagentDepth?: unknown; subagentLimit?: unknown; pinnedTools?: unknown; smartToolSearch?: unknown; goalModel?: unknown }
+  const input = await c.req.json<Input>().catch(() => ({}) as Input)
+  if (
+    input.instructions === undefined &&
+    input.compactTokens === undefined &&
+    input.subagentDepth === undefined &&
+    input.subagentLimit === undefined &&
+    input.pinnedTools === undefined &&
+    input.smartToolSearch === undefined &&
+    input.goalModel === undefined
+  ) {
+    return c.json({ error: 'Nothing to update.' }, 400)
+  }
+  let instructions: string | undefined
+  if (input.instructions !== undefined) {
+    if (typeof input.instructions !== 'string') return c.json({ error: 'instructions must be text.' }, 400)
+    instructions = input.instructions.replace(/\r\n?/g, '\n').replace(/[ \t]+$/gm, '').trim()
+    if (instructions.length > MAX_INSTRUCTIONS_CHARS) {
+      return c.json({ error: `Instructions can be up to ${MAX_INSTRUCTIONS_CHARS} characters.` }, 400)
+    }
+  }
+  let compactTokens: number | undefined
+  if (input.compactTokens !== undefined) {
+    if (typeof input.compactTokens !== 'number' || !Number.isFinite(input.compactTokens) || input.compactTokens < MIN_COMPACT_TOKENS || input.compactTokens > MAX_COMPACT_TOKENS) {
+      return c.json({ error: `Compact after a number of tokens between ${MIN_COMPACT_TOKENS} and ${MAX_COMPACT_TOKENS}.` }, 400)
+    }
+    compactTokens = Math.round(input.compactTokens)
+  }
+  let subagentDepth: number | undefined
+  if (input.subagentDepth !== undefined) {
+    if (
+      typeof input.subagentDepth !== 'number' ||
+      !Number.isInteger(input.subagentDepth) ||
+      input.subagentDepth < MIN_SUBAGENT_DEPTH ||
+      input.subagentDepth > MAX_SUBAGENT_DEPTH
+    ) {
+      return c.json({ error: `Subagent nesting must be a whole number from ${MIN_SUBAGENT_DEPTH} to ${MAX_SUBAGENT_DEPTH}.` }, 400)
+    }
+    subagentDepth = input.subagentDepth
+  }
+  let subagentLimit: number | undefined
+  if (input.subagentLimit !== undefined) {
+    if (!isSubagentLimit(input.subagentLimit)) {
+      return c.json({ error: 'The subagent limit must be one of 0, 1, 2, 4, 8, 16 or -1 for unlimited.' }, 400)
+    }
+    subagentLimit = input.subagentLimit
+  }
+  let pinnedTools: string[] | undefined
+  if (input.pinnedTools !== undefined) {
+    const known = new Set(CATEGORIES.filter((category) => !category.parent).map((category) => category.id))
+    if (!Array.isArray(input.pinnedTools) || !input.pinnedTools.every((id) => typeof id === 'string' && known.has(id))) {
+      return c.json({ error: `Pinned tools must be a list of categories: ${[...known].join(', ')}.` }, 400)
+    }
+    pinnedTools = normalizePinned(input.pinnedTools)
+  }
+  if (input.smartToolSearch !== undefined && typeof input.smartToolSearch !== 'boolean') {
+    return c.json({ error: 'smartToolSearch must be true or false.' }, 400)
+  }
+  // '' is the model of the chat.
+  if (input.goalModel !== undefined && input.goalModel !== '' && !(await resolveModel(c.env, c.get('user').sub, input.goalModel))) return c.json({ error: 'Unknown model.' }, 400)
+  const db = c.get('db')
+  const owner = c.get('user').sub
+  const existing = await db
+    .prepare(`SELECT ${SETTINGS_COLUMNS} FROM user_settings WHERE owner_sub = ?`)
+    .bind(owner)
+    .first<SettingsRow>()
+  const next = settingsOf(existing)
+  const saved = {
+    instructions: instructions ?? next.instructions,
+    compactTokens: compactTokens ?? next.compactTokens,
+    subagentDepth: subagentDepth ?? next.subagentDepth,
+    subagentLimit: subagentLimit ?? next.subagentLimit,
+    pinnedTools: pinnedTools ?? next.pinnedTools,
+    smartToolSearch: typeof input.smartToolSearch === 'boolean' ? input.smartToolSearch : next.smartToolSearch,
+    goalModel: typeof input.goalModel === 'string' ? input.goalModel : next.goalModel,
+  }
+  await db
+    .prepare(
+      `INSERT INTO user_settings (owner_sub, instructions, compact_tokens, subagent_depth, subagent_limit, pinned_tools, smart_tool_search, goal_model, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(owner_sub) DO UPDATE SET instructions = excluded.instructions, compact_tokens = excluded.compact_tokens,
+         subagent_depth = excluded.subagent_depth, subagent_limit = excluded.subagent_limit, pinned_tools = excluded.pinned_tools, smart_tool_search = excluded.smart_tool_search, goal_model = excluded.goal_model,
+         updated_at = excluded.updated_at`,
+    )
+    .bind(owner, saved.instructions, saved.compactTokens, saved.subagentDepth, saved.subagentLimit, JSON.stringify(saved.pinnedTools), saved.smartToolSearch ? 1 : 0, saved.goalModel, now())
+    .run()
+  return privateJson(c, { ...saved, limit: MAX_INSTRUCTIONS_CHARS })
+})
+
+// The tool categories, for the pinning list in Settings.
+account.get('/tool-catalog', (c) =>
+  c.json({
+    items: CATEGORIES.map((category) => ({
+      id: category.id,
+      name: category.name,
+      description: category.description,
+      count: toolsIn(category.id).length,
+      parent: category.parent ?? null,
+    })),
+  }),
+)
+
+account.delete('/account/conversations', async (c) => {
+  const db = c.get('db')
+  const owner = c.get('user').sub
+  await dropGoals(db, owner, null)
+  abortAllSubagents()
+  await Promise.all(replies.running().map((reply) => stopAndWait(reply.conversationId)))
+  await dropTasks(c.env, db, owner, null)
+  await db.batch([
+    db.prepare(`DELETE FROM subagent_queue WHERE owner_sub = ?`).bind(owner),
+    db.prepare(`DELETE FROM subagent_approvals WHERE owner_sub = ?`).bind(owner),
+    db.prepare(`DELETE FROM subagent_messages WHERE owner_sub = ?`).bind(owner),
+    db.prepare(`DELETE FROM subagents WHERE owner_sub = ?`).bind(owner),
+    db.prepare(`DELETE FROM message_activity WHERE owner_sub = ?`).bind(owner),
+    db.prepare(`DELETE FROM message_meta WHERE owner_sub = ?`).bind(owner),
+    db.prepare(`DELETE FROM message_usage WHERE owner_sub = ?`).bind(owner),
+    db.prepare(`DELETE FROM side_usage WHERE owner_sub = ?`).bind(owner),
+    db.prepare(`DELETE FROM messages WHERE owner_sub = ?`).bind(owner),
+    db.prepare(`DELETE FROM conversation_marks WHERE owner_sub = ?`).bind(owner),
+    db.prepare(`DELETE FROM chat_pictures WHERE owner_sub = ?`).bind(owner),
+    // An import that is being written sees that its row is gone, and stops.
+    db.prepare(`DELETE FROM chat_imports WHERE owner_sub = ?`).bind(owner),
+    db.prepare(`DELETE FROM prompt_queue WHERE owner_sub = ?`).bind(owner),
+    db.prepare(`DELETE FROM question_answers WHERE owner_sub = ?`).bind(owner),
+    db.prepare(`DELETE FROM conversations WHERE owner_sub = ?`).bind(owner),
+  ])
+  await dropSecrets(c.env, 'chat')
+  return privateJson(c, { ok: true })
+})

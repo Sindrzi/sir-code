@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#f7f6f2" />
+    <title>Sir Code</title>
+    <meta name="description" content="A thoughtful assistant for everyday questions." />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <!-- Set the theme before the first paint, so a dark preference does not flash light. -->
+    <script>
+      ;(() => {
+        try {
+          const choice = localStorage.getItem('sircode.theme') || 'system'
+          const dark = choice === 'dark' || (choice !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)
+          document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+          document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
+          document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#211f1b' : '#f7f6f2')
+        } catch {
+          /* the app applies the theme when it starts */
+        }
+      })()
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

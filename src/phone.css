@@ -1,0 +1,211 @@
+/* The phone layout: everything here applies below 48rem (Tailwind's `md`) and
+   nothing above it. It is outside Tailwind's layers, so it wins over the
+   utility classes the desktop is built from: a new screen gets controls a
+   finger can hit and fields iOS does not zoom into without asking for them. */
+
+@media (width < 48rem) {
+  :root {
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  /* The keyboard covers the strip at the bottom that is kept free. */
+  :root[data-keyboard] {
+    --safe-bottom: 0px;
+  }
+  html {
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+  body:has(.phone-area) {
+    /* The app scrolls inside itself; the page never moves. */
+    overflow: hidden;
+  }
+
+  /* ---- Fingers ---- */
+
+  button,
+  summary,
+  select,
+  a:is(.grid, .flex, .inline-flex),
+  [role='tab'],
+  input:not([type='checkbox'], [type='radio'], [type='range'], [type='file']) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  button,
+  a,
+  label,
+  [role='slider'] {
+    touch-action: manipulation;
+  }
+  /* Small by design: the shape stays and the area around it answers too. */
+  .tap,
+  [role='switch'] {
+    min-height: 0;
+    min-width: 0;
+    position: relative;
+  }
+  .tap::after,
+  [role='switch']::before {
+    content: '';
+    height: max(100%, 44px);
+    left: 50%;
+    position: absolute;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: max(100%, 44px);
+  }
+  input[type='range'] {
+    height: 44px;
+  }
+  label:has(> input:is([type='checkbox'], [type='radio'])) {
+    min-height: 44px;
+  }
+  input:not([type='checkbox'], [type='radio'], [type='range'], [type='file']),
+  textarea,
+  select {
+    font-size: 16px;
+  }
+  textarea {
+    min-height: 44px;
+  }
+
+  /* ---- The app's frame ---- */
+
+  /* What the person can see: the screen without the keyboard. */
+  .phone-area,
+  .phone-full,
+  .phone-sheet-layer,
+  .phone-dialog-layer {
+    bottom: auto;
+    height: var(--area-height, 100dvh);
+    left: 0;
+    position: fixed;
+    right: 0;
+    top: var(--area-top, 0px);
+  }
+  .phone-full {
+    padding-bottom: var(--safe-bottom);
+    padding-top: var(--safe-top);
+  }
+  .phone-bar {
+    height: calc(52px + var(--safe-top));
+    padding-top: var(--safe-top);
+  }
+  .phone-drawer {
+    padding-bottom: var(--safe-bottom);
+    padding-top: var(--safe-top);
+  }
+  .phone-drawer nav a,
+  .phone-drawer nav button {
+    font-size: 15px;
+  }
+  .phone-toasts {
+    padding-inline: 12px;
+    top: calc(var(--area-top, 0px) + var(--safe-top) + 60px);
+  }
+
+  /* The sections of Settings stay at hand while one of them scrolls. */
+  .phone-tabs {
+    background: var(--color-bg);
+    border-bottom: 1px solid var(--color-line);
+    margin-inline: -20px;
+    padding: 6px 20px;
+    position: sticky;
+    scrollbar-width: none;
+    top: 0;
+    z-index: 10;
+  }
+
+  /* ---- Sheets: menus and dialogs come from the bottom edge ---- */
+
+  .phone-dialog-layer {
+    align-items: flex-end;
+    padding: 0;
+  }
+  .phone-sheet-layer {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+  }
+  .phone-sheet {
+    background: var(--color-surface);
+    border-radius: var(--radius-dialog) var(--radius-dialog) 0 0;
+    box-shadow: var(--shadow-dialog);
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100% - var(--safe-top) - 20px);
+    max-width: none !important;
+    padding-bottom: var(--safe-bottom);
+    width: 100%;
+  }
+  /* Pulled up past its place, the sheet shows more of itself, not the page. */
+  .phone-sheet::after {
+    background: inherit;
+    content: '';
+    height: 40px;
+    left: 0;
+    position: absolute;
+    right: 0;
+    top: 100%;
+  }
+  .phone-sheet-handle {
+    cursor: grab;
+    display: grid;
+    flex-shrink: 0;
+    height: 24px;
+    place-items: center;
+    touch-action: none;
+  }
+  .phone-sheet-handle > span {
+    background: var(--color-line-strong);
+    border-radius: 99px;
+    height: 4px;
+    opacity: 0.6;
+    width: 36px;
+  }
+  .phone-sheet-body {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 0 12px 12px;
+  }
+  .phone-sheet-body > :not(ul) {
+    flex-shrink: 0;
+  }
+  .phone-sheet-body [role='menuitem'],
+  .phone-sheet-body [role='group'] > button,
+  .phone-sheet-body[role='group'] > button {
+    font-size: 15px;
+    gap: 12px;
+    min-height: 48px;
+  }
+
+  /* ---- Chat ---- */
+
+  .phone-dock {
+    padding: 0 10px calc(10px + var(--safe-bottom));
+  }
+  /* Plans, helpers and the queue never push the chat or the message off the screen. */
+  .phone-dock-cards {
+    max-height: calc(var(--area-height, 100dvh) * 0.6);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .phone-questions {
+    max-height: calc(var(--area-height, 100dvh) * 0.6 - 8px);
+  }
+  .phone-start {
+    min-height: calc(var(--area-height, 100dvh) - 14rem);
+  }
+  /* Whole words; the table scrolls instead. */
+  .prose-chat .table-wrap :is(th, td) {
+    overflow-wrap: break-word;
+  }
+  .prose-chat {
+    font-size: 16px;
+  }
+}

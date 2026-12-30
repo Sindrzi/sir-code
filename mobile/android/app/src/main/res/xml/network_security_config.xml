@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ws:// has to work: the computer's own relay on the same Wi-Fi has no
+     certificate, and everything sent through it is already encrypted end to end
+     between the phone and the computer. Android cannot allow ws:// alone, and
+     the computer's address is not known in advance, so plain http is refused by
+     the content policy in mobile/vite.config.ts instead. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>
