@@ -3656,6 +3656,8 @@ export async function startAgentService({ root, port = PORT, log: print = () => 
           res.once('finish', onYield)
           return respond(res, 200, { ok: true })
         }
+        // Whether the app's window is closed and only the tray icon is left.
+        if (req.method === 'GET' && address.pathname === '/window') return respond(res, 200, { closed: host.windowClosed?.() === true })
         // A chat finished, stopped or needs the person. The reply does not wait
         // for the notification itself.
         if (req.method === 'POST' && address.pathname === '/notify') {
@@ -3670,12 +3672,16 @@ export async function startAgentService({ root, port = PORT, log: print = () => 
           } catch {
             return respond(res, 400, { error: 'Invalid JSON.' })
           }
-          const { kind, conversationId, title, body } = payload ?? {}
+          const { kind, conversationId, title, body, approvalId } = payload ?? {}
           if (!NOTICE_KINDS.includes(kind) || typeof conversationId !== 'string' || typeof title !== 'string' || typeof body !== 'string') {
             return respond(res, 400, { error: 'Give a kind, conversationId, title and body.' })
           }
           if (!host.announce) return respond(res, 503, { error: 'Notifications are only available in the desktop app.' })
-          void Promise.resolve(host.announce({ kind, conversationId, title: hide(title).slice(0, 80), body: hide(body).slice(0, 400) })).catch((error) =>
+          void Promise.resolve(host.announce({
+            kind, conversationId, title: hide(title).slice(0, 80), body: hide(body).slice(0, 400),
+            // What was hidden or cut cannot be decided on.
+            ...(kind === 'approval' && typeof approvalId === 'string' && approvalId.length <= 200 && body.length <= 400 && hide(body) === body ? { approvalId } : {}),
+          })).catch((error) =>
             log(`notification failed: ${error?.message ?? error}`),
           )
           return respond(res, 200, { ok: true })

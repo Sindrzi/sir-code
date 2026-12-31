@@ -171,6 +171,12 @@ export type SearchApiTest = {
 /** Which automatic notifications the person wants. */
 export type NotificationSettings = { done: boolean; error: boolean; needsYou: boolean }
 
+/** keep: closing the window leaves the app running; login: starts with the computer, null where it cannot. */
+export type BackgroundSettings = { keep: boolean; notice: boolean; login: boolean | null }
+
+/** What the voice panel shows; `tone` is who talks. */
+export type VoicePanelState = { label: string; title: string; tone: 'you' | 'agent' | 'idle' | 'problem'; muted: boolean; quiet: boolean; canMute: boolean; canTalk: boolean; dark: boolean }
+
 /** `via` is where it appeared; `reason` is why the system did not take it. */
 export type NotificationResult = { shown: boolean; via?: 'system' | 'app'; reason?: string }
 
@@ -227,6 +233,18 @@ type DesktopBridge = {
     save: (changes: Partial<NotificationSettings>) => Promise<NotificationSettings>
     test: () => Promise<NotificationResult>
   }
+  /** Going on in the tray after the window is closed. */
+  background?: {
+    get: () => Promise<BackgroundSettings>
+    save: (changes: Partial<BackgroundSettings>) => Promise<BackgroundSettings>
+  }
+  /** The small voice panel shown while the window is away; null when no conversation runs. */
+  voice?: {
+    say: (state: VoicePanelState | null) => void
+    onDo: (listener: (deed: 'mute' | 'quiet' | 'talk' | 'end') => void) => () => void
+  }
+  /** "New chat" in the tray. */
+  onNewChat?: (listener: () => void) => () => void
   /** Connecting a phone; every call answers with the new state. */
   phone?: {
     get: () => Promise<PhoneStatus>

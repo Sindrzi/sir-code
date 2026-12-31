@@ -10,6 +10,38 @@
 
 !include nsDialogs.nsh
 !include LogicLib.nsh
+; For _CHECK_APP_RUNNING: with a check of our own, electron-builder leaves these out.
+!include getProcessInfo.nsh
+Var pid
+
+; Closing the window leaves Sir Code running in the tray, and killing it could
+; cut a write to its database short. So it is asked to quit first; what the
+; installer does otherwise follows for one that does not.
+!macro customCheckAppRunning
+  !insertmacro IS_POWERSHELL_AVAILABLE
+  ${IfNot} ${isUpdated}
+  ${AndIf} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+    !insertmacro FIND_PROCESS "${APP_EXECUTABLE_FILENAME}" $R0
+    ${If} $R0 == 0
+      MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "$(appRunning)" /SD IDOK IDOK quitApp
+      Quit
+      quitApp:
+      DetailPrint "$(appClosing)"
+      Exec '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" --quit'
+      StrCpy $R1 0
+      ${DoWhile} $R1 < 20
+        Sleep 500
+        !insertmacro FIND_PROCESS "${APP_EXECUTABLE_FILENAME}" $R0
+        ${If} $R0 != 0
+          ${ExitDo}
+        ${EndIf}
+        IntOp $R1 $R1 + 1
+      ${Loop}
+      ClearErrors
+    ${EndIf}
+  ${EndIf}
+  !insertmacro _CHECK_APP_RUNNING
+!macroend
 
 !macro customHeader
   LangString updatesTitle ${LANG_ENGLISH} "Shortcut and updates"
@@ -17,7 +49,7 @@
   LangString desktopBox ${LANG_ENGLISH} "Add a shortcut to the desktop"
   LangString desktopText ${LANG_ENGLISH} "Sir Code is also in the Start menu, in Windows search and in Installed apps."
   LangString updatesBox ${LANG_ENGLISH} "Update automatically (recommended)"
-  LangString updatesText ${LANG_ENGLISH} "New versions are downloaded in the background and installed when you close Sir Code.$\r$\n$\r$\nWithout this, Sir Code only shows that there is a new version and you decide when to install it. You can change this later in Settings, Updates."
+  LangString updatesText ${LANG_ENGLISH} "New versions are downloaded in the background and installed when you quit Sir Code.$\r$\n$\r$\nWithout this, Sir Code only shows that there is a new version and you decide when to install it. You can change this later in Settings, Updates."
   LangString keepTitle ${LANG_ENGLISH} "What should stay on this computer?"
   LangString keepSubtitle ${LANG_ENGLISH} "Sir Code is removed. Clear a box to delete that too."
   LangString keepChats ${LANG_ENGLISH} "Chats, projects, memory and your profile"
@@ -34,7 +66,7 @@
     LangString desktopBox ${LANG_POLISH} "Dodaj skrót na pulpicie"
     LangString desktopText ${LANG_POLISH} "Sir Code znajdziesz też w menu Start, w wyszukiwarce Windows i w zainstalowanych aplikacjach."
     LangString updatesBox ${LANG_POLISH} "Aktualizuj automatycznie (zalecane)"
-    LangString updatesText ${LANG_POLISH} "Nowe wersje pobierają się w tle i instalują, gdy zamkniesz Sir Code.$\r$\n$\r$\nBez tego Sir Code tylko pokazuje, że jest nowa wersja, a Ty decydujesz, kiedy ją zainstalować. Zmienisz to później w Settings, Updates."
+    LangString updatesText ${LANG_POLISH} "Nowe wersje pobierają się w tle i instalują, gdy wyłączysz Sir Code.$\r$\n$\r$\nBez tego Sir Code tylko pokazuje, że jest nowa wersja, a Ty decydujesz, kiedy ją zainstalować. Zmienisz to później w Settings, Updates."
     LangString keepTitle ${LANG_POLISH} "Co ma zostać na tym komputerze?"
     LangString keepSubtitle ${LANG_POLISH} "Sir Code zostanie usunięty. Odznacz to, co też usunąć."
     LangString keepChats ${LANG_POLISH} "Czaty, projekty, pamięć i Twój profil"
@@ -223,6 +255,9 @@ Var KeepModels
 
 !macro customUnInstall
   ${IfNot} ${isUpdated}
+    ; "Start with the computer" (electron/main.mjs).
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${APP_ID}"
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "${APP_ID}"
     ReadRegStr $0 SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}" DesktopShortcut
     ${If} $0 == "true"
       WinShell::UninstShortcut "$DESKTOP\${SHORTCUT_NAME}.lnk"

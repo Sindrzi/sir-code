@@ -115,7 +115,9 @@ Needs something first:
     content: () => `- A tool call can run in the background: the agent starts it so, or the person moves the newest running one there with Ctrl + B. The reply goes on.
 - When it ends, a notice appears in the chat and wakes the agent, even if its reply was over. list_tasks, task_output and task_stop show, read and stop such work.
 - In the foreground a call may take at most 10 minutes, in the background 2 hours.
-- A reply keeps going when the window closes or another chat opens. Only Esc, /stop or the stop button end it. "Continue" picks up a stopped reply with what it had already done.
+- Closing the window does not quit Sir Code: it stays as an icon in the tray, and replies, scheduled tasks, the phone and a voice conversation go on. The icon's menu opens the window, lists the working chats, stops them all and quits; quitting asks first while a chat works. Settings → General turns this off, and can start Sir Code with the computer.
+- While the window is closed, a short command or a path outside the folder can be allowed or denied on the notification itself. Other questions wait, without running out, until the window is open.
+- A reply keeps going when the window closes or another chat opens. Only Esc, /stop, the stop button or quitting Sir Code end it. "Continue" picks up a stopped reply with what it had already done.
 - Notifications come from the desktop app when the chat is not in view: finished, error, needs you. Each has a switch in Settings → Notifications; a click opens the chat.`,
   },
   {
@@ -151,7 +153,7 @@ Needs something first:
     content: () => `- **@** opens a menu of files, attachments, artifacts and other chats. A mentioned text file is read into the message, a mentioned chat can be opened with read_chat.
 - **Attach** with the plus button, by dropping or pasting. The file is kept in the chat's own folder and appears in the text as a mention; removing one removes the other. Pictures go to models that see images. A click shows a large preview.
 - **Dictate** with the microphone: the words appear at the cursor while the person speaks (grey while they may still change) and are checked once more at the end. The square or Enter keeps them, the arrow sends the message at once, the x or Esc drops them.
-- **Voice mode**, the sound waves button: the person talks, the chat's own model answers and its reply is read aloud. They can interrupt it, or ask for another volume, speed, voice, language, accent or tone (voice_settings). Settings → Voice chooses for speaking and for listening apart: this computer (free; listening downloads Whisper once, 250 or 760 MB) or an API model.
+- **Voice mode**, the sound waves button (while the window is closed or minimised, a small panel in the corner of the screen shows who talks, mutes either side and hangs up): the person talks, the chat's own model answers and its reply is read aloud. They can interrupt it, or ask for another volume, speed, voice, language, accent or tone (voice_settings). Settings → Voice chooses for speaking and for listening apart: this computer (free; listening downloads Whisper once, 250 or 760 MB) or an API model.
 - **While a reply runs**: Enter puts the message in the queue, sent after the reply. Ctrl + Enter steers: the running reply gets it at once. The queue sits above the message box and can be edited; a stop or an error pauses it. The model and thinking effort can be changed during a reply: that one goes on as it was, the next message has them. A queued message keeps the model, effort and permission mode it was queued with, shown as labels; when it is edited they are the lines /model, /effort and /mode at its top. Steering changes none of them.
 - **!command** runs a command in the chat's folder and gives its output to the agent.
 - **# text** saves a fact to Memory without a reply; \`# coffee: black\` names it.

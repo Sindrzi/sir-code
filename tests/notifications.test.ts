@@ -84,6 +84,26 @@ test('every way the system can refuse falls back to the app window', async () =>
   }
 })
 
+test('Allow and Deny answer the card without opening the window', async () => {
+  const decided: string[][] = []
+  const s = setup('show', { decide: async (...answer: string[]) => void decided.push(answer) })
+  await s.notifier.announce({ ...notice, kind: 'approval', approvalId: 'a1' })
+  expect(s.shown[0].options).toMatchObject({ actions: [{ type: 'button', text: 'Allow' }, { type: 'button', text: 'Deny' }] })
+  s.shown[0].emit('action', { actionIndex: 1 }, 1)
+  expect([decided, s.opened]).toEqual([[['a1', 'deny']], []])
+  // Without a card there is nothing to press.
+  await s.notifier.announce({ ...notice, kind: 'approval' })
+  expect(s.shown[1].options).toEqual({ title: 'Chat', body: 'Finished.' })
+})
+
+test('an answer that does not get through opens the chat', async () => {
+  const s = setup('show', { decide: () => Promise.reject(new Error('gone')) })
+  await s.notifier.announce({ ...notice, kind: 'approval', approvalId: 'a1' })
+  s.shown[0].emit('action', { actionIndex: 0 }, 0)
+  await Bun.sleep(1)
+  expect(s.opened).toEqual(['c1'])
+})
+
 test('no app window to fall back to is a failure', async () => {
   const s = setup('failed', { showInApp: () => false })
   expect(await s.notifier.message('Hi', '')).toEqual({ shown: false, reason: 'dropped' })
@@ -155,6 +175,23 @@ test('/notify hands a valid notice to the desktop app', async () => {
     expect(tool.output).not.toContain('Notification shown')
     // The desktop app's own service is never given away.
     expect((await post(port, '/yield', {})).status).toBe(409)
+  } finally {
+    await service.close()
+  }
+})
+
+test('the service says whether the window is closed, and drops buttons for a text it had to cut', async () => {
+  const got: Record<string, unknown>[] = []
+  let closed = false
+  const service = await startAgentService({ key: TEST_KEY, root: dir, port: 0, host: { announce: async (value: Record<string, unknown>) => got.push(value), windowClosed: () => closed } })
+  const { port } = service
+  const look = async () => (await fetch(`http://127.0.0.1:${port}/window`, { headers: { 'x-sircode-key': TEST_KEY } })).json()
+  try {
+    expect(await look()).toEqual({ closed: false })
+    closed = true
+    expect(await look()).toEqual({ closed: true })
+    for (const over of [{}, { body: 'x'.repeat(500) }, { kind: 'done' }]) await post(port, '/notify', { ...notice, kind: 'approval', approvalId: 'a1', ...over })
+    expect(got.map((item) => item.approvalId)).toEqual(['a1', undefined, undefined])
   } finally {
     await service.close()
   }

@@ -64,9 +64,11 @@ async function start() {
   await until('the app answers', answers, 90)
 }
 /** Closes the window, as the person does. */
+const closeWindow = () => spawnSync('taskkill', ['/IM', 'Sir Code.exe'], { stdio: 'inherit' })
+/** Asks the running app to quit, as the installer does. */
 async function close() {
-  spawnSync('taskkill', ['/IM', 'Sir Code.exe'], { stdio: 'inherit' })
-  await until('the app closed', () => !running(), 40)
+  spawnSync(program, ['--quit'], { stdio: 'inherit', timeout: 30_000 })
+  await until('the app quit', () => !running(), 40)
 }
 const uninstall = async () => {
   spawnSync(path.join(installDir, 'Uninstall Sir Code.exe'), ['/currentuser', '/S'], { stdio: 'inherit' })
@@ -98,7 +100,14 @@ check('a stranger without the key is turned away', (await fetch(`${APP}/api/me`)
 check('the page is there', /<div id="root"/.test(await (await fetch(APP)).text()))
 const made = await fetch(`${APP}/api/profile`, { method: 'PUT', headers: { 'x-sircode-key': key(), origin: APP, 'content-type': 'application/json' }, body: JSON.stringify({ fullName: 'Installer Test' }) })
 check('it saves', made.ok, `${made.status} ${await made.text()}`)
-await close()
+closeWindow()
+await wait(5_000)
+check('it goes on when the window is closed', running() && (await answers()))
+// Installing again over the one in the tray, whose files are in use.
+execFileSync(setup, ['/S'], { stdio: 'inherit' })
+check('the installer ends the one that runs', !running() && installedVersion() === version)
+// From here on closing the window quits: that is when an update is installed.
+writeFileSync(path.join(data, 'background.json'), '{"keep":false,"notice":false}')
 
 say('--- update')
 const next = path.join(root, 'release', 'next')
@@ -133,7 +142,7 @@ await start()
 const cache = path.join(process.env.LOCALAPPDATA, 'sir-code-updater', 'pending')
 await until('with them on it downloads by itself', () => existsSync(path.join(cache, 'update-info.json')), 180)
 await wait(3_000)
-await close()
+closeWindow()
 await until('and installs when the app closes', () => installedVersion() === '99.0.0' && listed() === 1, 180)
 await until('the installer finished', () => existsSync(program) && !/Sir-Code-Setup/i.test(spawnSync('tasklist', ['/FO', 'CSV', '/NH'], { encoding: 'utf8' }).stdout), 60)
 await start()
@@ -145,7 +154,10 @@ await close()
 server.close()
 
 say('--- uninstall')
+const RUN = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'
+spawnSync('reg', ['add', RUN, '/v', 'SirCode.Desktop', '/d', `"${program}" --hidden`, '/f'], { stdio: 'inherit' })
 await uninstall()
+check('it no longer starts with the computer', spawnSync('reg', ['query', RUN, '/v', 'SirCode.Desktop']).status !== 0)
 check('the desktop shortcut went too', !existsSync(desktopLink()) && !existsSync(startMenu))
 check('a quiet uninstall keeps the data', existsSync(path.join(data, 'data', 'state')))
 

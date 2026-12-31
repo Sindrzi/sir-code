@@ -43,6 +43,26 @@ contextBridge.exposeInMainWorld('sircodeDesktop', {
     save: (changes) => ipcRenderer.invoke('sircode:notifications-save', changes),
     test: () => ipcRenderer.invoke('sircode:notifications-test'),
   },
+  /** Going on in the tray after the window is closed. */
+  background: {
+    get: () => ipcRenderer.invoke('sircode:background'),
+    save: (changes) => ipcRenderer.invoke('sircode:background-save', changes),
+  },
+  /** The voice conversation, for the small panel that shows it while the window is away. */
+  voice: {
+    say: (state) => ipcRenderer.send('sircode:voice-say', state),
+    onDo: (listener) => {
+      const handler = (_event, deed) => listener(deed)
+      ipcRenderer.on('sircode:voice-do', handler)
+      return () => ipcRenderer.removeListener('sircode:voice-do', handler)
+    },
+  },
+  /** "New chat" in the tray. */
+  onNewChat: (listener) => {
+    const handler = () => listener()
+    ipcRenderer.on('sircode:new-chat', handler)
+    return () => ipcRenderer.removeListener('sircode:new-chat', handler)
+  },
   /** Connecting a phone, and what it may do. */
   phone: {
     get: () => ipcRenderer.invoke('sircode:phone', 'status'),

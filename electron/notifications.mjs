@@ -73,8 +73,9 @@ export function registerWithWindows({ app, shell, main, cwd, icon, log = () => {
  * @param showInApp shows a notice in the app window; false when there is no window
  * @param flash asks for attention on the taskbar
  * @param open brings the window to the front, on the given chat
+ * @param decide answers a card with 'approve' or 'deny'
  */
-export function createNotifier({ Notification, settingsFile, isFocused, shownChat, showInApp, flash, open, timeout = 4_000, grace = 700 }) {
+export function createNotifier({ Notification, settingsFile, isFocused, shownChat, showInApp, flash, open, decide = async () => {}, timeout = 4_000, grace = 700 }) {
   let settings = null
   const live = new Set()
 
@@ -100,7 +101,7 @@ export function createNotifier({ Notification, settingsFile, isFocused, shownCha
   }
 
   /** Null when the system took the notification, otherwise why it did not. */
-  const system = ({ title, body, conversationId }) =>
+  const system = ({ title, body, conversationId, buttons = [] }) =>
     new Promise((resolve) => {
       let timer = null
       let notification = null
@@ -111,7 +112,7 @@ export function createNotifier({ Notification, settingsFile, isFocused, shownCha
       }
       try {
         if (!Notification.isSupported()) return settle('This system does not support notifications.')
-        notification = new Notification({ title, body })
+        notification = new Notification({ title, body, ...(buttons.length ? { actions: buttons.map(({ text }) => ({ type: 'button', text })) } : {}) })
         // Electron holds it only weakly: once collected, it is neither shown
         // nor clickable.
         live.add(notification)
@@ -122,6 +123,10 @@ export function createNotifier({ Notification, settingsFile, isFocused, shownCha
           timer = setTimeout(() => settle(null), grace)
         })
         notification.on('failed', (_event, error) => settle(String(error || 'The system refused the notification.')))
+        notification.on('action', (details, index) => {
+          live.delete(notification)
+          buttons[details?.actionIndex ?? index]?.click()
+        })
         notification.on('click', () => {
           live.delete(notification)
           open(conversationId ?? null)
@@ -133,8 +138,18 @@ export function createNotifier({ Notification, settingsFile, isFocused, shownCha
       }
     })
 
+  /** Allow and Deny for a card that the notification shows whole. When the answer does not get through, the window has the card. */
+  const answers = ({ approvalId, conversationId }) => {
+    if (!approvalId) return []
+    const answer = (decision) => () => void Promise.resolve(decide(approvalId, decision)).catch(() => open(conversationId ?? null))
+    return [
+      { text: 'Allow', click: answer('approve') },
+      { text: 'Deny', click: answer('deny') },
+    ]
+  }
+
   const deliver = async (notice) => {
-    const reason = await system(notice)
+    const reason = await system({ ...notice, buttons: answers(notice) })
     if (!reason) return { shown: true, via: 'system' }
     const inApp = showInApp(notice)
     if (inApp) flash()
@@ -156,6 +171,8 @@ export function createNotifier({ Notification, settingsFile, isFocused, shownCha
     },
     /** What the agent's notify tool, or the app itself, wants to say. */
     message: (title, body) => deliver({ title, body }),
+    /** Only as a system notification, with its own buttons; the window has no use for it. */
+    notice: (notice) => system(notice),
     test: () => deliver({ title: 'Sir Code', body: 'This is a test notification.' }),
     /** Takes them out of the notification centre, where a click could no longer be answered. */
     closeAll: () => {

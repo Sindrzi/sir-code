@@ -61,7 +61,7 @@ function statusLine(update: UpdateState): string {
   if (update.status === 'checking') return 'Looking for a new version…'
   if (update.status === 'error') return update.error
   if (update.status === 'downloading') return `Downloading… ${update.percent}%`
-  if (update.status === 'ready') return update.auto ? 'Downloaded. It is installed when you close Sir Code, or now.' : 'Downloaded and ready to install.'
+  if (update.status === 'ready') return update.auto ? 'Downloaded. It is installed when you quit Sir Code, or now.' : 'Downloaded and ready to install.'
   if (update.status === 'available') return update.installed ? 'You can install it now.' : 'This copy runs from its source folder. Download the installer to get updates by themselves.'
   if (update.status === 'current') return 'You have the newest version.'
   return ''
@@ -129,7 +129,7 @@ export function UpdateSettings() {
           <div className="mt-3 flex items-center gap-4 rounded-card border border-line/70 bg-surface p-4 shadow-card">
             <div className="min-w-0 flex-1">
               <p className="text-[13.5px] font-medium">Update automatically</p>
-              <p className="mt-0.5 text-[12.5px] leading-relaxed text-faint">Downloads new versions and installs them when you close Sir Code. Off: you only see that there is one, and install it yourself.</p>
+              <p className="mt-0.5 text-[12.5px] leading-relaxed text-faint">Downloads new versions and installs them when you quit Sir Code. Off: you only see that there is one, and install it yourself.</p>
             </div>
             <Switch label="Update automatically" on={update.auto} onChange={(on) => void bridge.setAuto(on)} />
           </div>

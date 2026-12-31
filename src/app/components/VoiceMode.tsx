@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { Mic, MicOff, Settings2, Square, X } from 'lucide-react'
+import { Mic, MicOff, Settings2, Square, Volume2, VolumeX, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 
@@ -7,6 +7,7 @@ import type { Message } from '../../shared/types'
 import type { VoiceStatus } from '../../shared/voice'
 import { cx } from '../lib/cx'
 import { api } from '../lib/api'
+import { desktop } from '../lib/desktop'
 import type { Turn } from '../lib/turn'
 import { useVoice, VOICE_KEY } from '../lib/voiceApi'
 import { useGoalWaits } from '../lib/goals'
@@ -36,6 +37,7 @@ const LABELS: Record<VoicePhase, string> = {
  */
 export function VoiceMode({
   chat,
+  title,
   turn,
   messages,
   onSay,
@@ -44,6 +46,8 @@ export function VoiceMode({
 }: {
   /** The chat that is spoken in, also before it is sent. */
   chat: string
+  /** Its name, once it has one. */
+  title: string
   /** The reply running in this chat. */
   turn: Turn | null
   messages: Message[]
@@ -57,8 +61,8 @@ export function VoiceMode({
   const [session, setSession] = useState<VoiceSession | null>(null)
   const [, redraw] = useState(0)
   const [attempt, setAttempt] = useState(0)
-  const latest = useRef({ onSay, status })
-  latest.current = { onSay, status }
+  const latest = useRef({ onSay, onEnd, status })
+  latest.current = { onSay, onEnd, status }
 
   // Once something can listen, as after its download, the conversation starts over with it.
   const loaded = status ? (status.transcribe ? 'hears' : 'reads') : ''
@@ -96,6 +100,33 @@ export function VoiceMode({
   const problem = loadError?.message ?? state?.error
   const waitingFor = turn?.approval ? 'Waiting for your OK above' : turn?.questions ? 'Waiting for your answer above' : turn?.secret ? 'Waiting for a secret' : turn?.plan ? 'The plan waits for you above' : null
   const moving = phase === 'listening' || phase === 'speaking'
+  const quiet = session?.quiet ?? false
+  // Without auto-listen the microphone only opens on Talk, so there is nothing to mute.
+  const canMute = state?.mode === 'on' && (state.auto || state.muted)
+
+  // The small panel shows the same while the window is closed or minimised.
+  const panel = JSON.stringify({
+    label: waitingFor ? 'Sir Code waits for you' : phase === 'error' ? 'Voice mode stopped' : state?.hearing ? 'You are speaking' : phase === 'speaking' ? (quiet ? 'Speaking, silenced' : 'Sir Code is speaking') : LABELS[phase],
+    title,
+    tone: phase === 'error' ? 'problem' : state?.hearing ? 'you' : phase === 'speaking' ? 'agent' : 'idle',
+    muted: state?.muted ?? false,
+    quiet,
+    canMute,
+    canTalk: phase === 'waiting' || (state?.mode === 'on' && !state.auto && phase === 'speaking'),
+    dark: document.documentElement.dataset.theme === 'dark',
+  })
+  useEffect(() => desktop()?.voice?.say(JSON.parse(panel)), [panel])
+  useEffect(() => () => desktop()?.voice?.say(null), [])
+  useEffect(
+    () =>
+      desktop()?.voice?.onDo((deed) => {
+        if (deed === 'end') latest.current.onEnd()
+        else if (deed === 'talk') session?.send({ type: 'talk' })
+        else if (deed === 'mute') session?.send({ type: 'mute', on: !session.state.muted })
+        else session?.silence(!session.quiet)
+      }),
+    [session],
+  )
 
   return (
     <div role="group" aria-label="Voice mode" className="min-w-0 px-2 pb-2">
@@ -153,8 +184,7 @@ export function VoiceMode({
             <Square className="size-3.5 fill-current" />
           </button>
         )}
-        {/* Without auto-listen the microphone only opens on Talk, so there is nothing to mute. */}
-        {state?.mode === 'on' && (state.auto || state.muted) && (
+        {canMute && (
           <button
             type="button"
             onClick={() => session?.send({ type: 'mute', on: !state.muted })}
@@ -164,6 +194,18 @@ export function VoiceMode({
             className={cx(roundButton, state.muted ? 'bg-danger-soft text-danger' : 'text-muted hover:bg-surface-2 hover:text-fg')}
           >
             {state.muted ? <MicOff className="size-4" /> : <Mic className="size-4" />}
+          </button>
+        )}
+        {session && (
+          <button
+            type="button"
+            onClick={() => session.silence(!quiet)}
+            aria-pressed={quiet}
+            aria-label="Silence Sir Code"
+            title={quiet ? 'Hear Sir Code again' : 'Silence Sir Code'}
+            className={cx(roundButton, quiet ? 'bg-danger-soft text-danger' : 'text-muted hover:bg-surface-2 hover:text-fg')}
+          >
+            {quiet ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />}
           </button>
         )}
         <Link to="/settings?tab=voice" aria-label="Voice settings" title="Voice settings" className={cx(roundButton, 'text-muted hover:bg-surface-2 hover:text-fg')}>

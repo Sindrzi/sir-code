@@ -48,7 +48,10 @@ shows "unknown publisher" at the first start.
   stay there too. Before a new version opens the database, it keeps one copy in
   `data\backup`.
 - `electron/updates.mjs` looks for a new release at the start and every six hours.
-  With automatic updates it also downloads, and installs when the app closes.
+  With automatic updates it also downloads, and installs when the app quits.
+- Closing the window leaves the app in the tray (`electron/background.mjs`): replies,
+  scheduled tasks, the phone and a voice conversation go on. `--hidden` starts it
+  without its window, `--quit` ends the one that runs; the start with the computer and the installer use them.
 - Uninstalling keeps everything unless the person clears a box
   (`electron/uninstallData.mjs`). Files in the workspace are never removed.
 

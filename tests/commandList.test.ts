@@ -242,6 +242,7 @@ test('whatever reads a command of a call reads all of them', () => {
     'src/app/components/ToolCallCard.tsx',
     'src/shared/commandList.ts',
     'src/worker/callRunner.ts',
+    'src/worker/notify.ts',
     'src/worker/planMode.ts',
     'src/worker/rules.ts',
     'src/worker/secrets.ts',

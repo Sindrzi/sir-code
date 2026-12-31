@@ -1,6 +1,6 @@
 // New versions, from the releases on GitHub. The app always looks: at the start
 // and every six hours. With automatic updates on it also downloads, and installs
-// when the app closes, never while it is in use. Off, it only says that there is
+// when the app quits, never while it is in use. Off, it only says that there is
 // one, and the person decides.
 //
 // The choice is a file that the installer writes too (build/installer.nsh).
@@ -129,6 +129,10 @@ export function createUpdates({ version, updater = null, file, tell = () => {}, 
     download: async () => {
       await download()
       return state
+    },
+    /** Quitting installs nothing this time. */
+    skip() {
+      if (updater) updater.autoInstallOnAppQuit = false
     },
     setAuto(on) {
       mkdirSync(path.dirname(file), { recursive: true })

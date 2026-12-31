@@ -64,6 +64,7 @@ export class VoiceSpeaker {
   private open: Sentence | null = null
   private running = false
   private paused = false
+  private quiet = false
   private round = 0
   private brokenUntil = 0
   private held: Promise<unknown> = Promise.resolve()
@@ -136,6 +137,18 @@ export class VoiceSpeaker {
     this.open.ended = true
     this.open.changed()
     this.open = null
+  }
+
+  /** Reads on without a sound, so it can be heard again at any moment. */
+  silence(on: boolean) {
+    if (this.quiet === on) return
+    this.quiet = on
+    this.tune()
+    // The system's speech keeps the volume it began with; the sentence begins again.
+    if (this.current && !this.current.sound && this.finish && !this.paused) {
+      this.pause()
+      this.resume()
+    }
   }
 
   pause() {
@@ -211,7 +224,7 @@ export class VoiceSpeaker {
     const { volume, speed } = this.status.settings
     if (this.audio) this.audio.playbackRate = speed
     if (this.gain && this.context && this.limiter) {
-      this.gain.gain.value = volume / 100
+      this.gain.gain.value = this.quiet ? 0 : volume / 100
       // Louder than normal goes through a limiter instead of distorting.
       this.gain.disconnect()
       if (volume > 100) this.gain.connect(this.limiter)
@@ -410,7 +423,7 @@ export class VoiceSpeaker {
       if (voice) utterance.voice = voice
       utterance.lang = voice?.lang ?? language
       utterance.rate = settings.speed
-      utterance.volume = Math.min(1, settings.volume / 100)
+      utterance.volume = this.quiet ? 0 : Math.min(1, settings.volume / 100)
       this.finish = () => {
         this.finish = null
         utterance.onend = utterance.onerror = null

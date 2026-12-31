@@ -1,10 +1,12 @@
 // Telling the person that a chat finished, stopped or needs them. The Worker
 // asks the desktop app, so it also works when no window shows the chat.
 
+import { readCommands } from '../shared/commandList'
+import type { ApprovalRequest } from '../shared/types'
 import type { Env } from './env'
 import { callService } from './service'
 
-export type PersonNotice = { kind: 'done' | 'error' | 'approval' | 'question'; conversationId: string; title: string; body: string }
+export type PersonNotice = { kind: 'done' | 'error' | 'approval' | 'question'; conversationId: string; title: string; body: string; /** The card that Allow and Deny on the notification answer. */ approvalId?: string }
 
 const TITLE_CHARS = 80
 const BODY_CHARS = 200
@@ -48,6 +50,26 @@ export function noticeFor(kind: PersonNotice['kind'], chatTitle: string, detail:
     title: cut(chatTitle.replace(/\s+/g, ' ').trim() || 'Sir Code', TITLE_CHARS),
     body: line ? cut(`${LEAD[kind]}: ${line}`, BODY_CHARS) : `${LEAD[kind]}.`,
   }
+}
+
+/** What does not change what a command does or where, and so need not be shown. */
+const PLAIN = ['command', 'commands', 'mode', 'timeout_seconds', 'run_in_background'] as const
+const SHOWN_CHARS = 150
+
+/**
+ * A notification may answer a card itself only when it shows all there is to
+ * decide on: one short command, or one path outside the chat's folder. Anything
+ * with keys, secrets or more to read is answered in the window.
+ */
+export function allowableNotice(card: ApprovalRequest): Pick<PersonNotice, 'body' | 'approvalId'> | null {
+  if (card.keys || card.secrets?.length || card.own) return null
+  const input = card.input && typeof card.input === 'object' ? (card.input as Record<string, unknown>) : {}
+  const plain = card.tool === 'run_command' && !card.detail && Object.keys(input).every((key) => PLAIN.some((name) => name === key))
+  const read = plain ? readCommands(input) : null
+  const what = card.kind === 'outside' ? card.detail : read && 'commands' in read && read.commands.length === 1 ? read.commands[0] : null
+  // Control characters and line breaks could hide a part of it.
+  if (typeof what !== 'string' || !what.trim() || what.length > SHOWN_CHARS || /[\p{Cc}\p{Cf}\u2028\u2029]|\s{3,}/u.test(what)) return null
+  return { approvalId: card.id, body: card.kind === 'outside' ? `${card.tool} wants to use a path outside the chat's folder: ${what}` : `Wants to run: ${what}` }
 }
 
 /** Best effort: a missing desktop app must never break a reply. */

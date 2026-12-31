@@ -6,7 +6,7 @@
 // file service lives in this process: it is the only part that touches the
 // user's disk, and it is confined to the workspace folder chosen in the menu.
 
-import { app, BrowserWindow, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, Notification, safeStorage, screen, session, shell, systemPreferences, webContents } from 'electron'
+import { app, BrowserWindow, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerMonitor, safeStorage, screen, session, shell, systemPreferences, Tray, webContents } from 'electron'
 import { spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
@@ -38,7 +38,9 @@ import { createPathFinder, isNetwork } from './filePaths.mjs'
 import { chatPlace } from '../src/shared/chatPlace.ts'
 import { listView, officeView, readView, saveView } from './fileView.mjs'
 import { createOpener, fileMenu } from './openWith.mjs'
+import { createBackgroundSettings, followWork, HIDDEN, paintMark, QUIT, trayMark, trayTemplate, trayTip } from './background.mjs'
 import { portTaken, serverStarted, whoHas } from './ourServer.mjs'
+import { createVoicePanel } from './voicePanel.mjs'
 import { createWindowGate, pageMenu } from './pageMenu.mjs'
 import { createPageNotices } from './pageNotices.mjs'
 import { connectChatGpt, moveChatGptHint } from './chatgpt-auth.mjs'
@@ -50,7 +52,7 @@ import { mkdir, writeFile } from './checkpoints.mjs'
 import { APP_USER_MODEL_ID, chatInUrl, createNotifier, registerWithWindows } from './notifications.mjs'
 import { createKeyStore } from './keyStore.mjs'
 import { createProviderKeys } from './providerKeys.mjs'
-import { ensureLocalKey } from './local-key.mjs'
+import { ensureLocalKey, KEY_HEADER } from './local-key.mjs'
 import { createSearchApis } from './search-apis.mjs'
 import { killTree } from './tasks.mjs'
 import { fullPath, shownPath, whichHome } from './resolvePaths.mjs'
@@ -139,15 +141,183 @@ const notifier = createNotifier({
     const window = appWindow()
     if (window && !window.isFocused()) window.flashFrame(true)
   },
-  open: (conversationId) => {
-    const window = appWindow()
-    if (!window) return
-    if (window.isMinimized()) window.restore()
-    window.show()
-    window.focus()
-    if (conversationId) sendToWindow('sircode:open-chat', { conversationId })
-  },
+  open: (conversationId) => showWindow(conversationId),
+  decide: (approvalId, decision) => askServer(`/approvals/${encodeURIComponent(approvalId)}`, { decision }),
 })
+
+// ---------------------------------------------------------------------------
+// Going on without the window (background.mjs).
+
+const background = createBackgroundSettings(path.join(app.getPath('userData'), 'background.json'))
+/** Closed by the person: hidden, with the app going on in the tray. */
+let windowClosed = false
+/** Quitting needs no question any more: it was answered, or the system or an installer wants it. */
+let sureToQuit = false
+let tray = null
+let work = null
+
+/** The app's own API, as its page asks it. */
+async function askServer(at, body) {
+  const headers = { [KEY_HEADER]: await ensureLocalKey(), origin: new URL(APP_URL).origin, 'content-type': 'application/json' }
+  const response = await fetch(new URL(`/api${at}`, APP_URL), { headers, signal: AbortSignal.timeout(10_000), ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}) })
+  if (!response.ok) throw new Error(`The app answered ${response.status}.`)
+  return response.json()
+}
+
+/** Brings the window back, on a chat when one is given. */
+function showWindow(conversationId = null) {
+  const window = appWindow()
+  if (!window) return
+  if (window.isMinimized()) window.restore()
+  window.show()
+  window.focus()
+  if (conversationId) sendToWindow('sircode:open-chat', { conversationId })
+}
+
+/** The page may rest while nobody sees it, unless something in it has to go on. */
+const restPage = () => appWindow()?.webContents.setBackgroundThrottling(!voicePanel.talking() && !work?.replies().length)
+
+function hideWindow(window) {
+  const hide = () => {
+    windowClosed = true
+    window.hide()
+    if (!background.read().notice) return
+    const working = work?.replies().length
+    void notifier.notice({
+      title: "Sir Code's window is closed",
+      body: working ? 'The agent goes on working. You are told when it is done or needs you.' : 'Sir Code goes on in the background, with your scheduled tasks. Open it from its icon by the clock.',
+      buttons: [
+        { text: 'Open', click: () => showWindow() },
+        { text: 'Quit', click: () => app.quit() },
+      ],
+    })
+  }
+  // macOS would leave an empty full screen behind.
+  if (window.isFullScreen()) {
+    window.once('leave-full-screen', hide)
+    window.setFullScreen(false)
+  } else hide()
+}
+
+let askingToQuit = false
+/** Quitting ends the replies, so it is asked while there are any. */
+async function askToQuit(count) {
+  if (askingToQuit) return
+  askingToQuit = true
+  const window = appWindow()
+  const question = {
+    type: 'warning',
+    title: 'Sir Code',
+    message: count === 1 ? 'A chat is still working. Quit anyway?' : `${count} chats are still working. Quit anyway?`,
+    detail: 'Quitting stops the work. What is done so far stays, and you can continue it later. To let it go on, only close the window.',
+    buttons: ['Quit', 'Cancel'],
+    defaultId: 1,
+    cancelId: 1,
+  }
+  try {
+    const { response } = await (window?.isVisible() ? dialog.showMessageBox(window, question) : dialog.showMessageBox(question))
+    if (response !== 0) return
+    sureToQuit = true
+    app.quit()
+  } finally {
+    askingToQuit = false
+  }
+}
+
+const trayIcons = new Map()
+/** The app's icon at the sizes screens need, with a dot while a chat works or waits. */
+function trayIcon(mark) {
+  if (!trayIcons.has(mark)) {
+    const source = nativeImage.createFromPath(APP_ICON)
+    const icon = nativeImage.createEmpty()
+    const side = process.platform === 'darwin' ? 18 : 16
+    for (const scaleFactor of [1, 1.25, 1.5, 2, 3]) {
+      const size = Math.round(side * scaleFactor)
+      const bitmap = source.resize({ width: size, height: size, quality: 'best' }).toBitmap()
+      icon.addRepresentation({ scaleFactor, dataURL: nativeImage.createFromBitmap(paintMark(bitmap, size, mark), { width: size, height: size }).toDataURL() })
+    }
+    trayIcons.set(mark, icon)
+  }
+  return trayIcons.get(mark)
+}
+
+function drawTray() {
+  if (!tray || tray.isDestroyed()) return
+  const replies = work?.replies() ?? []
+  const update = updates?.state()
+  tray.setImage(trayIcon(trayMark(replies)))
+  tray.setToolTip(trayTip(replies))
+  tray.setContextMenu(
+    Menu.buildFromTemplate(
+      trayTemplate({
+        replies,
+        update: update?.status === 'ready' ? update.latest : null,
+        act: {
+          open: showWindow,
+          newChat: () => {
+            showWindow()
+            sendToWindow('sircode:new-chat', {})
+          },
+          stopAll: () => void Promise.allSettled(replies.map(({ conversationId }) => askServer('/chat/stop', { conversationId }))).then(() => work?.look()),
+          install: () => void updates.install(),
+          quit: () => app.quit(),
+        },
+      }),
+    ),
+  )
+}
+
+function openTray() {
+  try {
+    tray = new Tray(trayIcon(null))
+    tray.on('click', () => {
+      // macOS opens the menu with it.
+      if (process.platform !== 'darwin') showWindow()
+    })
+  } catch (error) {
+    // Some Linux desktops have none; starting Sir Code again brings the window back there.
+    console.warn(`[tray] ${error?.message ?? error}`)
+  }
+  work = followWork({
+    ask: askServer,
+    changed: () => {
+      drawTray()
+      restPage()
+    },
+  })
+  drawTray()
+}
+
+const voicePanel = createVoicePanel({
+  BrowserWindow,
+  screen,
+  ipcMain,
+  isAway: () => {
+    const window = appWindow()
+    return Boolean(window && !quitting && (windowClosed || window.isMinimized()))
+  },
+  tell: (deed) => sendToWindow('sircode:voice-do', deed),
+  open: () => showWindow(),
+})
+ipcMain.on('sircode:voice-say', (event, voice) => {
+  if (!fromApp(event)) return
+  voicePanel.say(voice)
+  restPage()
+})
+
+// Starting with the computer: only an installed copy, where the system has a switch for it.
+const LOGIN = { args: [HIDDEN], ...(process.platform === 'win32' ? { name: APP_USER_MODEL_ID } : {}) }
+const canStartAtLogin = PACKED && ['win32', 'darwin'].includes(process.platform)
+const backgroundState = () => ({ ...background.read(), login: canStartAtLogin ? app.getLoginItemSettings(LOGIN).openAtLogin : null })
+ipcMain.handle('sircode:background', (event) => (fromApp(event) ? backgroundState() : null))
+ipcMain.handle('sircode:background-save', (event, changes) => {
+  if (!fromApp(event)) return null
+  background.save(changes)
+  if (canStartAtLogin && typeof changes?.login === 'boolean') app.setLoginItemSettings({ ...LOGIN, openAtLogin: changes.login })
+  return backgroundState()
+})
+/** The system started the app when the person signed in, so no window appears. */
+const startsHidden = () => background.read().keep && (process.argv.includes(HIDDEN) || (process.platform === 'darwin' && app.getLoginItemSettings().wasOpenedAtLogin === true))
 
 // The handful of tools that only the desktop shell can run: the clipboard and
 // the right sidebar's file and folder previews.
@@ -202,6 +372,7 @@ const host = {
   webForward: onPage(webForwardTool),
   webReload: onPage(webReloadTool, { restarts: true }),
   notify: (title, body) => notifier.message(title, body),
+  windowClosed: () => windowClosed,
   announce: async (notice) => {
     const result = await notifier.announce(notice)
     if (result.reason) console.log(`[notify] ${notice.kind}: ${result.reason}`)
@@ -1456,6 +1627,7 @@ async function chooseOldChats(window) {
   if (response !== 0) return
   await stopServer()
   await takeChats(folder)
+  sureToQuit = true
   app.relaunch()
   app.quit()
 }
@@ -1478,8 +1650,14 @@ async function openUpdates() {
     version: VERSION,
     updater,
     file: path.join(installData, 'updates.json'),
-    tell: (state) => sendToWindow('sircode:updates', state),
-    beforeInstall: stopServer,
+    tell: (state) => {
+      sendToWindow('sircode:updates', state)
+      drawTray()
+    },
+    beforeInstall: () => {
+      sureToQuit = true
+      return stopServer()
+    },
   })
   updates.start()
 }
@@ -1542,12 +1720,13 @@ function stopApp() {
   killTree(child)
 }
 
-function createWindow() {
+function createWindow({ hidden = false } = {}) {
   const window = new BrowserWindow({
     width: 1280,
     height: 880,
     minWidth: 720,
     minHeight: 520,
+    show: !hidden,
     title: 'Sir Code',
     icon: process.platform === 'win32' ? APP_ICON.replace(/png$/, 'ico') : APP_ICON,
     ...barOptions(process.platform, nativeTheme.shouldUseDarkColors),
@@ -1559,7 +1738,24 @@ function createWindow() {
     },
   })
   mainWindow = window
+  windowClosed = hidden
   followWindow(window)
+  window.on('close', (event) => {
+    if (quitting) return
+    event.preventDefault()
+    if (background.read().keep) hideWindow(window)
+    else app.quit()
+  })
+  window.on('show', () => {
+    windowClosed = false
+  })
+  for (const event of ['show', 'hide', 'minimize', 'restore']) window.on(event, () => voicePanel.settle())
+  // A conversation ends with the page it runs in.
+  for (const event of ['did-navigate', 'render-process-gone']) window.webContents.on(event, () => voicePanel.say(null))
+  // Windows signs the person out: nothing can be asked now.
+  window.on('session-end', () => {
+    sureToQuit = true
+  })
   // Dictation and voice mode use the microphone: only this app's own pages get
   // it here, and only they get what a page would otherwise ask the person for.
   const isOwn = (from) => URL.canParse(from) && APP_ORIGINS.includes(new URL(from).origin)
@@ -2250,15 +2446,16 @@ const registerScreenshotShortcut = () => {
 // second file service on the same port.
 if (removal) {
   void removeData({ kinds: removal, userData, installData, home: app.getPath('home'), workspace: defaultWorkspace(), clearKeys: () => systemKeys.clearAll() }).then((failed) => app.exit(failed.length ? 1 : 0))
-} else if (!app.requestSingleInstanceLock()) {
+} else if (!app.requestSingleInstanceLock() || process.argv.includes(QUIT)) {
   app.quit()
 } else {
-  app.on('second-instance', () => {
-    const [window] = BrowserWindow.getAllWindows()
-    if (window) {
-      if (window.isMinimized()) window.restore()
-      window.focus()
-    }
+  app.on('second-instance', (_event, argv) => {
+    if (argv.includes(QUIT)) {
+      sureToQuit = true
+      // An installer asked for it; a waiting update must not start beside it.
+      updates?.skip()
+      app.quit()
+    } else if (!argv.includes(HIDDEN)) showWindow()
   })
 
   app.whenReady().then(async () => {
@@ -2274,7 +2471,12 @@ if (removal) {
     const runs = await serverRuns()
     await startService()
     await startApp(runs)
-    const window = createWindow()
+    const window = createWindow({ hidden: startsHidden() })
+    openTray()
+    powerMonitor.on('shutdown', () => {
+      sureToQuit = true
+      app.quit()
+    })
     Menu.setApplicationMenu(menu(window))
     window.setTitle(`Sir Code — ${path.basename(workspace)}`)
     console.log(`[files] workspace: ${workspace}`)
@@ -2284,9 +2486,7 @@ if (removal) {
     phone ??= openPhone()
     phone.catch((error) => console.warn('[phone] could not start:', error instanceof Error ? error.message : error))
 
-    app.on('activate', () => {
-      if (!BrowserWindow.getAllWindows().length) createWindow()
-    })
+    app.on('activate', () => showWindow())
   }).catch((error) => {
     // Ending its server is what quitting does.
     if (quitting) return
@@ -2300,7 +2500,15 @@ if (removal) {
 app.on('window-all-closed', () => app.quit())
 app.on('will-quit', () => globalShortcut.unregisterAll())
 app.on('before-quit', (event) => {
-  quitting = true
+  const working = work?.replies().length ?? 0
+  if (working && !sureToQuit) {
+    event.preventDefault()
+    void askToQuit(working)
+    return
+  }
+  quitting = sureToQuit = true
+  work?.stop()
+  voicePanel.close()
   // The database is closed before the program ends, or an installer finds it in use.
   if (server) {
     event.preventDefault()
@@ -2310,6 +2518,7 @@ app.on('before-quit', (event) => {
   updates?.stop()
   stopAllRuns()
   notifier.closeAll()
+  tray?.destroy()
   void phone?.then((gateway) => gateway.close()).catch(() => {})
   stopApp()
   for (const { child } of runningServers.values()) {
