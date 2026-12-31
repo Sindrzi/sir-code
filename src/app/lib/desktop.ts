@@ -277,8 +277,6 @@ type DesktopBridge = {
   onWindowAway?: (listener: () => void) => () => void
   /** Hidden pages that may go. */
   onWebClose?: (listener: (event: { tabs: string[] }) => void) => () => void
-  /** Something was refused in a page on screen because an agent uses it. */
-  onWebRefused?: (listener: (event: { id: number; text: string }) => void) => () => void
   /** The agent is about to act on the page; the cursor should go there. */
   onWebCursor?: (listener: (event: { id: number; x: number; y: number; kind: 'click' | 'move' }) => void) => () => void
   /** A file or folder the agent asked to show in the right sidebar. */

@@ -50,13 +50,13 @@ export function PageNotices() {
                 type="button"
                 onClick={() => {
                   drop(card.key)
-                  void desktop()?.clickWebNotice?.(card.page, card.n)
+                  if (card.n) void desktop()?.clickWebNotice?.(card.page, card.n)
                 }}
                 className="min-w-0 flex-1 text-left"
               >
                 <span className="block break-words text-[13px] font-medium">{card.title}</span>
                 {card.body && <span className="mt-0.5 line-clamp-4 block break-words text-[12.5px] text-muted">{card.body}</span>}
-                <span className="mt-1 block truncate text-[11px] text-faint">{card.host}</span>
+                {card.host && <span className="mt-1 block truncate text-[11px] text-faint">{card.host}</span>}
               </button>
               <button type="button" aria-label="Dismiss" onClick={() => drop(card.key)} className="text-faint hover:text-muted">
                 <X className="size-3.5" />

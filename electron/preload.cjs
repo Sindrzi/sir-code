@@ -133,12 +133,6 @@ contextBridge.exposeInMainWorld('sircodeDesktop', {
     ipcRenderer.on('sircode:web-new-tab', handler)
     return () => ipcRenderer.removeListener('sircode:web-new-tab', handler)
   },
-  /** Something was refused in a page on screen because an agent uses it. */
-  onWebRefused: (listener) => {
-    const handler = (_event, payload) => listener(payload)
-    ipcRenderer.on('sircode:web-refused', handler)
-    return () => ipcRenderer.removeListener('sircode:web-refused', handler)
-  },
   /** The agent is about to act on the page: glide the cursor there. */
   onWebCursor: (listener) => {
     const handler = (_event, payload) => listener(payload)

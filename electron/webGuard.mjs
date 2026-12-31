@@ -57,11 +57,10 @@ const hostOf = (url) => (URL.canParse(url) ? new URL(url).host : 'A page')
 
 /**
  * `agents(id)` says whether an agent works in that page, `ask` puts a question
- * to the person and answers whether they allow it, `askNow` does the same but
- * returns the answer at once, `tell(id, text)` says a line
+ * to the person and answers whether they allow it, `tell(id, text)` says a line
  * to the person who looks at the page.
  */
-export function createWebGuard({ agents, ask, askNow = () => false, tell = () => {} }) {
+export function createWebGuard({ agents, ask, tell = () => {} }) {
   const notes = new Map()
   const on = new Set()
   /** The pages that are just getting their own functions back. */
@@ -71,6 +70,8 @@ export function createWebGuard({ agents, ask, askNow = () => false, tell = () =>
   /** The frames of another site in each page, by their session of the debugger. */
   const inner = new Map()
   const sessions = new WeakSet()
+  /** The files each session's sites may change, and those they wait to hear about. */
+  const folders = new WeakMap()
   const note = (id, text) => {
     const list = notes.get(id) ?? notes.set(id, []).get(id)
     list.push(text)
@@ -116,17 +117,19 @@ export function createWebGuard({ agents, ask, askNow = () => false, tell = () =>
     if (sessions.has(session)) return
     sessions.add(session)
     const allowed = new Set()
-    /** What the person said about each file or folder a site wanted to change. */
-    const answers = []
-    // Electron takes the answer for a file only at once: a "no" here is final for the page, and it cannot ask later.
+    const files = { answers: [], waiting: new Map() }
+    folders.set(session, files)
+    /**
+     * Electron takes the answer about a file only at once. So it is "no" until the
+     * person has said otherwise, and the page's script then asks them and looks again.
+     */
     const mayUse = (host, { fileAccessType, filePath = '', isDirectory }) => {
       // Reading is what the person gave by choosing it.
       if (fileAccessType !== 'writable') return true
-      const known = answers.find((entry) => entry.host === host && (entry.allow ? inside(entry.file, filePath) : entry.file === filePath))
+      const known = files.answers.find((entry) => entry.host === host && (entry.allow ? inside(entry.file, filePath) : entry.file === filePath))
       if (known) return known.allow
-      const allow = Boolean(askNow(`${host} wants to change ${isDirectory ? 'the files in the folder' : 'the file'} ${filePath}.`))
-      answers.push({ host, file: filePath, allow })
-      return allow
+      if (files.waiting.get(host)?.file !== filePath) files.waiting.set(host, { file: filePath, isDirectory })
+      return false
     }
     session.on('will-download', (event, item, contents) => {
       if (!contents || !agents(contents.id)) return
@@ -164,6 +167,21 @@ export function createWebGuard({ agents, ask, askNow = () => false, tell = () =>
 
   return {
     note,
+    /** Whether a site still waits to hear about a file it wanted to change. */
+    folderWaiting: (contents, origin) => !agents(contents.id) && Boolean(folders.get(contents.session)?.waiting.has(hostOf(origin))),
+    /** Asks the person about it. */
+    async askFolder(contents, origin) {
+      const host = hostOf(origin)
+      const files = folders.get(contents.session)
+      const wanted = files?.waiting.get(host)
+      if (!wanted || agents(contents.id)) return false
+      wanted.answer ??= ask(`${host} wants to change ${wanted.isDirectory ? 'the files in the folder' : 'the file'} ${wanted.file}.`, contents.id).then((allow) => {
+        files.answers.push({ host, file: wanted.file, allow: Boolean(allow) })
+        if (files.waiting.get(host) === wanted) files.waiting.delete(host)
+        return Boolean(allow)
+      })
+      return wanted.answer
+    },
     /** What happened in a page since the last time, for the agent. */
     take(id) {
       const list = notes.get(id) ?? []
