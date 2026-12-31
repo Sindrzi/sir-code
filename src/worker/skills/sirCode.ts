@@ -263,6 +263,7 @@ Change the model with /model or the picker, for the next message on, also while 
 - **Shortcuts**: the keyboard shortcuts.
 - **Profile**: picture, nickname, full name (shown as first name and one letter), what the person does, hobbies, coding experience, how answers should be. Asked once at the first start, where every question can be skipped; changed here. The model reads it, except the picture, unless "Let the model read this" is off.
 - **General**: appearance (light, dark, system), today's usage, how deep and how many subagents, the model that checks goals, always-on tools and smart tool search, the latest projects, and which services are connected.
+- **Updates**, in the desktop app only: the installed and the newest version, "Check for updates", what is new, install, and "Update automatically", which the installer asks about too. Off, a new version only shows a download icon beside the account at the bottom left. A copy run from its source folder cannot update itself; it links to the installer.
 - **Data**: delete every chat. It cannot be undone.
 - **Computer**: only on a connected phone, first in its list: the computer it uses, and Disconnect. A phone does not show the settings that stay on the computer, and cannot move a chat to another folder or project, change a project's folder or instructions, or delete a project. A new chat, project or scheduled task from a phone only takes a folder the computer knows already; another is chosen on the computer first.
 

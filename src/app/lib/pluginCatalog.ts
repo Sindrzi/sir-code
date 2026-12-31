@@ -89,7 +89,7 @@ export const CONNECTORS: Plugin[] = [
     color: '#4285f4',
     iconUrl: '/plugins/chrome.svg',
     builtIn: true,
-    note: 'One-time setup: open chrome://extensions, turn on Developer mode, choose “Load unpacked” and select the browser-extension folder inside your Sir Code folder. The toolbar button opens the chat in the browser’s side panel and puts the current tab in a “Sir Code” tab group. Keep Sir Code running and the browser open; the extension reconnects by itself. It only talks to 127.0.0.1 and sends nothing to the internet.',
+    note: 'One-time setup: open chrome://extensions, turn on Developer mode, choose “Load unpacked” and select the browser-extension folder: resources\\app\\browser-extension where Sir Code is installed, or in its source folder. The toolbar button opens the chat in the browser’s side panel and puts the current tab in a “Sir Code” tab group. Keep Sir Code running and the browser open; the extension reconnects by itself. It only talks to 127.0.0.1 and sends nothing to the internet.',
     tools: [
       { name: 'browser_status', description: 'Check whether the extension is connected, which browser it is, and where its folder lives.', source: 'Sir Code extension' },
       { name: 'browser_tabs', description: 'List open tabs and open, focus, close, reload, or go back and forward in them.', source: 'Sir Code extension' },

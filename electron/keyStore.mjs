@@ -237,5 +237,11 @@ export function createKeyStore({ platform = process.platform, load = loadKeyring
         for (const { account } of found) if (own.test(account)) await drop(account).catch((error) => (refused ??= error))
         if (refused) throw refused
       }),
+    /** Every entry of the app, when it is uninstalled and the person wants none kept. */
+    clearAll: () =>
+      inTurn(async () => {
+        const { findCredentialsAsync } = await keyring()
+        for (const { account } of await findCredentialsAsync(SERVICE)) await drop(account)
+      }),
   }
 }

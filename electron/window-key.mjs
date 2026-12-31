@@ -1,9 +1,10 @@
 // Puts the local key on what the app's own window asks its server. The page
 // itself never sees the key, so nothing shown in the window can read it.
 
+import { APP_ORIGINS } from './appPlace.mjs'
 import { KEY_HEADER } from './local-key.mjs'
 
-export const APP_ORIGINS = ['http://localhost:5173', 'http://127.0.0.1:5173']
+export { APP_ORIGINS }
 
 /** The request's headers, with the key only from the app's page to its own /api. */
 export function keyedHeaders({ url, initiatorOrigin }, headers, key) {

@@ -1,0 +1,14 @@
+# Changelog
+
+What is new in each version. The part under a version's heading becomes the notes
+of its release on GitHub, and "What is new" in Settings, Updates.
+
+To release: raise `version` in package.json, write its part here, and merge into
+main. GitHub Actions builds the installers and publishes them.
+
+## 0.1.0
+
+- The first version with an installer for Windows (.exe and .msi). Sir Code no longer needs its source folder, bun or a terminal window.
+- Chats of a copy that ran from its source folder can be brought in at the first start.
+- Updates: automatic, or when you choose, in Settings, Updates.
+- Uninstalling asks what to keep.

@@ -37,8 +37,9 @@ export function shortcutPlan(existing, wanted) {
 
 /**
  * Windows drops notifications, without an error, from a program that has no
- * Start Menu shortcut carrying its AppUserModelID. An installer would make one;
- * this app runs from its folder, so it makes its own.
+ * Start Menu shortcut carrying its AppUserModelID. The installer makes one, which
+ * gets the click handler here; an app run from its folder has no `main` in the
+ * program itself, so its shortcut names it.
  */
 export function registerWithWindows({ app, shell, main, cwd, log = () => {} }) {
   if (process.platform !== 'win32') return
@@ -55,7 +56,7 @@ export function registerWithWindows({ app, shell, main, cwd, log = () => {} }) {
     // id from it when it is already there. Both shortcuts must agree on it.
     const clsid = read(path.join(programs, 'Electron.lnk'))?.toastActivatorClsid || TOAST_ACTIVATOR_CLSID
     app.setToastActivatorCLSID(clsid)
-    const wanted = { target: process.execPath, args: `"${main}"`, cwd, appUserModelId: APP_USER_MODEL_ID, toastActivatorClsid: clsid }
+    const wanted = { target: process.execPath, args: main ? `"${main}"` : '', cwd, appUserModelId: APP_USER_MODEL_ID, toastActivatorClsid: clsid }
     for (const name of ['Sir Code.lnk', 'Sir Code (desktop).lnk']) {
       const file = path.join(programs, name)
       const plan = shortcutPlan(read(file), wanted)

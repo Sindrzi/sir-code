@@ -1,0 +1,95 @@
+# The installers for Windows.
+#
+# On a pull request that touches how the app is packed or updated: builds them
+# and tries them on a real Windows (scripts/tryInstaller.mjs). Nothing is published.
+#
+# On main: when the version in package.json has no release yet, the same, and
+# then a GitHub release. Installed copies find it and update.
+name: Installers
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - .github/workflows/installers.yml
+      - build/**
+      - electron/**
+      - scripts/package.mjs
+      - scripts/tryInstaller.mjs
+      - package.json
+      - bun.lock
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installers-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.look.outputs.version }}
+      build: ${{ steps.look.outputs.build }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(jq -r .version package.json)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_EVENT_NAME" = push ] && gh release view "v$version" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "Version $version is released already."
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  windows:
+    needs: version
+    if: needs.version.outputs.build == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      - run: bun scripts/package.mjs
+      - run: bun scripts/tryInstaller.mjs
+      - uses: actions/upload-artifact@v5
+        with:
+          name: installers
+          path: |
+            release/out/*.exe
+            release/out/*.exe.blockmap
+            release/out/*.msi
+            release/out/latest.yml
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+  release:
+    needs: [version, windows]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v6
+        with:
+          name: installers
+          path: installers
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          # The part of the changelog about this version.
+          awk -v heading="## $VERSION" 'index($0, "## ") == 1 { on = ($0 == heading); next } on' CHANGELOG.md > notes.md
+          gh release create "v$VERSION" installers/* --target "$GITHUB_SHA" --title "Sir Code $VERSION" --notes-file notes.md

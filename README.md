@@ -26,6 +26,32 @@ window needs no link.
 The app opens straight into the chat. It seeds one sample conversation on the
 first run and shows a setup card until a model API is connected.
 
+## Installers and updates
+
+People install Sir Code with `Sir-Code-Setup-x.y.z.exe` or `.msi` from the
+[releases](https://github.com/sindrzi/sir-code/releases); neither needs bun, the
+source or a terminal. The `.msi` runs the `.exe` without questions, for tools that
+install many computers. Neither is signed with a paid certificate, so Windows
+shows "unknown publisher" at the first start.
+
+- `bun run package` on Windows builds both into `release/out`; `--dir` stops at the
+  unpacked app on any system. `scripts/package.mjs` puts together what the app needs,
+  `build/electron-builder.mjs` describes the installers and `build/installer.nsh` has
+  their own pages: "Update automatically", and what to keep when uninstalling.
+- To release: raise `version` in `package.json`, write its part in `CHANGELOG.md` and
+  merge into `main`. `.github/workflows/installers.yml` builds, tries everything on a
+  real Windows (`scripts/tryInstaller.mjs`) and publishes the release.
+- An installed copy runs the built Worker itself (`electron/server.mjs`) at
+  `localhost:41730` and keeps its database in `%APPDATA%\Sir Code\data`; an `.env`
+  for model keys may stand in `%APPDATA%\Sir Code`. At the first start it offers the
+  chats of a copy that ran from its source folder (`electron/moveData.mjs`), which
+  stay there too. Before a new version opens the database, it keeps one copy in
+  `data\backup`.
+- `electron/updates.mjs` looks for a new release at the start and every six hours.
+  With automatic updates it also downloads, and installs when the app closes.
+- Uninstalling keeps everything unless the person clears a box
+  (`electron/uninstallData.mjs`). Files in the workspace are never removed.
+
 ## Model providers
 
 The built-in API is OpenCode Go (`https://opencode.ai/zen/go/v1`): put your Go

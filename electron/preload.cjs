@@ -174,6 +174,19 @@ contextBridge.exposeInMainWorld('sircodeDesktop', {
     ipcRenderer.on('sircode:app-screenshot', handler)
     return () => ipcRenderer.removeListener('sircode:app-screenshot', handler)
   },
+  /** New versions of the app (updates.mjs). */
+  updates: {
+    state: () => ipcRenderer.invoke('sircode:updates-state'),
+    check: () => ipcRenderer.invoke('sircode:updates-check'),
+    download: () => ipcRenderer.invoke('sircode:updates-download'),
+    setAuto: (on) => ipcRenderer.invoke('sircode:updates-auto', on),
+    install: () => ipcRenderer.invoke('sircode:updates-install'),
+    onState: (listener) => {
+      const handler = (_event, state) => listener(state)
+      ipcRenderer.on('sircode:updates', handler)
+      return () => ipcRenderer.removeListener('sircode:updates', handler)
+    },
+  },
   /** The sidebar's terminal: the same shells the agent's tools can use. */
   terminal: {
     open: (shell, cwd) => ipcRenderer.invoke('sircode:terminal-open', shell, cwd),
