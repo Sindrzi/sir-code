@@ -1491,7 +1491,7 @@ export const ALL_TOOLS: ToolDef[] = [
           task: { type: 'string', description: 'The full task, with everything the helper needs to know and what to report back.' },
           title: { type: 'string', description: 'A short name shown on the list, e.g. "Restyle the settings page". Defaults to the first line of the task.' },
           model: { type: 'string', description: 'Optional model id, when a cheaper or stronger one fits the task; list_models shows them with the efforts each accepts. Defaults to yours.' },
-          effort: { type: 'string', enum: [...EFFORT_LEVELS], description: 'Optional reasoning effort for this helper. Defaults to yours.' },
+          effort: { type: 'string', enum: [...EFFORT_LEVELS], description: 'Optional reasoning effort for this helper, one its model accepts. Defaults to yours when the model takes it.' },
           tools: {
             type: 'array',
             items: { type: 'string' },
@@ -1697,7 +1697,7 @@ export const ALL_TOOLS: ToolDef[] = [
             type: 'string',
             description: 'Optional model id from list_models. Defaults to the model saved on that chat.',
           },
-          effort: { type: 'string', enum: [...EFFORT_LEVELS], description: 'Optional thinking effort for this reply.' },
+          effort: { type: 'string', enum: [...EFFORT_LEVELS], description: 'Optional thinking effort for this reply and the ones after it. Defaults to the one saved on that chat.' },
         },
         required: ['id', 'content'],
       },
@@ -1708,7 +1708,7 @@ export const ALL_TOOLS: ToolDef[] = [
     function: {
       name: 'update_chat',
       description:
-        'Changes an existing chat: its title, saved model, pinned state, archived state or project. Use list_projects first when moving it. Use it only when the person explicitly asks to rename, pin, unpin, archive, unarchive, change the model or move a chat. It does not start a reply.',
+        'Changes an existing chat: its title, saved model, thinking effort, pinned state, archived state or project. Use list_projects first when moving it. Use it only when the person explicitly asks to rename, pin, unpin, archive, unarchive, change the model or effort or move a chat. It does not start a reply.',
       parameters: {
         type: 'object',
         properties: {
@@ -1718,6 +1718,7 @@ export const ALL_TOOLS: ToolDef[] = [
             type: 'string',
             description: 'The model saved for this chat and used by its next reply: an id from list_models.',
           },
+          effort: { type: 'string', enum: [...EFFORT_LEVELS], description: 'The thinking effort saved for this chat, from its next reply on.' },
           pinned: { type: 'boolean', description: 'True pins the chat to the top; false unpins it.' },
           archived: { type: 'boolean', description: 'True hides the chat under Archived; false restores it to the normal list.' },
           projectId: {

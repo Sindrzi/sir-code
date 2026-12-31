@@ -350,7 +350,7 @@ export async function startTurn(
           change(() => ({ userMessage: null }))
         }
         // The chat goes on with what this reply works with, unless something else was chosen since.
-        if (!live && !isNew && !event.chosenLater) client.setQueryData<ConversationPage>(['conversation', event.conversation.id], (old) => old && { ...old, conversation: { ...old.conversation, model: event.conversation.model } })
+        if (!live && !isNew && !event.chosenLater) client.setQueryData<ConversationPage>(['conversation', event.conversation.id], (old) => old && { ...old, conversation: { ...old.conversation, model: event.conversation.model, effort: event.conversation.effort } })
         options.onStart?.(event.conversation.id, event.chosenLater === true)
         break
       }

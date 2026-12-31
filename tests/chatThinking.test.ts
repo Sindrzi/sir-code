@@ -5,7 +5,8 @@ import { Hono } from 'hono'
 import type { Schedule } from '../src/shared/schedules'
 import type { ActivityStep, Message } from '../src/shared/types'
 import { workTrace } from '../src/worker/context'
-import { ensureSchema } from '../src/worker/db'
+import { runChatTool } from '../src/worker/chats'
+import { ensureSchema, mapConversation } from '../src/worker/db'
 import type { AppContext, Env } from '../src/worker/env'
 import { chat } from '../src/worker/routes/chat'
 import { createSchedule, draftSchedule, loadSchedule, updateSchedule } from '../src/worker/schedules'
@@ -132,6 +133,39 @@ test('a helper whose level was refused says so in its session, and its model nev
   expect(server.sent.length).toBeGreaterThan(0)
   expect(JSON.stringify(server.sent.map((sent) => sent.body.messages))).not.toContain('refused the thinking level')
   expect(server.sent.at(-1)!.body.messages.some((message: { role: string; content: unknown }) => message.role === 'assistant' && !message.content)).toBe(false)
+})
+
+test('two chats an agent makes with one model keep the level each was given', async () => {
+  server = modelServer()
+  const ctx = { db, env: { ...server.env, DB: db }, owner: 'me', model: 'glm-5.4', effort: 'low', approvals: 'auto', projectId: null, workdir: null, conversationId: 'c', scheduleId: '' }
+  const use = (name: string, input: object) => runChatTool(ctx as never, name, input)
+  await use('create_chats', { chats: [{ title: 'One', task: 'Hi', effort: 'high' }, { title: 'Two', task: 'Hi', effort: 'max' }, { title: 'Empty', effort: 'high' }] })
+  const kept = async () => Object.fromEntries((await db.prepare(`SELECT * FROM conversations`).all<Record<string, unknown>>()).results.map((row) => [row.title, mapConversation(row).effort]))
+  expect(await kept()).toEqual({ One: 'high', Two: 'max', Empty: 'high' })
+  const id = async (title: string) => (await db.prepare(`SELECT id FROM conversations WHERE title = ?`).bind(title).first<{ id: string }>())!.id
+  // More work in it goes on with its own level, not with that of the chat that asks.
+  expect((await use('start_chat', { id: await id('Two'), content: 'More' }))?.launches?.[0]).toMatchObject({ effort: 'max' })
+  expect((await use('start_chat', { id: await id('One'), content: 'More', effort: 'low' }))?.launches?.[0]).toMatchObject({ effort: 'low' })
+  expect((await use('update_chat', { id: await id('Empty'), effort: 'max' }))?.output).toContain('Max thinking')
+  expect((await use('update_chat', { id: await id('Empty'), title: 'Named' }))?.output).toContain('Max thinking')
+  expect((await use('update_chat', { id: await id('Two'), effort: 'minimal' }))?.error).toContain('does not accept')
+  expect(await kept()).toEqual({ One: 'low', Two: 'max', Named: 'max' })
+  // The app hears it with the reply, and the request carries it.
+  const events = await say({ conversationId: await id('Two'), model: 'glm-5.4', effort: 'max' })
+  expect(events.find((event) => event.type === 'start')).toMatchObject({ conversation: { effort: 'max' } })
+  expect(levels()).toEqual(['max'])
+})
+
+test('a helper asked for a level its model lacks is refused, and is told what there is', async () => {
+  server = modelServer()
+  await say({ model: 'glm-5.4' })
+  const { id } = (await db.prepare(`SELECT id FROM conversations`).first<{ id: string }>())!
+  const spawn = (input: object) => runSubagentTool({ db, env: { ...server.env, DB: db } as Env, owner: 'me', conversationId: id, depth: 0, maxDepth: 2, model: 'glm-5.4', effort: 'low', approvals: 'auto', projectId: null, waitUntil: () => {} }, 'spawn_subagent', { task: 'Look', title: 'T', ...input })
+  expect((await spawn({ effort: 'minimal' }))?.error).toContain('It accepts low, high, max')
+  expect((await spawn({ effort: 'max' }))?.output).toContain('glm-5.4 with Max thinking')
+  expect((await spawn({ effort: 'high' }))?.output).toContain('High thinking')
+  const rows = await db.prepare(`SELECT effort FROM subagents ORDER BY rowid`).all<{ effort: string }>()
+  expect(rows.results.map((row) => row.effort)).toEqual(['max', 'high'])
 })
 
 test('a helper gets the level only when its own model takes it', async () => {

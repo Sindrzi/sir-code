@@ -163,7 +163,7 @@ export function Chat() {
     setSavedModel(newModel)
     localStorage.setItem(MODEL_STORAGE_KEY, newModel)
   }, [persist, newModel])
-  // Each model keeps its own level, because each accepts its own set.
+  // For new chats: each model keeps its own level, because each accepts its own set.
   const [efforts, setEfforts] = useState<Record<string, string>>(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(EFFORTS_KEY) ?? '{}') as unknown
@@ -295,7 +295,10 @@ export function Chat() {
   )
   const model = chatModel(conversation?.model ?? fresh?.model, newModel, modelList ?? [])
   const infoOf = (id: string) => modelList?.find((entry) => entry.id === id)
-  const effort = carryEffort(fresh?.choices?.efforts[model] ?? efforts[model] ?? DEFAULT_EFFORT, infoOf(model))
+  // The chat's own level: two chats with one model can think differently. The
+  // last choice for a model is only where a new chat starts, or one of an older computer.
+  const ownEffort = conversation?.effort === undefined ? undefined : conversation.effort || DEFAULT_EFFORT
+  const effort = carryEffort(ownEffort ?? fresh?.choices?.efforts[model] ?? efforts[model] ?? DEFAULT_EFFORT, infoOf(model))
   const mine = turn !== null
   const busy = mine && turn.status !== 'error'
   const neverAuto = useNeverAuto()

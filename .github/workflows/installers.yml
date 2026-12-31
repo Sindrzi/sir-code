@@ -92,4 +92,4 @@ jobs:
         run: |
           # The part of the changelog about this version.
           awk -v heading="## $VERSION" 'index($0, "## ") == 1 { on = ($0 == heading); next } on' CHANGELOG.md > notes.md
-          gh release create "v$VERSION" installers/* --target "$GITHUB_SHA" --title "Sir Code $VERSION" --notes-file notes.md
+          gh release create "v$VERSION" installers/* --target "$GITHUB_SHA" --title "Sir Code ${VERSION/.0-/ }" --notes-file notes.md
