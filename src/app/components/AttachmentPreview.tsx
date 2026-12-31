@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 
+import { shortFacts } from '../../shared/fileFacts'
 import type { MentionPreview } from '../../shared/mentions'
 import { PREVIEW_EVENT, readMention, type PreviewItem, type PreviewRequest } from '../lib/attachmentPreview'
 import { cx } from '../lib/cx'
@@ -105,8 +106,14 @@ function Viewer({ request, onClose }: { request: PreviewRequest; onClose: () => 
       transition={{ duration: 0.15 }}
     >
       <div className="flex h-14 shrink-0 items-center gap-1 px-3 text-white" onMouseDown={onBackdrop}>
-        <p className="min-w-0 truncate pl-2 text-[13.5px] font-medium">{item.label}</p>
-        {file?.bytes !== undefined && file.type !== 'folder' && <span className="shrink-0 pl-2 text-[12px] text-white/60">{formatSize(file.bytes)}</span>}
+        <div className="min-w-0 pl-2 leading-tight">
+          <p className="truncate text-[13.5px] font-medium">{item.label}</p>
+          {file?.bytes !== undefined && file.type !== 'folder' && (
+            <p className="line-clamp-2 pt-0.5 text-[12px] text-white/60">
+              {[...shortFacts(file.facts), formatSize(file.bytes), file.facts?.taken ? `Taken ${file.facts.taken}` : file.facts?.modified ? `Changed ${file.facts.modified}` : ''].filter(Boolean).join(' · ')}
+            </p>
+          )}
+        </div>
         <span className="flex-1" />
         {items.length > 1 && (
           <span className="shrink-0 px-2 text-[12px] tabular-nums text-white/60" aria-live="polite">

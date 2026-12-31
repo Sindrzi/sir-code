@@ -3,6 +3,7 @@
 // saved message stays as written; the note only travels to the model.
 
 import type { InputImage } from '../shared/types'
+import { factsText, type FileFacts } from '../shared/fileFacts'
 import { parseMentions, type Mention } from '../shared/mentions'
 import type { ContentPart } from './ai'
 
@@ -13,7 +14,7 @@ const FILE_LINES = 2_000
 const FILE_CHARS = 50_000
 const NOTE_CHARS = 150_000
 
-export type ResolvedMention = { mention: Mention } & (
+export type ResolvedMention = { mention: Mention; facts?: FileFacts } & (
   | { type: 'chat'; title: string }
   | { type: 'text'; path: string; content: string; truncated: boolean }
   | { type: 'folder'; path: string; listing: string[]; truncated: boolean }
@@ -25,13 +26,13 @@ export type ResolvedMention = { mention: Mention } & (
 
 const attribute = (value: string) => value.replace(/["<>\n]/g, ' ')
 
-const fileBlock = (label: string, path: string, content: string, truncated: boolean, room: number) => {
+const fileBlock = (label: string, path: string, content: string, truncated: boolean, room: number, modified?: string) => {
   const lines = content.split('\n')
   let text = lines.slice(0, FILE_LINES).join('\n')
   if (text.length > Math.min(FILE_CHARS, room)) text = text.slice(0, Math.min(FILE_CHARS, room))
   const cut = truncated || text.length < content.length
   return [
-    `<mentioned_file name="${attribute(label)}" path="${attribute(path)}">`,
+    `<mentioned_file name="${attribute(label)}" path="${attribute(path)}"${modified ? ` last_changed="${attribute(modified)}"` : ''}>`,
     text,
     '</mentioned_file>',
     ...(cut ? [`Only the beginning of ${path} is shown. Use read_file with start_line for the rest.`] : []),
@@ -51,15 +52,17 @@ export function mentionNote(mentions: ResolvedMention[], { maxChars = NOTE_CHARS
   for (const item of mentions) {
     const { label } = item.mention
     const name = `@${label}`
+    const facts = factsText(item.facts)
+    const known = facts ? ` (${facts})` : ''
     if (item.type === 'chat') chats.push(`- "${item.title}" → read_chat ${JSON.stringify({ id: item.mention.ref }, null, 1).replace(/\n\s*/g, ' ')}`)
     else if (item.type === 'missing') add(`${name} cannot be read: ${item.reason} Say so if it matters for the answer.`)
     else if (item.type === 'image')
-      add(item.shown ? `${name} is a picture attached to this message, right after the text "[${label}]". File: ${item.path}` : `${name} is a picture you are not shown. File: ${item.path} (image_info, image_ocr and image_crop can work with it).`)
-    else if (item.type === 'binary') add(`${name} is a file: ${item.path} (${item.mediaType}, ${item.bytes.toLocaleString('en-US')} bytes). Its content is not included; use your tools if you need it.`)
+      add(item.shown ? `${name} is a picture attached to this message, right after the text "[${label}]". File: ${item.path}${known}` : `${name} is a picture you are not shown. File: ${item.path}${known}. image_info, image_ocr and image_crop can work with it.`)
+    else if (item.type === 'binary') add(`${name} is a file: ${item.path} (${item.mediaType}, ${item.bytes.toLocaleString('en-US')} bytes${facts ? `, ${facts}` : ''}). Its content is not included; use your tools if you need it.`)
     else if (item.type === 'folder')
       add(`${name} is the folder ${item.path}. It contains${item.truncated ? ' (first entries only)' : ''}:\n${item.listing.map((entry) => `- ${entry}`).join('\n') || '(nothing)'}`)
     else if (room < 500) add(`${name} is a text file: ${item.path}. There was no room for its content here; use read_file.`)
-    else add(fileBlock(label, item.path, item.content, item.truncated, room))
+    else add(fileBlock(label, item.path, item.content, item.truncated, room, item.facts?.modified))
   }
   return [
     '# What the person mentioned with @',

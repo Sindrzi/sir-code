@@ -23,6 +23,7 @@ import {
   type MentionItem,
   type MentionResults,
 } from '../../shared/mentions'
+import type { FileFacts } from '../../shared/fileFacts'
 import type { InputImage } from '../../shared/types'
 import { flatMentions } from '../components/MentionMenu'
 import { api, ApiError } from './api'
@@ -168,9 +169,10 @@ export function useComposerMentions({
         const params = placeParams(place)
         params.set('name', label)
         params.set('chat', place.conversationId ?? chat)
-        const saved = await api<{ path: string; bytes: number; mediaType: string; url: string }>(`/mentions/upload?${params}`, { method: 'POST', body })
+        if (attachment.modified) params.set('modified', String(Math.floor(attachment.modified)))
+        const saved = await api<{ path: string; bytes: number; mediaType: string; url: string; facts?: FileFacts }>(`/mentions/upload?${params}`, { method: 'POST', body })
         settle(label, local, saved.path)
-        update({ ref: saved.path, path: saved.path, mediaType: saved.mediaType, url: saved.url, downloadUrl: `${saved.url}?download=1` })
+        update({ ref: saved.path, path: saved.path, mediaType: saved.mediaType, url: saved.url, downloadUrl: `${saved.url}?download=1`, facts: saved.facts })
       } catch (error) {
         const offline = !(error instanceof ApiError) || error.code === 'offline'
         // Without the desktop service a picture or a short text still fits
@@ -248,7 +250,7 @@ export function useComposerMentions({
           .map(async (file): Promise<Added> => {
             const dataUrl = PICTURE.test(file.type) ? await dataUrlOf(file) : undefined
             const name = file.name || `file.${file.type.split('/')[1] || 'bin'}`
-            return { body: file, attachment: { kind: dataUrl ? 'image' : 'workspace', name, size: file.size, mediaType: file.type || undefined, dataUrl } }
+            return { body: file, attachment: { kind: dataUrl ? 'image' : 'workspace', name, size: file.size, modified: file.lastModified || undefined, mediaType: file.type || undefined, dataUrl } }
           }),
       )
       attach(added)
@@ -463,7 +465,7 @@ export function useComposerMentions({
   const previews: PreviewItem[] = files.map((file) => ({
     label: file.label,
     ...(file.url && file.mediaType && !file.mediaType.startsWith('text/') && /^(?:image|video|audio)\//.test(file.mediaType)
-      ? { ready: { type: 'image' as const, name: file.label, mediaType: file.mediaType, bytes: file.size, url: file.url, downloadUrl: file.downloadUrl } }
+      ? { ready: { type: 'image' as const, name: file.label, mediaType: file.mediaType, bytes: file.size, facts: file.facts, url: file.url, downloadUrl: file.downloadUrl } }
       : isLocal(file)
         ? { ready: { type: 'text' as const, name: file.label, bytes: file.size, content: file.content ?? 'This file is still being added.' } }
         : { mention: { kind: 'attachment' as const, ref: file.ref, place } }),

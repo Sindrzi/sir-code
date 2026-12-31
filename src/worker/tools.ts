@@ -270,7 +270,7 @@ export const ALL_TOOLS: ToolDef[] = [
     function: {
       name: 'file_info',
       description:
-        'Reports a file or folder without reading its contents into context: exact size in bytes, created and modified times, permissions, MIME type, and for files a SHA-256 checksum. Text files also get line, word and character counts. Use it to verify a generated asset, compare builds, or check that a file exists and changed.',
+        'Reports a file or folder without reading its contents into context: exact size in bytes, created and modified times, permissions, MIME type, and for files a SHA-256 checksum. A picture, video or sound also gets its dimensions, its length and when it was taken, where the file says so. Text files also get line, word and character counts. Use it to verify a generated asset, compare builds, or check that a file exists and changed.',
       parameters: { type: 'object', properties: { path: pathProp }, required: ['path'] },
     },
   },
@@ -1850,7 +1850,7 @@ export const ALL_TOOLS: ToolDef[] = [
     function: {
       name: 'wait_for',
       description:
-        'Waits for something to happen and wakes you in this chat when it does. Give a path to watch a file or folder, or a tool with its input: the app repeats that call until its answer is what you wait for. It returns at once (or says that it is so already); the wait is a background task, needs no model meanwhile, and ends by itself after timeout_seconds; it is lost when the app closes. For example, the person ending Play mode in Roblox Studio is the Studio connector\'s tool that tells the mode, until its answer matches the edit mode. The repeated call must only look and change nothing.',
+        'Waits for something to happen and wakes you in this chat when it does. Use it whenever the next step depends on an event you do not control: the person asks for something "when" or "once" it happens, they must first do something in an app, or another program must write, finish or come back. Not for your own background tasks (you are told anyway), a server ready in seconds (wait_for_http) or a clock time (schedule_task). Give a path to watch a file or folder, or a tool with its input: the app repeats that call until its answer is what you wait for. It returns at once (or says that it is so already); the wait is a background task, needs no model meanwhile, and ends by itself after timeout_seconds; it is lost when the app closes. For example, the person ending Play mode in Roblox Studio is the Studio connector\'s tool that tells the mode, until its answer matches the edit mode. The repeated call must only look and change nothing.',
       parameters: {
         type: 'object',
         properties: {

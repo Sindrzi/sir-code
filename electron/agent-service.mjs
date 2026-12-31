@@ -51,8 +51,10 @@ import { fullPath, resolvePaths, shownPath, whichHome } from './resolvePaths.mjs
 import { pageAddress } from './webAddress.mjs'
 import { createSkillFiles } from './skillFiles.mjs'
 import { createSkillPackages } from './skillPackages.mjs'
+import { fileFacts } from './fileFacts.mjs'
 import { commandEnds, commandText, readCommands } from '../src/shared/commandList.ts'
 import { chatPlace, isChatPlace, isOthers } from '../src/shared/chatPlace.ts'
+import { durationText } from '../src/shared/fileFacts.ts'
 import { belowKeys, judgeKeys } from '../src/shared/keysFolder.ts'
 import { diffLines, editLines, lineRange, numbered, replaceOnce } from '../src/shared/tools/edits.mjs'
 import { formatFetchedPage, htmlToText } from '../src/shared/tools/pages.mjs'
@@ -588,6 +590,10 @@ async function fileInfo(root, input) {
     lines.push(`Entries: ${children.length}`)
     return lines.join('\n')
   }
+  const { width, height, durationMs, taken } = await fileFacts(file, info)
+  if (width) lines.push(`Dimensions: ${width}×${height} px`)
+  if (durationMs) lines.push(`Duration: ${durationText(durationMs)}`)
+  if (taken) lines.push(`Taken: ${taken}`)
   if (info.size > 100 * 1024 * 1024) {
     lines.push('SHA-256: not computed (the file is over 100 MB)')
     return lines.join('\n')

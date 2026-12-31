@@ -1,5 +1,6 @@
 import { LoaderCircle, Play, X } from 'lucide-react'
 
+import { shortFacts } from '../../shared/fileFacts'
 import type { Mention } from '../../shared/mentions'
 import { openAttachmentPreview, type MentionPlace, type PreviewItem } from '../lib/attachmentPreview'
 import { formatSize } from '../lib/desktop'
@@ -38,7 +39,7 @@ export function ComposerAttachments({
           >
             <FileThumb file={file} />
             <span className="max-w-[180px] truncate font-medium text-fg">{file.note || file.label}</span>
-            <span className="shrink-0 text-faint">{formatSize(file.size)}</span>
+            <span className="shrink-0 text-faint">{[...shortFacts(file.facts), formatSize(file.size)].join(' · ')}</span>
             {file.saving && <LoaderCircle className="size-3 shrink-0 animate-spin text-faint" aria-label="Adding" />}
           </button>
           <button type="button" aria-label={`Remove ${file.label}`} onClick={() => onRemove({ kind: 'attachment', ref: file.ref })} className={removeButton}>

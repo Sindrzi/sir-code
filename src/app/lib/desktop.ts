@@ -4,6 +4,7 @@
 // bigger as a copy inside the agent's workspace. In a browser there is no
 // bridge: a plain file input can only hand over the text of small files.
 
+import type { FileFacts } from '../../shared/fileFacts'
 import type { FileKind } from '../../shared/fileKinds'
 
 /** A card from a page of the built-in browser. */
@@ -17,6 +18,10 @@ export type Attachment = {
   kind: 'inline' | 'workspace' | 'image'
   name: string
   size: number
+  /** When the person's file was last changed, in ms. */
+  modified?: number
+  /** Its dimensions, length and dates, once the desktop service has read them. */
+  facts?: FileFacts
   /** The text, when it travelled inline. */
   content?: string
   /** Where it lives: the workspace path for copied files, the disk path for inline ones. */

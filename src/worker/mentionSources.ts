@@ -201,13 +201,13 @@ export async function expandMentions(
           return typed ? null : missing(file.error ?? 'it could not be opened.')
         }
         const path = file.path ?? file.name ?? mention.label
-        if (file.type === 'text') return { item: { type: 'text', mention, path, content: file.content ?? '', truncated: file.truncated === true } }
+        if (file.type === 'text') return { item: { type: 'text', mention, path, content: file.content ?? '', truncated: file.truncated === true, facts: file.facts } }
         if (file.type === 'folder') return { item: { type: 'folder', mention, path, listing: file.listing ?? [], truncated: file.truncated === true } }
         if (file.type === 'image') {
           const image = file.dataUrl ? { name: mention.label, dataUrl: file.dataUrl } : undefined
-          return { item: { type: 'image', mention, path, shown: sent.has(mention.label) || Boolean(image) }, image }
+          return { item: { type: 'image', mention, path, shown: sent.has(mention.label) || Boolean(image), facts: file.facts }, image }
         }
-        return { item: { type: 'binary', mention, path, mediaType: file.mediaType ?? 'unknown type', bytes: file.bytes ?? 0 } }
+        return { item: { type: 'binary', mention, path, mediaType: file.mediaType ?? 'unknown type', bytes: file.bytes ?? 0, facts: file.facts } }
       } catch {
         return missing('it could not be opened.')
       }
