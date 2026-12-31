@@ -283,7 +283,11 @@ const askPerson = async (message) => {
   const window = appWindow()
   return Boolean(window) && (await dialog.showMessageBox(window, { type: 'question', message, buttons: ['Block', 'Allow'], defaultId: 0, cancelId: 0 })).response === 1
 }
-const guard = createWebGuard({ agents: (id) => pages.agents(id) || (opening.size > 0 && !pages.ids().includes(id)), ask: askPerson, tell: (id, text) => !pages.hidden(id) && sendToWindow('sircode:web-refused', { id, text }) })
+const askPersonNow = (message) => {
+  const window = appWindow()
+  return Boolean(window) && dialog.showMessageBoxSync(window, { type: 'question', message, buttons: ['Block', 'Allow'], defaultId: 0, cancelId: 0 }) === 1
+}
+const guard = createWebGuard({ askNow: askPersonNow, agents: (id) => pages.agents(id) || (opening.size > 0 && !pages.ids().includes(id)), ask: askPerson, tell: (id, text) => !pages.hidden(id) && sendToWindow('sircode:web-refused', { id, text }) })
 /** Each page follows whether an agent works in it or the person has it. */
 const guardPages = () => {
   for (const id of pages.ids()) {

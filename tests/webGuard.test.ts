@@ -204,3 +204,25 @@ test('names of keys', () => {
   expect(keyEvent('a', ['meta'], true).edit).toBe('selectAll')
   expect(keyEvent('nothing')).toBeNull()
 })
+
+test('a page asks before it changes a folder, and the answer holds for that folder only', () => {
+  const questions: string[] = []
+  const guard = createWebGuard({ agents: (id: number) => id === 9, ask: async () => false, askNow: (question: string) => (questions.push(question), !question.includes('private')) })
+  const one = page(7)
+  let check: (...args: any[]) => boolean = () => false
+  one.session.setPermissionCheckHandler = (handler: (...args: any[]) => boolean) => void (check = handler)
+  guard.watch(one)
+  const may = (filePath: string, origin = 'https://a.test', id = 7, fileAccessType = 'writable') => check({ id }, 'fileSystem', origin, { filePath, isDirectory: true, fileAccessType })
+  expect(may('/home/me/site', 'https://a.test', 7, 'readable')).toBe(true)
+  expect(questions).toEqual([])
+  expect(may('/home/me/site')).toBe(true)
+  expect(may('/home/me/site/index.html')).toBe(true)
+  expect(questions).toEqual(['a.test wants to change the files in the folder /home/me/site.'])
+  expect([may('/home/me/private'), may('/home/me/private')]).toEqual([false, false])
+  expect(questions).toHaveLength(2)
+  may('/home/me/site-2')
+  may('/home/me/site', 'https://b.test')
+  expect(questions).toHaveLength(4)
+  expect(may('/home/me/site', 'https://a.test', 9)).toBe(false)
+  expect(questions).toHaveLength(4)
+})
