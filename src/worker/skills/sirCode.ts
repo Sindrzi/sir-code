@@ -396,6 +396,7 @@ Notes a model provider keeps are governed by that provider; say so rather than p
 | The model took too long to answer. | Try again, with less effort or a smaller request. |
 | The model returned an empty reply. / The model returned no reply. | /retry. If it repeats, change the model. |
 | The reply was interrupted. / The model stopped unexpectedly. | The connection broke. Type "continue": the finished work is kept. |
+| The app was closed while the agent worked. | At the next start the reply is in its chat as Stopped, with all it had done up to about two seconds before. Continue goes on from there; nothing goes on by itself. |
 | … cannot see images | Choose a model that sees pictures. |
 | This chat is already replying. | Wait, queue the message, or stop the reply. |
 | The local file service is not running | Files, commands and search need the desktop app. Open Sir Code itself, not only its page in a browser. |

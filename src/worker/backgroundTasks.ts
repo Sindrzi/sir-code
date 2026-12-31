@@ -30,6 +30,8 @@ const OUTPUT_CHARS = 20_000
 
 // Named on first use: the runtime has no randomness while a module loads.
 const boot = scopedValue(() => crypto.randomUUID())
+/** Names this run of the app: what carries another name was left by an earlier one. */
+export const bootId = (): string => boot.get()
 
 /** Tasks somebody is waiting for right now; their result needs no notice. */
 const waiting = scoped(() => new Map<string, number>())

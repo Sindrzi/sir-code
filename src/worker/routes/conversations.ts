@@ -56,8 +56,9 @@ conversations.post('/:id/approvals', async (c) => {
 })
 
 // A reply row is created empty when generation starts (routes/chat.ts) and
-// filled in at the end. One still empty this long after has been orphaned by
-// a lost connection; it is removed when the conversation is next read. A reply
+// filled in at the end. One still empty this long after, with no draft of what
+// it did (replyDrafts.ts), holds nothing; it is removed when the conversation is
+// next read. A reply
 // the user stopped is kept even without text: its timeline is what "continue"
 // resumes from.
 const ORPHAN_AFTER = 10 * 60_000
@@ -68,13 +69,13 @@ conversations.get('/:id', async (c) => {
   const conversationId = c.req.param('id')
   // The reply being written now is empty too, however long it takes.
   const running = replies.current(conversationId)?.replyId ?? ''
-  const orphaned = `SELECT id FROM messages WHERE owner_sub = ? AND conversation_id = ? AND role = 'assistant' AND content = '' AND interrupted = 0 AND created_at < ? AND id != ?`
+  const orphaned = `SELECT id FROM messages WHERE owner_sub = ? AND conversation_id = ? AND role = 'assistant' AND content = '' AND interrupted = 0 AND created_at < ? AND id != ? AND id NOT IN (SELECT id FROM reply_drafts)`
   const [, , , , conversation, messages] = await db.batch([
     db.prepare(`DELETE FROM message_activity WHERE owner_sub = ? AND message_id IN (${orphaned})`).bind(owner, owner, conversationId, now() - ORPHAN_AFTER, running),
     db.prepare(`DELETE FROM message_meta WHERE owner_sub = ? AND message_id IN (${orphaned})`).bind(owner, owner, conversationId, now() - ORPHAN_AFTER, running),
     db.prepare(`DELETE FROM message_usage WHERE owner_sub = ? AND message_id IN (${orphaned})`).bind(owner, owner, conversationId, now() - ORPHAN_AFTER, running),
     db
-      .prepare(`DELETE FROM messages WHERE owner_sub = ? AND conversation_id = ? AND role = 'assistant' AND content = '' AND interrupted = 0 AND created_at < ? AND id != ?`)
+      .prepare(`DELETE FROM messages WHERE owner_sub = ? AND conversation_id = ? AND role = 'assistant' AND content = '' AND interrupted = 0 AND created_at < ? AND id != ? AND id NOT IN (SELECT id FROM reply_drafts)`)
       .bind(owner, conversationId, now() - ORPHAN_AFTER, running),
     db.prepare(`SELECT * FROM conversations WHERE owner_sub = ? AND id = ?`).bind(owner, conversationId),
     // The model's reasoning and tool calls come along, when the reply had any.

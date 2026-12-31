@@ -395,6 +395,19 @@ const SCHEMA = [
     data TEXT NOT NULL,
     PRIMARY KEY (conversation_id, picture_id, part)
   )`,
+  // What running replies have done so far (replyDrafts.ts); id is the reply's.
+  `CREATE TABLE IF NOT EXISTS reply_drafts (
+    id TEXT PRIMARY KEY,
+    owner_sub TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    boot TEXT NOT NULL,
+    replaces INTEGER NOT NULL DEFAULT 0,
+    text TEXT NOT NULL DEFAULT '',
+    steps TEXT NOT NULL DEFAULT '[]',
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    spent TEXT NOT NULL DEFAULT '',
+    saved_at INTEGER NOT NULL
+  )`,
   // Imports that are being written. One that never ended is cleared (chatFiles.ts).
   `CREATE TABLE IF NOT EXISTS chat_imports (
     id TEXT PRIMARY KEY,
