@@ -59,6 +59,15 @@ const SCHEMA = [
     instructions TEXT NOT NULL DEFAULT '',
     updated_at INTEGER NOT NULL
   )`,
+  // Who the person says they are (shared/profile.ts), as JSON, and their picture
+  // as a small data URL. `asked_at`: when the first-start questions were over.
+  `CREATE TABLE IF NOT EXISTS user_profiles (
+    owner_sub TEXT PRIMARY KEY,
+    data TEXT NOT NULL DEFAULT '{}',
+    picture TEXT NOT NULL DEFAULT '',
+    asked_at INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL
+  )`,
   // The answer to "may this dangerous tool run?", written by the app while a
   // reply waits for it.
   `CREATE TABLE IF NOT EXISTS tool_approvals (

@@ -55,6 +55,7 @@ import { runChatTool } from '../chats'
 import { runChatSearchTool } from '../chatSearch'
 import { refusePhoneFolders } from '../phoneFolders'
 import { loadProjectMemory, openChatFolders, projectMemoryPrompt } from '../projectMemory'
+import { profileForModel } from '../profile'
 import { buildChatPrompt, chatSituation, importedPrompt, importedSummary } from '../prompt'
 import { loadVoice } from '../voice'
 import { isVoiceTurn, voicePrompt, voiceToolState } from '../voicePrompt'
@@ -646,7 +647,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
   // memory check. Tool descriptions travel with the tools themselves
   // (tools.ts), not in this text.
   const open = await openChatFolders(c.env, { project: project?.path?.trim() || null, own: ownFolder || null })
-  const [facts, notes, projectMemory, skills, mcp] = await Promise.all([loadFacts(db, owner), loadNotes(db, owner), loadProjectMemory(c.env, open.root, { ...open, reply: assistantMessageId }), loadSkills(c.env, db, owner, chatFolder), loadConnected(c.env, chatFolder)])
+  const [facts, notes, profile, projectMemory, skills, mcp] = await Promise.all([loadFacts(db, owner), loadNotes(db, owner), profileForModel(db, owner), loadProjectMemory(c.env, open.root, { ...open, reply: assistantMessageId }), loadSkills(c.env, db, owner, chatFolder), loadConnected(c.env, chatFolder)])
   const modelName = modelInfo?.name ?? target.name ?? target.model
   const where = {
     context: input.context,
@@ -659,6 +660,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
   const baseSystem = buildChatPrompt({
     ...where,
     instructions,
+    profile,
     project: project ?? null,
     projectMemory: projectMemoryPrompt(projectMemory),
     facts,

@@ -24,6 +24,7 @@ import { ModelPicker } from '../components/ModelPicker'
 import { NotificationSettings } from '../components/NotificationSettings'
 import { PhoneSettings } from '../components/PhoneSettings'
 import { useProjectDialogs } from '../components/ProjectDialogs'
+import { ProfileSettings } from '../components/ProfileSettings'
 import { ProvidersSettings } from '../components/ProvidersSettings'
 import { SearchSettings } from '../components/SearchSettings'
 import { PermissionRules } from '../components/PermissionRules'
@@ -31,7 +32,7 @@ import { SecretsView } from '../components/SecretsView'
 import { ComputerSettings } from '../remote/ComputerSettings'
 import { SettingsIntro } from '../components/SettingsIntro'
 import { VoiceSettings } from '../components/VoiceSettings'
-import { Avatar, Badge, Button, ConfirmDialog, Spinner, useToast } from '../components/ui'
+import { Badge, Button, ConfirmDialog, Spinner, useToast } from '../components/ui'
 import { Switch } from '../components/McpView'
 import { useConversations, useDeleteAllConversations, useMe, useModels, useProjects, useSaveSettings, useSettings } from '../lib/api'
 import { readApprovalMode, writeApprovalMode } from '../lib/approvals'
@@ -54,6 +55,7 @@ const THEMES: { id: Theme; label: string; description: string; Icon: typeof Sun 
 
 export const SETTINGS_SECTIONS = [
   { id: 'computer', label: 'Computer', Icon: Laptop },
+  { id: 'profile', label: 'Profile', Icon: UserRound },
   { id: 'personalization', label: 'Personalization', Icon: Sparkles },
   { id: 'security', label: 'Security', Icon: ShieldCheck },
   { id: 'secrets', label: 'Secrets', Icon: KeyRound },
@@ -71,7 +73,7 @@ export const SETTINGS_SECTIONS = [
 
 /** The pages that work here. A phone shows its computer, and only what the computer lets
  * it change; only the desktop app can connect a phone. */
-const ON_PHONE = ['computer', 'security', 'secrets', 'memory', 'voice', 'general']
+const ON_PHONE = ['computer', 'profile', 'security', 'secrets', 'memory', 'voice', 'general']
 export const settingsPages = () => SETTINGS_SECTIONS.filter(({ id }) => (isPhone() ? ON_PHONE.includes(id) : id !== 'computer' && (id !== 'phone' || desktop()?.phone)))
 
 type TabId = (typeof SETTINGS_SECTIONS)[number]['id']
@@ -295,6 +297,7 @@ export function Settings() {
             className="mt-6 flex min-w-0 flex-col gap-8 md:mt-0"
           >
         {tab === 'computer' && <ComputerSettings />}
+        {tab === 'profile' && <ProfileSettings />}
         {tab === 'secrets' && <SecretsView />}
 
         <section className={cx(tab !== 'general' && 'hidden')}>
@@ -336,22 +339,6 @@ export function Settings() {
                 </button>
               )
             })}
-          </div>
-        </section>
-
-        <section className={cx(tab !== 'general' && 'hidden')}>
-          <SettingsIntro Icon={UserRound} title="Account" description="The identity this window uses for chats, memory and usage." />
-          <div className="mt-3 flex items-center gap-4 rounded-card border border-line/70 bg-surface p-4 shadow-card">
-            <Avatar name={me.user.name ?? me.user.email ?? 'You'} src={me.user.picture} size={44} />
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-[15px] font-medium">{me.user.name || 'Local profile'}</p>
-              {me.user.email ? (
-                <p className="truncate text-[13px] text-muted">{me.user.email}</p>
-              ) : (
-                <p className="truncate text-[13px] text-muted">No account needed. Everything stays on this computer.</p>
-              )}
-            </div>
-            <Badge>Local</Badge>
           </div>
         </section>
 

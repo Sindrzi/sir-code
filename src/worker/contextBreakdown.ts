@@ -51,6 +51,7 @@ const LAYER_NAMES: Record<string, string> = {
   memoryCheck: 'Memory check',
   mode: 'Think mode',
   settings: 'Your instructions',
+  profile: 'Your profile',
   skills: 'Skill categories',
 }
 

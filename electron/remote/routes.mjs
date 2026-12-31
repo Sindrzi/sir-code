@@ -8,6 +8,9 @@ export const ROUTES = {
   'GET /me': 'yes',
   'GET /models': 'yes',
   'POST /models/refresh': 'yes',
+  // The computer's own; a phone gets the name and picture with /me.
+  'GET /profile': 'no',
+  'PUT /profile': 'no',
   'GET /settings': 'yes',
   'PUT /settings': 'no',
   'GET /tool-catalog': 'yes',

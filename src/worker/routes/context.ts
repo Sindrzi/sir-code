@@ -17,6 +17,7 @@ import { loadConnected } from '../ownTools'
 import { loadSkills } from '../skills'
 import { folderParam } from './projectMemory'
 import { activeTools, normalizePinned, parseToolState, toolUsageCounts } from '../toolState'
+import { profileForModel } from '../profile'
 import { ALL_TOOLS } from '../tools'
 
 export const context = new Hono<AppContext>()
@@ -32,7 +33,7 @@ context.get('/:id/context', async (c) => {
   if (!row) return c.json({ error: 'Not found.' }, 404)
 
   const projectId = fresh ? (c.req.query('project') ?? null) : ((row.project_id as string | null | undefined) ?? null)
-  const [project, settings, facts, notes, messageRows, steering] = await Promise.all([
+  const [project, settings, facts, notes, profile, messageRows, steering] = await Promise.all([
     projectId
       ? db
           .prepare(`SELECT name, path, instructions FROM projects WHERE owner_sub = ? AND id = ?`)
@@ -45,6 +46,7 @@ context.get('/:id/context', async (c) => {
       .first<{ instructions: string; compact_tokens: number; subagent_depth: number; subagent_limit: number; pinned_tools: string; share_location: number }>(),
     loadFacts(db, owner),
     loadNotes(db, owner),
+    profileForModel(db, owner),
     db
       .prepare(
         `SELECT msg.*, meta.reasoning AS reasoning, meta.tools AS tools,
@@ -106,6 +108,7 @@ context.get('/:id/context', async (c) => {
         acceptLanguage: c.req.header('accept-language') ?? '',
         shareLocation: Number(settings?.share_location ?? 1) !== 0,
         instructions: (settings?.instructions ?? '').trim(),
+        profile,
         project: project ?? null,
         projectMemory: projectMemoryPrompt(memory),
         facts,
