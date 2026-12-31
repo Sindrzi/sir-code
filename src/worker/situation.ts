@@ -69,7 +69,10 @@ const firstLanguage = (acceptLanguage: string) => {
   return asLanguage(first)
 }
 
-export function situationPrompt(client: unknown, network: unknown, acceptLanguage = ''): string {
+/** `shareLocation: false` leaves out everything that says where the person is; `model` names who answers. */
+export type SituationOptions = { shareLocation?: boolean; model?: string }
+
+export function situationPrompt(client: unknown, network: unknown, acceptLanguage = '', { shareLocation = true, model = '' }: SituationOptions = {}): string {
   const sent = client && typeof client === 'object' ? (client as ClientSituation) : {}
   const cf = network && typeof network === 'object' ? (network as NetworkSituation) : {}
 
@@ -124,15 +127,20 @@ export function situationPrompt(client: unknown, network: unknown, acceptLanguag
       ? `${latitude.toFixed(4)}, ${longitude.toFixed(4)}`
       : ''
 
+  const who = clean(model, 200)
   const lines = [
+    ...(who ? [`- You are the model ${who}. Say so when asked which model you are.`] : []),
     `- Local date and time: ${year}-${month}-${day} ${hour}:${minute}:${second} (${weekday}); year ${year}, month ${month} (${monthName}), day ${day}, hour ${hour}, minute ${minute}, second ${second}.`,
-    `- Time zone: ${timeZone}${offset ? ` (${offset})` : ''}.`,
-    `- Locale: ${locale}${languages.length ? `; browser languages: ${languages.join(', ')}` : ''}.`,
+    // The name of a zone and the region of a locale say where the person is.
+    shareLocation ? `- Time zone: ${timeZone}${offset ? ` (${offset})` : ''}.` : `- Offset from UTC: ${offset || 'GMT'}.`,
+    shareLocation ? `- Locale: ${locale}${languages.length ? `; browser languages: ${languages.join(', ')}` : ''}.` : `- Language: ${[...new Set([locale, ...languages].map((tag) => tag.split('-')[0]))].join(', ')}.`,
   ]
   const platform = clean(sent.platform, 80)
   if (platform) lines.push(`- Platform: ${platform}.`)
 
-  if (city || region || countryCode || postal || coordinates) {
+  if (!shareLocation) {
+    lines.push('- The person turned off sharing their location. Do not guess it; ask when a task needs it.')
+  } else if (city || region || countryCode || postal || coordinates) {
     const place = [
       country ? `${country}${countryCode ? ` (${countryCode})` : ''}` : '',
       region ? `${region}${regionCode ? ` (${regionCode})` : ''}` : '',
@@ -150,7 +158,7 @@ export function situationPrompt(client: unknown, network: unknown, acceptLanguag
 
   return [
     '# Current context',
-    "This is the person's local date, time and approximate place when they sent this message. Treat it as current even if the conversation is old, and use it naturally when it matters without reciting it. Do not present the approximate location as a precise address; if a saved fact gives a more exact place, prefer that fact.",
+    "This is what was true when the person sent this message. Treat it as current even if the conversation is old, and use it naturally when it matters without reciting it. Do not present the approximate location as a precise address; if a saved fact gives a more exact place, prefer that fact.",
     '',
     ...lines,
   ].join('\n')

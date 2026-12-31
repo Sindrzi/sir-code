@@ -583,9 +583,9 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
   const chatFolder = ownFolder || project?.path?.trim() || null
   const folderSource: 'chat' | 'project' = ownFolder ? 'chat' : 'project'
   const settings = await db
-    .prepare(`SELECT instructions, compact_tokens, subagent_depth, subagent_limit, pinned_tools, smart_tool_search FROM user_settings WHERE owner_sub = ?`)
+    .prepare(`SELECT instructions, compact_tokens, subagent_depth, subagent_limit, pinned_tools, smart_tool_search, share_location FROM user_settings WHERE owner_sub = ?`)
     .bind(owner)
-    .first<{ instructions: string; compact_tokens: number; subagent_depth: number; subagent_limit: number; pinned_tools: string; smart_tool_search: number }>()
+    .first<{ instructions: string; compact_tokens: number; subagent_depth: number; subagent_limit: number; pinned_tools: string; smart_tool_search: number; share_location: number }>()
   const instructions = (settings?.instructions ?? '').trim()
   // The tool catalog: the chat starts with the core plus pinned categories and
   // whatever it opened before. The category list's order is frozen on the
@@ -620,7 +620,14 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
   // (tools.ts), not in this text.
   const open = await openChatFolders(c.env, { project: project?.path?.trim() || null, own: ownFolder || null })
   const [facts, notes, projectMemory, skills, mcp] = await Promise.all([loadFacts(db, owner), loadNotes(db, owner), loadProjectMemory(c.env, open.root, { ...open, reply: assistantMessageId }), loadSkills(c.env, db, owner, chatFolder), loadConnected(c.env, chatFolder)])
-  const where = { context: input.context, network: cf, acceptLanguage: c.req.header('accept-language') ?? '' }
+  const modelName = modelInfo?.name ?? target.name ?? target.model
+  const where = {
+    context: input.context,
+    network: cf,
+    acceptLanguage: c.req.header('accept-language') ?? '',
+    shareLocation: Number(settings?.share_location ?? 1) !== 0,
+    model: modelName === target.model ? modelName : `${modelName} (${target.model})`,
+  }
   const situation = chatSituation(where)
   const baseSystem = buildChatPrompt({
     ...where,

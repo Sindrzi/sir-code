@@ -106,7 +106,7 @@ export const useSearchHistory = (query: string) =>
     staleTime: 15_000,
   })
 
-export type Settings = { instructions: string; limit: number; compactTokens: number; subagentDepth: number; subagentLimit: number; pinnedTools?: string[]; smartToolSearch?: boolean; goalModel?: string }
+export type Settings = { instructions: string; limit: number; compactTokens: number; subagentDepth: number; subagentLimit: number; pinnedTools?: string[]; smartToolSearch?: boolean; goalModel?: string; shareLocation?: boolean }
 
 export type ToolCategoryInfo = { id: string; name: string; description: string; count: number; parent: string | null }
 
@@ -120,7 +120,7 @@ export const useSettings = () => useQuery({ queryKey: ['settings'], queryFn: () 
 export function useSaveSettings() {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: (input: { instructions?: string; compactTokens?: number; subagentDepth?: number; subagentLimit?: number; pinnedTools?: string[]; smartToolSearch?: boolean; goalModel?: string }) => api<Settings>('/settings', { method: 'PUT', json: input }),
+    mutationFn: (input: { instructions?: string; compactTokens?: number; subagentDepth?: number; subagentLimit?: number; pinnedTools?: string[]; smartToolSearch?: boolean; goalModel?: string; shareLocation?: boolean }) => api<Settings>('/settings', { method: 'PUT', json: input }),
     onSuccess: (settings) => client.setQueryData(['settings'], settings),
   })
 }

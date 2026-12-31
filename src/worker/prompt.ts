@@ -127,6 +127,10 @@ export type ChatPromptInput = {
   /** Cloudflare's IP-based location, when the app is deployed. */
   network: unknown
   acceptLanguage: string
+  /** Settings → Security → Privacy; on unless the person turned it off. */
+  shareLocation?: boolean
+  /** The model that answers, as the person knows it. */
+  model?: string
   instructions: string
   project: ProjectInfo
   facts: UserFact[]
@@ -152,8 +156,8 @@ export function buildChatPrompt(input: ChatPromptInput): string {
 }
 
 /** Where and when the person is. It travels beside their newest message. */
-export function chatSituation(input: Pick<ChatPromptInput, 'context' | 'network' | 'acceptLanguage'>): string {
-  return situationPrompt(input.context, input.network, input.acceptLanguage)
+export function chatSituation(input: Pick<ChatPromptInput, 'context' | 'network' | 'acceptLanguage' | 'shareLocation' | 'model'>): string {
+  return situationPrompt(input.context, input.network, input.acceptLanguage, input)
 }
 
 /** The same message in its named pieces, for the context meter. */
@@ -199,6 +203,8 @@ export type SubagentPromptInput = {
   catalog?: string
   /** The chat's skills; the built-in ones when absent. */
   skills?: SkillEntry[]
+  /** The model the helper runs on, as the person knows it. */
+  model?: string
 }
 
 /**
@@ -232,6 +238,7 @@ export function buildSubagentPrompt(input: SubagentPromptInput): string {
       content: [
         '# You are a subagent',
         `You were started by ${input.depth > 1 ? 'another subagent' : 'a chat'} in Sir Code to work on one task. You are level ${input.depth} of at most ${input.maxDepth}.`,
+        `${input.model ? `You are the model ${input.model}. ` : ''}Today is ${new Date().toISOString().slice(0, 10)} (UTC).`,
         'Work independently and use your tools instead of asking questions. You cannot talk to the person directly; your last answer is the report their session reads, so make it complete and concise: what you did, what you found, what is left.',
         'Share findings that others can use as you go: send_message to "main" reaches the chat you work for, and list_agents shows the other helpers. Your final answer is delivered on its own, so do not send it as a message too.',
         mayNest

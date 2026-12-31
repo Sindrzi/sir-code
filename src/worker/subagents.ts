@@ -635,7 +635,9 @@ async function systemPrompt(env: Env, db: D1Database, owner: string, row: Subage
   const folder = own || project?.path?.trim() || ''
   const open = await openChatFolders(env, { project: project?.path?.trim() || null, own: own || null })
   const [memory, skills, mcp] = await Promise.all([loadProjectMemory(env, open.root, { ...open, reply: row.id }), loadSkills(env, db, owner, folder || null), loadConnected(env, folder || null)])
+  const target = row.model ? await resolveModel(env, owner, row.model) : null
   const text = buildSubagentPrompt({
+    model: target?.name ?? target?.model,
     task: importedAt ? null : row.task,
     depth: Number(row.depth) || 1,
     maxDepth: max,

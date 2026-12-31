@@ -74,8 +74,9 @@ type SettingsRow = {
   pinned_tools: string
   smart_tool_search: number
   goal_model: string
+  share_location: number
 }
-const SETTINGS_COLUMNS = 'instructions, compact_tokens, subagent_depth, subagent_limit, pinned_tools, smart_tool_search, goal_model'
+const SETTINGS_COLUMNS = 'instructions, compact_tokens, subagent_depth, subagent_limit, pinned_tools, smart_tool_search, goal_model, share_location'
 
 const settingsOf = (row: Partial<SettingsRow> | null) => ({
   instructions: row?.instructions ?? '',
@@ -89,6 +90,7 @@ const settingsOf = (row: Partial<SettingsRow> | null) => ({
   pinnedTools: normalizePinned(row?.pinned_tools ?? '[]'),
   smartToolSearch: Number(row?.smart_tool_search ?? 1) !== 0,
   goalModel: row?.goal_model ?? '',
+  shareLocation: Number(row?.share_location ?? 1) !== 0,
 })
 
 account.get('/settings', async (c) => {
@@ -101,7 +103,7 @@ account.get('/settings', async (c) => {
 })
 
 account.put('/settings', async (c) => {
-  type Input = { instructions?: unknown; compactTokens?: unknown; subagentDepth?: unknown; subagentLimit?: unknown; pinnedTools?: unknown; smartToolSearch?: unknown; goalModel?: unknown }
+  type Input = { instructions?: unknown; compactTokens?: unknown; subagentDepth?: unknown; subagentLimit?: unknown; pinnedTools?: unknown; smartToolSearch?: unknown; goalModel?: unknown; shareLocation?: unknown }
   const input = await c.req.json<Input>().catch(() => ({}) as Input)
   if (
     input.instructions === undefined &&
@@ -110,7 +112,8 @@ account.put('/settings', async (c) => {
     input.subagentLimit === undefined &&
     input.pinnedTools === undefined &&
     input.smartToolSearch === undefined &&
-    input.goalModel === undefined
+    input.goalModel === undefined &&
+    input.shareLocation === undefined
   ) {
     return c.json({ error: 'Nothing to update.' }, 400)
   }
@@ -159,6 +162,9 @@ account.put('/settings', async (c) => {
   if (input.smartToolSearch !== undefined && typeof input.smartToolSearch !== 'boolean') {
     return c.json({ error: 'smartToolSearch must be true or false.' }, 400)
   }
+  if (input.shareLocation !== undefined && typeof input.shareLocation !== 'boolean') {
+    return c.json({ error: 'shareLocation must be true or false.' }, 400)
+  }
   // '' is the model of the chat.
   if (input.goalModel !== undefined && input.goalModel !== '' && !(await resolveModel(c.env, c.get('user').sub, input.goalModel))) return c.json({ error: 'Unknown model.' }, 400)
   const db = c.get('db')
@@ -176,15 +182,16 @@ account.put('/settings', async (c) => {
     pinnedTools: pinnedTools ?? next.pinnedTools,
     smartToolSearch: typeof input.smartToolSearch === 'boolean' ? input.smartToolSearch : next.smartToolSearch,
     goalModel: typeof input.goalModel === 'string' ? input.goalModel : next.goalModel,
+    shareLocation: typeof input.shareLocation === 'boolean' ? input.shareLocation : next.shareLocation,
   }
   await db
     .prepare(
-      `INSERT INTO user_settings (owner_sub, instructions, compact_tokens, subagent_depth, subagent_limit, pinned_tools, smart_tool_search, goal_model, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO user_settings (owner_sub, instructions, compact_tokens, subagent_depth, subagent_limit, pinned_tools, smart_tool_search, goal_model, share_location, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(owner_sub) DO UPDATE SET instructions = excluded.instructions, compact_tokens = excluded.compact_tokens,
-         subagent_depth = excluded.subagent_depth, subagent_limit = excluded.subagent_limit, pinned_tools = excluded.pinned_tools, smart_tool_search = excluded.smart_tool_search, goal_model = excluded.goal_model,
+         subagent_depth = excluded.subagent_depth, subagent_limit = excluded.subagent_limit, pinned_tools = excluded.pinned_tools, smart_tool_search = excluded.smart_tool_search, goal_model = excluded.goal_model, share_location = excluded.share_location,
          updated_at = excluded.updated_at`,
     )
-    .bind(owner, saved.instructions, saved.compactTokens, saved.subagentDepth, saved.subagentLimit, JSON.stringify(saved.pinnedTools), saved.smartToolSearch ? 1 : 0, saved.goalModel, now())
+    .bind(owner, saved.instructions, saved.compactTokens, saved.subagentDepth, saved.subagentLimit, JSON.stringify(saved.pinnedTools), saved.smartToolSearch ? 1 : 0, saved.goalModel, saved.shareLocation ? 1 : 0, now())
     .run()
   return privateJson(c, { ...saved, limit: MAX_INSTRUCTIONS_CHARS })
 })
