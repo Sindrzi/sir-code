@@ -5,7 +5,7 @@
 // ticks at the same time start it once.
 
 import { DEFAULT_APPROVALS, DEFAULT_EFFORT, DEFAULT_MODEL, MAX_MESSAGE_CHARS, effortLabel, effortNamed, isApprovalMode, isEffortLevel } from '../shared/config'
-import { isTimeZone, nextRun, zonedTime } from '../shared/cron'
+import { isTimeZone, localTime, nextRun, zonedTime } from '../shared/cron'
 import { MAX_FAILURES, repeatError, type Schedule, type ScheduleInput, type ScheduleStatus } from '../shared/schedules'
 import { capabilitiesOf, missingChatgptModel, resolveModel } from './ai'
 import type { TaskRuntime } from './backgroundTasks'
@@ -70,7 +70,8 @@ export async function loadSchedule(db: D1Database, owner: string, scheduleId: st
 // Creating and changing
 
 type Fields = Required<ScheduleInput>
-export type Draft = { fields: Fields; nameGiven: boolean; nextRunAt: number | null; retimed: boolean }
+/** `reworked`: more than its name is new, so earlier failures say nothing about it. */
+export type Draft = { fields: Fields; nameGiven: boolean; nextRunAt: number | null; retimed: boolean; reworked: boolean }
 
 const has = (input: object, key: string) => (input as Record<string, unknown>)[key] !== undefined
 
@@ -104,24 +105,27 @@ export async function draftSchedule(env: Env, db: D1Database, owner: string, inp
     cron = value.cron.trim().replace(/\s+/g, ' ')
     runOnceAt = null
   } else if (value.runOnceAt) {
-    runOnceAt = typeof value.runOnceAt === 'number' ? value.runOnceAt : typeof value.runOnceAt === 'string' ? moment(value.runOnceAt, timezone) : null
+    runOnceAt = typeof value.runOnceAt === 'number' ? value.runOnceAt : typeof value.runOnceAt === 'string' ? (sameMoment(value.runOnceAt, timezone, existing) ?? moment(value.runOnceAt, timezone)) : null
     if (runOnceAt === null || !Number.isFinite(runOnceAt) || Math.abs(runOnceAt) > 8.64e15) return 'Give the time as a date and time, such as 2027-01-15T09:00.'
     runOnceAt = Math.floor(runOnceAt / 60_000) * 60_000
     cron = null
   }
   if (!cron && !runOnceAt) return 'Say when the task should run.'
 
-  let projectId = has(value, 'projectId') ? value.projectId : keep('projectId', null)
-  if (projectId === '') projectId = null
-  if (projectId !== null && typeof projectId !== 'string') return 'This project no longer exists.'
+  const folder: unknown = has(value, 'workdir') ? value.workdir : keep('workdir', null)
+  if (folder !== null && (typeof folder !== 'string' || folder.length > 500 || folder.includes('\0'))) return 'That folder path is not valid.'
+  const workdir = (folder ?? '').trim() || null
+
+  const project = has(value, 'projectId') ? value.projectId : keep('projectId', null)
+  if (project !== null && typeof project !== 'string') return 'This project no longer exists.'
+  let projectId = project || null
+  // Another folder is the answer to "its project was deleted", so the dead link goes.
+  if (existing && projectId && projectId === existing.projectId && workdir && workdir !== existing.workdir && !(await projectPath(db, owner, projectId))) projectId = null
   // A task whose project is gone can still be changed and turned off, but not turned on.
   const kept = existing !== null && projectId === existing.projectId
   if (projectId !== null && !(kept && (existing.enabled || value.enabled !== true)) && !(await projectPath(db, owner, projectId))) {
     return kept ? 'Its project was deleted. Choose where the task should work.' : 'This project no longer exists.'
   }
-  const folder = has(value, 'workdir') ? value.workdir : keep('workdir', null)
-  if (folder !== null && (typeof folder !== 'string' || folder.length > 500 || folder.includes('\0'))) return 'That folder path is not valid.'
-  const workdir = folder?.trim() || null
 
   const model = has(value, 'model') ? (value.model ?? '') : keep('model', '')
   if (typeof model !== 'string' || (has(value, 'model') && model && !(await resolveModel(env, owner, model)))) return 'Unknown model.'
@@ -148,12 +152,20 @@ export async function draftSchedule(env: Env, db: D1Database, owner: string, inp
   // A one-time task is written for "now" by the minute, so the current minute still counts.
   if (runOnceAt && enabled && retimed && runOnceAt <= at - 60_000) return 'That time has already passed. Choose a later one.'
   const nextRunAt = !enabled ? null : cron ? nextRun(cron, timezone, at) : runOnceAt
-  return { fields: { name, prompt, cron, runOnceAt, timezone, projectId, workdir, model, effort, approvals, newChat, enabled }, nameGiven: Boolean(given), nextRunAt, retimed }
+  const fields: Fields = { name, prompt, cron, runOnceAt, timezone, projectId, workdir, model, effort, approvals, newChat, enabled }
+  const reworked = !existing || (Object.keys(fields) as (keyof Fields)[]).some((key) => key !== 'name' && fields[key] !== existing[key])
+  return { fields, nameGiven: Boolean(given), nextRunAt, retimed, reworked }
 }
+
+/** The task's own moment, when the text only repeats it: a time that comes twice must not move to the first one. */
+const sameMoment = (text: string, timezone: string, existing: Schedule | null): number | null =>
+  existing?.runOnceAt && timezone === existing.timezone && localTime(existing.runOnceAt, timezone) === text.trim().replace(' ', 'T').slice(0, 16) && !hasOffset(text) ? existing.runOnceAt : null
+
+const hasOffset = (text: string) => /(Z|[+-]\d{2}:?\d{2})$/i.test(text.trim())
 
 /** A time as the model or a form writes it: local to the zone, unless it names its offset. */
 function moment(text: string, timezone: string): number | null {
-  if (!/(Z|[+-]\d{2}:?\d{2})$/i.test(text.trim())) return zonedTime(text, timezone)
+  if (!hasOffset(text)) return zonedTime(text, timezone)
   const time = Date.parse(text.trim())
   return Number.isNaN(time) ? null : time
 }
@@ -169,29 +181,55 @@ export async function folderOf(db: D1Database, owner: string, task: Pick<Schedul
 }
 
 export async function createSchedule(db: D1Database, owner: string, { fields: f, nameGiven, nextRunAt }: Draft): Promise<Schedule | string> {
-  const count = await db.prepare(`SELECT COUNT(*) AS n FROM schedules WHERE owner_sub = ?`).bind(owner).first<{ n: number }>()
-  if (Number(count?.n ?? 0) >= MAX_SCHEDULES) return `There are already ${MAX_SCHEDULES} scheduled tasks. Delete one first.`
   const scheduleId = id()
-  await db
+  // Counted in the insert itself, so two at once cannot both take the last place.
+  const added = await db
     .prepare(
       `INSERT INTO schedules (id, owner_sub, name, prompt, cron, timezone, run_once_at, project_id, workdir, model, effort, approvals, new_chat, enabled, next_run_at, created_at, name_given)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM schedules WHERE owner_sub = ?) < ? RETURNING id`,
     )
-    .bind(scheduleId, owner, f.name, f.prompt, f.cron, f.timezone, f.runOnceAt, f.projectId, f.workdir, f.model, f.effort, f.approvals, f.newChat ? 1 : 0, f.enabled ? 1 : 0, nextRunAt, now(), nameGiven ? 1 : 0)
-    .run()
+    .bind(scheduleId, owner, f.name, f.prompt, f.cron, f.timezone, f.runOnceAt, f.projectId, f.workdir, f.model, f.effort, f.approvals, f.newChat ? 1 : 0, f.enabled ? 1 : 0, nextRunAt, now(), nameGiven ? 1 : 0, owner, MAX_SCHEDULES)
+    .first()
+  if (!added) return `There are already ${MAX_SCHEDULES} scheduled tasks. Delete one first.`
   return (await loadSchedule(db, owner, scheduleId))!
 }
 
-export async function updateSchedule(db: D1Database, owner: string, scheduleId: string, { fields: f, nameGiven, nextRunAt, retimed }: Draft): Promise<Schedule | null> {
-  await db
+/** The task was changed by somebody else since it was read. */
+export const CHANGED = Symbol('changed')
+
+/**
+ * Saves a draft in one write, only onto the task it was made from: a draft fills
+ * in what was not sent, so on a newer task it would undo another edit, or leave
+ * a next run that the rule does not give. Null when the task is gone.
+ */
+export async function updateSchedule(db: D1Database, owner: string, existing: Schedule, { fields: f, nameGiven, nextRunAt, retimed, reworked }: Draft): Promise<Schedule | null | typeof CHANGED> {
+  const saved = await db
     .prepare(
-      `UPDATE schedules SET name = ?, name_given = ?, prompt = ?, cron = ?, timezone = ?, run_once_at = ?, project_id = ?, workdir = ?, model = ?, effort = ?, approvals = ?, new_chat = ?, failures = 0 WHERE owner_sub = ? AND id = ?`,
+      `UPDATE schedules SET name = ?, name_given = ?, prompt = ?, cron = ?, timezone = ?, run_once_at = ?, project_id = ?, workdir = ?, model = ?, effort = ?, approvals = ?, new_chat = ?, enabled = ?,
+         next_run_at = CASE WHEN ? THEN ? ELSE next_run_at END, failures = CASE WHEN ? THEN 0 ELSE failures END
+       WHERE owner_sub = ? AND id = ? AND name = ? AND name_given = ? AND prompt = ? AND NULLIF(cron, '') IS ? AND timezone = ? AND run_once_at IS ? AND project_id IS ? AND NULLIF(workdir, '') IS ?
+         AND model = ? AND effort = ? AND approvals = ? AND new_chat = ? AND enabled = ? RETURNING id`,
     )
-    .bind(f.name, nameGiven ? 1 : 0, f.prompt, f.cron, f.timezone, f.runOnceAt, f.projectId, f.workdir, f.model, f.effort, f.approvals, f.newChat ? 1 : 0, owner, scheduleId)
-    .run()
-  // Written only when the time changed: a tick may have claimed the old one meanwhile.
-  if (retimed) await db.prepare(`UPDATE schedules SET enabled = ?, next_run_at = ? WHERE owner_sub = ? AND id = ?`).bind(f.enabled ? 1 : 0, nextRunAt, owner, scheduleId).run()
-  return loadSchedule(db, owner, scheduleId)
+    .bind(
+      ...columns(f, nameGiven),
+      // Kept when the time did not change: a tick may have claimed the old one meanwhile.
+      retimed ? 1 : 0, nextRunAt, reworked ? 1 : 0,
+      owner, existing.id, ...columns(existing, existing.nameGiven),
+    )
+    .first()
+  const current = await loadSchedule(db, owner, existing.id)
+  return saved || !current ? current : CHANGED
+}
+
+const columns = (f: Fields, nameGiven: boolean) => [f.name, nameGiven ? 1 : 0, f.prompt, f.cron, f.timezone, f.runOnceAt, f.projectId, f.workdir, f.model, f.effort, f.approvals, f.newChat ? 1 : 0, f.enabled ? 1 : 0]
+
+/** Reads, drafts and saves again while another edit came in between. */
+export async function untilSaved<T>(attempt: () => Promise<T | typeof CHANGED>): Promise<T | string> {
+  for (let tries = 0; tries < 10; tries++) {
+    const result = await attempt()
+    if (result !== CHANGED) return result as T
+  }
+  return 'This task is being changed somewhere else. Try again.'
 }
 
 export const deleteSchedule = async (db: D1Database, owner: string, scheduleId: string): Promise<boolean> =>
@@ -226,7 +264,7 @@ export async function tick(runtime: TaskRuntime): Promise<{ started: number; mis
   for (const { id: scheduleId, cron, timezone, nextRunAt } of ahead) {
     const next = nextRun(cron!, timezone, at)
     if (next === null || next >= nextRunAt!) continue
-    await db.prepare(`UPDATE schedules SET next_run_at = ? WHERE owner_sub = ? AND id = ? AND enabled = 1 AND next_run_at = ?`).bind(next, owner, scheduleId, nextRunAt).run()
+    await db.prepare(`UPDATE schedules SET next_run_at = ? WHERE owner_sub = ? AND id = ? AND enabled = 1 AND next_run_at = ? AND cron = ? AND timezone = ?`).bind(next, owner, scheduleId, nextRunAt, cron, timezone).run()
   }
   let started = 0
   let missed = 0

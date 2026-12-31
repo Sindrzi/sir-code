@@ -6,7 +6,7 @@ import { isTimeZone } from '../shared/cron'
 import { describeWhen, runTime, type Schedule } from '../shared/schedules'
 import type { Env } from './env'
 import { MODES, placeOf, reaches, WIDTH } from './reach'
-import { createSchedule, deleteSchedule, draftSchedule, folderOf, listSchedules, loadSchedule, updateSchedule, type Draft } from './schedules'
+import { CHANGED, createSchedule, deleteSchedule, draftSchedule, folderOf, listSchedules, loadSchedule, untilSaved, updateSchedule, type Draft } from './schedules'
 import type { ToolDef, ToolOutcome } from './tools'
 
 const CHANGES = new Set(['schedule_task', 'update_schedule', 'delete_schedule'])
@@ -135,12 +135,16 @@ export async function runScheduleTool(ctx: ScheduleToolContext, name: string, in
   if (name === 'delete_schedule') {
     return (await deleteSchedule(ctx.db, ctx.owner, idOf(input))) ? { output: 'Deleted the scheduled task. Chats it started stay.' } : { error: missing(idOf(input)) }
   }
-  const plan = await planChange(ctx, name, input)
-  if (typeof plan === 'string') return { error: plan }
-  const saved = plan.existing ? await updateSchedule(ctx.db, ctx.owner, plan.existing.id, plan.draft) : await createSchedule(ctx.db, ctx.owner, plan.draft)
-  if (!saved) return { error: missing(idOf(input)) }
-  if (typeof saved === 'string') return { error: saved }
-  return { output: [`${plan.existing ? 'Updated' : 'Scheduled'} “${saved.name}” (${saved.id}). ${timing(plan.draft)}. It ${MODES[saved.approvals]}.`, ...(plan.capped ? [CAPPED] : [])].join('\n') }
+  const outcome = await untilSaved(async (): Promise<ToolOutcome | typeof CHANGED> => {
+    const plan = await planChange(ctx, name, input)
+    if (typeof plan === 'string') return { error: plan }
+    const saved = plan.existing ? await updateSchedule(ctx.db, ctx.owner, plan.existing, plan.draft) : await createSchedule(ctx.db, ctx.owner, plan.draft)
+    if (saved === CHANGED) return saved
+    if (!saved) return { error: missing(idOf(input)) }
+    if (typeof saved === 'string') return { error: saved }
+    return { output: [`${plan.existing ? 'Updated' : 'Scheduled'} “${saved.name}” (${saved.id}). ${timing(plan.draft)}. It ${MODES[saved.approvals]}.`, ...(plan.capped ? [CAPPED] : [])].join('\n') }
+  })
+  return typeof outcome === 'string' ? { error: outcome } : outcome
 }
 
 const WHEN = {

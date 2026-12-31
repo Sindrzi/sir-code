@@ -2,10 +2,9 @@
 // and again.
 
 import { DAILY_MESSAGE_LIMIT, type ApprovalMode } from './config'
-import { cronError, describeCron, shortestGap } from './cron'
+import { cronError, describeCron, SHORTEST_INTERVAL, shortestGap } from './cron'
 
-/** Minutes between two runs of a task, at least. */
-export const SHORTEST_INTERVAL = 15
+export { SHORTEST_INTERVAL }
 /** After this many failed runs in a row a task turns itself off. */
 export const MAX_FAILURES = 3
 /** Replies a day that tasks may use together; the rest is always left to the person. */
