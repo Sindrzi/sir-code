@@ -1196,6 +1196,9 @@ export function Chat() {
     [timeline, waiting, highlightMessage, mine, away, editing, submitEdit, busy, lastSavedAssistant?.id, waitsForAnswer, ai, regenerate, send, changedBy, importedAt],
   )
 
+  const projectId = id ? conversation?.projectId : startProject
+  const { project, gone: projectGone } = useProject(projectId)
+
   if ((id && page.isLoading) || (opening && asking)) {
     return (
       <>
@@ -1237,8 +1240,6 @@ export function Chat() {
     )
   }
 
-  const projectId = id ? conversation?.projectId : startProject
-  const { project, gone: projectGone } = useProject(projectId)
   // A project without a folder does not narrow anything. Until it is known, assume it has one.
   const inProjectFolder = project ? Boolean(project.path) : !projectGone && Boolean(projectId)
   const folderLabel = workdir ? folderName(workdir) : inProjectFolder ? 'Project folder' : 'Whole PC'
