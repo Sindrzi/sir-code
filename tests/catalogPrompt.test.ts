@@ -107,3 +107,9 @@ test('a section travels with the tools it is about', () => {
 test('the tool for a .env file says to tell the person about plain text', () => {
   expect(ALL_TOOLS.find((tool) => tool.function.name === 'write_env_file')!.function.description).toContain('Say that it is in plain text')
 })
+
+test('the agent is told when to wait for an event, and when not', () => {
+  // The rule travels with every reply; the cases come with the category.
+  for (const words of ['call wait_for', '"when" or "once"', 'Do not ask them to write to you']) expect(toolsGuide()).toContain(words)
+  for (const words of ['Roblox Studio', 'new_line', 'wait_for_http', 'schedule_task', 'ask_questions']) expect(categoryGuide('tasks')).toContain(words)
+})
