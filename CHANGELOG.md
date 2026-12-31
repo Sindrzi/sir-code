@@ -6,7 +6,7 @@ of its release on GitHub, and "What is new" in Settings, Updates.
 To release: raise `version` in package.json, write its part here, and merge into
 main. GitHub Actions builds the installers and publishes them.
 
-## 1.0.1-alpha
+## 1.1.0-beta
 
 - Closing the window no longer quits Sir Code. It stays by the clock, and chats, scheduled tasks, the phone and a voice conversation go on. The icon shows when a chat works or waits for you, and its menu opens, stops and quits. To have it as before: Settings, General.
 - A small panel in the corner of the screen during a voice conversation while the window is closed or minimised: who talks, mute yourself, silence Sir Code, hang up.
