@@ -325,6 +325,9 @@ export interface ToolCall {
   title?: string
   /** Files this call attached to the reply, shown in the chat. */
   attachments?: MessageAttachment[]
+  /** Set on calls the model made together: which group, and how many it holds. */
+  batch?: string
+  batchSize?: number
 }
 
 /** A tool the model wants to run, held until the person decides. */

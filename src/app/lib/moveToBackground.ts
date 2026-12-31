@@ -67,13 +67,13 @@ export function useIsMoving(replyId: string | null | undefined, callId: string):
   )
 }
 
-/** Asks the reply to let go of a call. Rejects with a message to show. */
-export async function moveToBackground(replyId: string, callId: string): Promise<void> {
+/** Asks the reply to let go of a call, or of a whole group. Rejects with a message to show. */
+export async function moveToBackground(replyId: string, callId: string, batch = false): Promise<void> {
   if (isMoving(replyId, callId)) return
   const key = keyOf(replyId, callId)
   mark(key, true)
   try {
-    await api<{ ok: true }>('/tasks/detach', { method: 'POST', json: { replyId, callId } })
+    await api<{ ok: true }>('/tasks/detach', { method: 'POST', json: batch ? { replyId, batch: callId } : { replyId, callId } })
   } catch (error) {
     mark(key, false)
     if (error instanceof ApiError && error.status === 409) throw new Error('This can no longer be moved to the background.')
