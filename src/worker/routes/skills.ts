@@ -8,7 +8,7 @@ import type { SkillList, SkillPackage } from '../../shared/skills'
 import { privateJson } from '../auth'
 import { now } from '../db'
 import type { AppContext } from '../env'
-import { askSkillService, loadSkills, parseOff, skillInfo } from '../skills'
+import { askSkillService, loadSkills, skillInfo } from '../skills'
 import { folderOf } from './projectMemory'
 
 const OFFLINE = { error: 'offline', message: 'Open the Sir Code desktop app to reach the skills on this computer.' }
@@ -51,25 +51,33 @@ skills.get('/text', async (c) => {
 
 const body = (c: Context<AppContext>) => c.req.json<Record<string, unknown>>().catch(() => ({}) as Record<string, unknown>)
 
-async function changeOff(c: Context<AppContext>, change: (off: Set<string>) => void) {
-  const db = c.get('db')
-  const owner = c.get('user').sub
-  const row = await db.prepare(`SELECT skills_off FROM user_settings WHERE owner_sub = ?`).bind(owner).first<{ skills_off: string }>()
-  const off = new Set(parseOff(row?.skills_off))
-  change(off)
-  await db
+/**
+ * Switches skills off and on again. One statement, so that two switches at the
+ * same moment both count; the newest thousand are kept.
+ */
+async function changeOff(c: Context<AppContext>, add: string[], remove: string[]) {
+  await c
+    .get('db')
     .prepare(
-      `INSERT INTO user_settings (owner_sub, skills_off, updated_at) VALUES (?, ?, ?)
-       ON CONFLICT(owner_sub) DO UPDATE SET skills_off = excluded.skills_off, updated_at = excluded.updated_at`,
+      `INSERT INTO user_settings (owner_sub, skills_off, updated_at) VALUES (?1, ?2, ?3)
+       ON CONFLICT(owner_sub) DO UPDATE SET updated_at = excluded.updated_at, skills_off = (
+         SELECT json_group_array(value) FROM (
+           SELECT value, ROW_NUMBER() OVER () AS n, COUNT(*) OVER () AS total FROM (
+             SELECT value FROM json_each(CASE WHEN json_valid(user_settings.skills_off) THEN user_settings.skills_off ELSE '[]' END)
+               WHERE value NOT IN (SELECT value FROM json_each(?4))
+             UNION ALL SELECT value FROM json_each(?2)
+           )
+         ) WHERE n > total - 1000
+       )`,
     )
-    .bind(owner, JSON.stringify([...off].slice(-1_000)), now())
+    .bind(c.get('user').sub, JSON.stringify(add), now(), JSON.stringify([...add, ...remove]))
     .run()
 }
 
 skills.put('/state', async (c) => {
   const { id, on } = await body(c)
   if (typeof id !== 'string' || !id || id.length > 1_200 || typeof on !== 'boolean') return c.json({ error: 'skill', message: 'Choose a skill.' }, 400)
-  await changeOff(c, (off) => void (on ? off.delete(id) : off.add(id)))
+  await changeOff(c, on ? [] : [id], on ? [id] : [])
   return privateJson(c, { id, on })
 })
 
@@ -98,6 +106,6 @@ skills.post('/remove', async (c) => {
   const { answer, failed } = await step(c, '/remove', { names })
   if (failed) return failed
   // A skill installed again later starts switched on.
-  if (Array.isArray(names)) await changeOff(c, (off) => names.forEach((name) => off.delete(`user:${name}`)))
+  if (Array.isArray(names)) await changeOff(c, [], names.map((name) => `user:${name}`))
   return privateJson(c, answer!)
 })

@@ -730,7 +730,8 @@ async function deleteFileTool(root, input) {
   if (!info) throw new ToolError(`There is nothing at ${display(root, target)}.`)
   if (info.isDirectory()) {
     if (input.recursive !== true) {
-      const children = (await readdir(target)).filter((name) => !IGNORED.has(name))
+      // Every name counts, also those that searches skip: rmdir takes only an empty folder.
+      const children = await readdir(target)
       if (children.length) throw new ToolError(`${display(root, target)} is a folder with ${children.length} entries; pass recursive: true to delete it and everything in it.`)
       await rmdir(target)
       return `Deleted empty folder ${display(root, target)}/.`
@@ -1234,6 +1235,8 @@ export function onTerminalOutput(listener) {
 
 function pushOutput(session, text) {
   session.buffer += text
+  // The buffer's length stops growing once it is full; this count does not.
+  session.printed += text.length
   if (session.buffer.length > MAX_BUFFER) {
     const dropped = session.buffer.length - MAX_BUFFER
     session.buffer = session.buffer.slice(dropped)
@@ -1293,7 +1296,7 @@ function stopChild(session) {
   } catch {
     /* it has just ended */
   }
-  if (process.platform === 'win32' && session.child.pid) spawn('taskkill', ['/pid', String(session.child.pid), '/T', '/F'], { stdio: 'ignore' })
+  if (process.platform === 'win32' && session.child.pid) spawn('taskkill', ['/pid', String(session.child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
 }
 
 function switchShell(session, name) {
@@ -1345,6 +1348,7 @@ function createSession(cwd, shellName, env = {}, { secrets = [], chat = '', comm
     shell: '',
     cwd,
     buffer: '',
+    printed: 0,
     cursor: 0,
     startedAt: Date.now(),
     idleAt: Date.now(),
@@ -1482,12 +1486,12 @@ async function terminalRead(root, input) {
     // Collect until the terminal goes quiet: a command that has already echoed
     // its line may still be about to print its results.
     const deadline = Date.now() + wait
-    let last = session.buffer.length
+    let last = session.printed
     let quietSince = Date.now()
     while (Date.now() < deadline && !session.exited) {
       await new Promise((resolve) => setTimeout(resolve, 200))
-      if (session.buffer.length !== last) {
-        last = session.buffer.length
+      if (session.printed !== last) {
+        last = session.printed
         quietSince = Date.now()
       } else if (Date.now() - quietSince >= 500) break
     }
@@ -1769,6 +1773,14 @@ function artifactTarget(root, raw) {
 
 const artifactExists = async (target) => Boolean((await stat(target).catch(() => null))?.isFile())
 
+/** A file of a new artifact, which has to stay in the artifact's own folder. */
+function artifactFile(folder, raw) {
+  const file = String(raw ?? '').trim()
+  const full = sharedRoot && isChatPlace(file) ? path.resolve(sharedRoot, file) : fullPath(folder, file, homeFolder)
+  if (!within(folder, full) || full === folder) throw new ToolError(`"${raw}" is outside the artifact's folder. Give paths relative to it, e.g. "assets/style.css".`)
+  return inside(folder, file)
+}
+
 async function artifactCreate(root, input, host) {
   if (!host.preview) throw new ToolError('Artifacts are only available in the desktop app.')
   const title = typeof input.title === 'string' && input.title.trim() ? input.title.trim().slice(0, 120) : 'Artifact'
@@ -1779,14 +1791,17 @@ async function artifactCreate(root, input, host) {
     const slug = artifactSlug(title)
     let target = path.join(folder, slug)
     for (let n = 2; await stat(target).catch(() => null); n++) target = path.join(folder, `${slug}-${n}`)
+    const wanted = typeof input.entry === 'string' && input.entry.trim() ? input.entry : 'index.html'
+    // All checked before any is written, so a refused one leaves no half of an artifact.
+    const files = input.files
+      .filter((file) => file && typeof file.path === 'string' && typeof file.content === 'string')
+      .map((file) => [artifactFile(target, file.path), file])
+    const entry = artifactFile(target, wanted)
     await mkdir(target, { recursive: true })
-    for (const file of input.files) {
-      if (!file || typeof file.path !== 'string' || typeof file.content !== 'string') continue
-      const destination = inside(target, file.path)
+    for (const [destination, file] of files) {
       await mkdir(path.dirname(destination), { recursive: true })
       await writeFile(destination, file.content, 'utf8')
     }
-    const entry = inside(target, typeof input.entry === 'string' && input.entry.trim() ? input.entry : 'index.html')
     if (!(await artifactExists(entry))) throw new ToolError('The entry file was not among the files, e.g. "index.html".')
     await writeFile(
       path.join(target, ARTIFACT_MANIFEST),
@@ -2067,9 +2082,14 @@ async function readManifest(folder) {
 
 async function artifactEntry(folder) {
   const manifest = await readManifest(folder)
-  if (typeof manifest?.entry === 'string') {
-    const entry = inside(folder, manifest.entry)
-    if (await artifactExists(entry)) return { entry, manifest }
+  // The manifest is only a file in the folder: a page it names elsewhere is passed over.
+  if (typeof manifest?.entry === 'string' && within(folder, path.resolve(folder, manifest.entry))) {
+    try {
+      const entry = inside(folder, manifest.entry)
+      if (await artifactExists(entry)) return { entry, manifest }
+    } catch {
+      /* not a page that may be shown */
+    }
   }
   const index = path.join(folder, 'index.html')
   if (await artifactExists(index)) return { entry: index, manifest }
@@ -2860,7 +2880,21 @@ async function codeOutline(root, input) {
   const text = hide(await readText(file, root))
   const lines = text.split('\n')
   const found = []
+  // The mark of the Markdown code block the line is in; a "#" there is not a heading.
+  let fence = ''
   for (const [index, line] of lines.entries()) {
+    if (language.headings) {
+      const [, mark, rest] = /^ {0,3}(`{3,}|~{3,})(.*)/.exec(line) ?? []
+      if (fence) {
+        if (mark?.startsWith(fence) && !rest.trim()) fence = ''
+        continue
+      }
+      // Backticks after the opening ones make it code within a line.
+      if (mark && !(mark[0] === '`' && rest.includes('`'))) {
+        fence = mark
+        continue
+      }
+    }
     if (!line.trim() || line.length > 500) continue
     if (language.headings) {
       const match = /^(#{1,4})\s+(.+?)\s*#*\s*$/.exec(line)

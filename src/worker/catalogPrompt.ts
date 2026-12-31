@@ -114,7 +114,13 @@ export function openToolsResult(
 ): { output?: string; error?: string; open: string[]; skills?: string[] } {
   const entries = ctx.skills ?? []
   const extra = ctx.mcp?.categories ?? []
-  const requested = Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string').map((id) => id.trim().toLowerCase()) : []
+  // Cut short: each unknown id is compared letter by letter with every category.
+  const requested = Array.isArray(ids)
+    ? ids
+        .filter((id): id is string => typeof id === 'string')
+        .slice(0, 40)
+        .map((id) => id.trim().toLowerCase().slice(0, 100))
+    : []
   if (!requested.length) return { error: 'open_tools needs categories: a list of category ids such as ["browser"].', open: [] }
   const valid = [...CATEGORIES, ...extra, ...skillCategories(entries).slice(0, 20)].map((category) => category.id)
   const unknown = requested.filter((id) => !findCategory(id, extra) && !openSkillCategory(id, entries))

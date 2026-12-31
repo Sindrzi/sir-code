@@ -45,6 +45,7 @@ import { connectChatGpt, moveChatGptHint } from './chatgpt-auth.mjs'
 import { isFilePage, isSystemLink, pageAddress, watchGestures } from './webAddress.mjs'
 import { createWebGuard, PAGE_SCRIPT, windowMay } from './webGuard.mjs'
 import { keyEvent, webInput, within } from './webInput.mjs'
+import { frontSource, windowKey } from './frontWindow.mjs'
 import { mkdir, writeFile } from './checkpoints.mjs'
 import { APP_USER_MODEL_ID, chatInUrl, createNotifier, registerWithWindows } from './notifications.mjs'
 import { createKeyStore } from './keyStore.mjs'
@@ -1052,7 +1053,8 @@ async function webHoverTool(contents, input = {}) {
 async function webScrollTool(contents, input = {}) {
   const selector = typeof input.selector === 'string' ? input.selector.trim() : ''
   const direction = typeof input.direction === 'string' ? input.direction.toLowerCase() : 'down'
-  const amount = Math.max(1, Math.min(20_000, Number(input.amount) || 0))
+  // 0 when none is given, which the page takes as most of its own height or width.
+  const amount = Math.max(0, Math.min(20_000, Number(input.amount) || 0))
   const page = await contents
     .executeJavaScript(
       `(() => {
@@ -2159,8 +2161,6 @@ const activeWindowInfo = () =>
     })
   })
 
-const windowKey = (value) => String(value ?? '').replace(/\s+/g, ' ').trim().toLowerCase()
-
 const screenshotError = (message) => {
   console.warn(`[screenshot] ${message}`)
   void notifier.message('Sir Code screenshot', message)
@@ -2188,6 +2188,10 @@ async function screenshotActiveApp() {
       }
     }
     if (!image) {
+      // Only Windows says which window is in front. Sending another one would
+      // show the model something the person did not choose.
+      const unknown = 'Which window was in front is not known, so no screenshot was taken.'
+      if (!active?.title && !active?.process) throw new Error(unknown)
       const displays = screen.getAllDisplays()
       const width = Math.max(800, ...displays.map((display) => Math.round(display.size.width * display.scaleFactor)))
       const height = Math.max(600, ...displays.map((display) => Math.round(display.size.height * display.scaleFactor)))
@@ -2197,17 +2201,8 @@ async function screenshotActiveApp() {
         fetchWindowIcons: false,
       })
       if (!sources.length) throw new Error('No application windows were available to capture.')
-      const wanted = windowKey(active?.title)
-      const processName = windowKey(active?.process)
-      let source = wanted ? sources.find((item) => windowKey(item.name) === wanted) : null
-      if (!source && wanted) {
-        source = sources.find((item) => {
-          const name = windowKey(item.name)
-          return name.includes(wanted) || wanted.includes(name)
-        })
-      }
-      if (!source && processName) source = sources.find((item) => windowKey(item.name).includes(processName))
-      source ??= sources[0]
+      const source = frontSource(sources, active)
+      if (!source) throw new Error(unknown)
       image = source.thumbnail
       // “electron” is a process name, not a useful application name; the
       // window source usually has the readable title in that case.
@@ -2318,7 +2313,7 @@ app.on('before-quit', (event) => {
   void phone?.then((gateway) => gateway.close()).catch(() => {})
   stopApp()
   for (const { child } of runningServers.values()) {
-    if (process.platform === 'win32' && child.pid) spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' })
+    if (process.platform === 'win32' && child.pid) spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
     else child.kill()
   }
   runningServers.clear()

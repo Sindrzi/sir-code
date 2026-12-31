@@ -25,6 +25,21 @@ const random = (seed: number) => () => {
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296
 }
 
+/** Opens the folders a round has closed, inside others too; returns what closes them again. */
+const reopen = (folder: string): (() => void) => {
+  const closed: [string, number][] = []
+  const visit = (at: string) => {
+    const mode = lstatSync(at).mode & 0o7777
+    if ((mode & 0o700) !== 0o700) {
+      chmodSync(at, mode | 0o700)
+      closed.push([at, mode])
+    }
+    for (const entry of readdirSync(at, { withFileTypes: true })) if (entry.isDirectory()) visit(path.join(at, entry.name))
+  }
+  visit(folder)
+  return () => closed.reverse().forEach(([at, mode]) => chmodSync(at, mode))
+}
+
 async function round(seed: number) {
   const next = random(seed)
   const pick = <T,>(list: T[]): T => list[Math.floor(next() * list.length)]
@@ -50,10 +65,13 @@ async function round(seed: number) {
     return found
   }
   const asRoot = <T,>(work: () => T): T => {
+    // The administrator reads a closed folder as it is; anyone else opens it for the look.
     if (isRoot) ids.seteuid(0)
+    const close = isRoot ? () => {} : reopen(dir)
     try {
       return work()
     } finally {
+      close()
       if (isRoot) ids.seteuid(NOBODY)
     }
   }
@@ -303,7 +321,8 @@ async function round(seed: number) {
     return undone.done?.length ?? 0
   } finally {
     if (isRoot) ids.seteuid(0)
-    else for (const file of [root, away, store]) chmodSync(file, 0o755)
+    // A closed folder cannot be emptied, and only the administrator may do it as it is.
+    else reopen(dir)
     rmSync(dir, { recursive: true, force: true })
   }
 }
