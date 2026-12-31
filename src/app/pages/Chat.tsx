@@ -1483,7 +1483,7 @@ export function Chat() {
             onBtw={(text) => void send(text, undefined, 'aside')}
             onThink={(text) => void send(text, undefined, 'think')}
             onVoiceMode={() => setVoice(true)}
-            voiceBar={voice && <VoiceMode chat={chat} turn={turn} messages={saved} onSay={saySpoken} onStopReply={() => turn?.stop()} onEnd={() => setVoice(false)} />}
+            voiceBar={voice && <VoiceMode chat={chat} title={conversation?.title ?? ''} turn={turn} messages={saved} onSay={saySpoken} onStopReply={() => turn?.stop()} onEnd={() => setVoice(false)} />}
             draftOf={chat}
             chatId={conversation?.id ?? id}
             onCompact={() => changeContext('compact')}

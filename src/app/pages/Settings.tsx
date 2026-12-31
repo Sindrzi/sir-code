@@ -19,6 +19,7 @@ import {
 import type { ApprovalMode } from '../../shared/config'
 import { AlwaysOnTools } from '../components/AlwaysOnTools'
 import { useApprovalOptions } from '../components/ApprovalPicker'
+import { BackgroundSettings } from '../components/BackgroundSettings'
 import { MemorySettings } from '../components/MemorySettings'
 import { ModelPicker } from '../components/ModelPicker'
 import { NotificationSettings } from '../components/NotificationSettings'
@@ -302,6 +303,7 @@ export function Settings() {
         {tab === 'profile' && <ProfileSettings />}
         {tab === 'updates' && <UpdateSettings />}
         {tab === 'secrets' && <SecretsView />}
+        {tab === 'general' && <BackgroundSettings />}
 
         <section className={cx(tab !== 'general' && 'hidden')}>
           <SettingsIntro

@@ -42,6 +42,8 @@ import { helperCheckpoint, type CheckpointRef } from './checkpoints'
 import { runChatSearchTool } from './chatSearch'
 import { id, now } from './db'
 import type { Env } from './env'
+import { noticeFor, notifyPerson } from './notify'
+import { personTime } from './personTime'
 import { runHistoryTool } from './history'
 import { runUsageTool } from './usage'
 import { sideMeter } from './sideUsage'
@@ -537,10 +539,16 @@ const takeMode = async (ctx: RunContext): Promise<ApprovalMode> => {
   return ctx.row.approvals as ApprovalMode
 }
 
+/** A helper's card may be in a chat that is not on the screen. */
+const tellPerson = async (ctx: RunContext, tool: string) => {
+  const chat = await ctx.db.prepare(`SELECT title FROM conversations WHERE owner_sub = ? AND id = ?`).bind(ctx.owner, ctx.row.conversation_id).first<{ title: string }>()
+  await notifyPerson(ctx.env, { kind: 'approval', conversationId: ctx.row.conversation_id, ...noticeFor('approval', chat?.title ?? '', `${tool} (helper)`) })
+}
+
 /** Waits for the person's answer to one dangerous tool call; 'mode' when they changed the mode it was asked in. */
 const waitForApproval = async (ctx: RunContext, approvalId: string, asked: ApprovalMode): Promise<'approve' | 'deny' | 'mode'> => {
-  const deadline = Date.now() + APPROVAL_TIMEOUT
-  while (Date.now() < deadline) {
+  const over = personTime(ctx.env, APPROVAL_TIMEOUT)
+  while (!(await over())) {
     if (ctx.controller.signal.aborted) return 'deny'
     await halt(ctx.db, ctx.owner, ctx.row.id)
     const row = await ctx.db
@@ -945,6 +953,7 @@ async function runToEnd(env: Env, db: D1Database, owner: string, subagentId: str
                   .bind(approvalId, owner, subagentId, call.name, JSON.stringify(call.input ?? {}), always, secrets, own?.detail ?? '', auto, now())
                   .run()
                 await setActivity(db, owner, subagentId, `Waiting for approval: ${call.name}`)
+                ctx.waitUntil(tellPerson(ctx, call.name))
               }
             } else if (!approvalId || (await close(judged.refusal === undefined ? 'approve' : 'deny', judged.mode))) {
               if ((await takeMode(ctx)) === judged.mode) break

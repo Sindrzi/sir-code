@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'" />
+    <title>Sir Code voice</title>
+    <style>
+      :root { --bg: #f8f7f3; --line: #dedad0; --fg: #26231e; --muted: #6f6a60; --hover: #ebe8df; --you: #2f7d4f; --agent: #b5562f; --danger: #b3372f; }
+      [data-theme='dark'] { --bg: #201e1a; --line: #3b3831; --fg: #f1eee6; --muted: #a49e92; --hover: #322f29; --you: #6cc492; --agent: #e8956b; --danger: #ef8279; }
+      * { box-sizing: border-box; }
+      body { margin: 0; height: 100vh; overflow: hidden; display: flex; align-items: center; gap: 10px; padding: 0 12px 0 14px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); font: 13px/1.35 system-ui, 'Segoe UI', sans-serif; -webkit-app-region: drag; user-select: none; }
+      #bars { display: flex; align-items: center; gap: 3px; height: 22px; flex: none; color: var(--muted); }
+      #bars i { width: 3px; height: 5px; border-radius: 2px; background: currentColor; }
+      [data-tone='you'] #bars { color: var(--you); }
+      [data-tone='agent'] #bars { color: var(--agent); }
+      [data-tone='problem'] #bars, [data-tone='problem'] #label { color: var(--danger); }
+      [data-tone='you'] #bars i, [data-tone='agent'] #bars i { animation: talk 0.9s ease-in-out infinite alternate; }
+      #bars i:nth-child(2) { animation-delay: -0.5s !important; }
+      #bars i:nth-child(3) { animation-delay: -0.2s !important; }
+      #bars i:nth-child(4) { animation-delay: -0.7s !important; }
+      @keyframes talk { to { height: 20px; } }
+      @media (prefers-reduced-motion: reduce) { #bars i { animation: none !important; height: 12px; } }
+      #words { flex: 1; min-width: 0; }
+      #words div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      #label { font-weight: 600; }
+      #title { color: var(--muted); font-size: 12px; }
+      button { -webkit-app-region: no-drag; flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--fg); cursor: pointer; }
+      button:hover { background: var(--hover); }
+      button:focus-visible { outline: 2px solid var(--fg); outline-offset: 1px; }
+      button[aria-pressed='true'] { color: var(--danger); background: var(--hover); }
+      button[hidden] { display: none; }
+      button svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+      button .off { display: none; }
+      button[aria-pressed='true'] .off { display: inline; }
+      #buttons { display: flex; gap: 2px; }
+      #end { background: var(--danger); color: var(--bg); }
+      #end:hover { background: var(--danger); opacity: 0.88; }
+    </style>
+  </head>
+  <body data-tone="idle">
+    <div id="bars" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+    <div id="words">
+      <div id="label" role="status">Voice mode</div>
+      <div id="title"></div>
+    </div>
+    <div id="buttons">
+      <button id="talk" data-do="talk" title="Talk" aria-label="Talk" hidden><svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7" /></svg></button>
+      <button id="mute" data-do="mute" aria-pressed="false" hidden><svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v4" /><path class="off" d="M3 3l18 18" /></svg></button>
+      <button id="quiet" data-do="quiet" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4zM15.5 9a4 4 0 0 1 0 6M18.5 6a8 8 0 0 1 0 12" /><path class="off" d="M3 3l18 18" /></svg></button>
+      <button data-do="open" title="Open Sir Code" aria-label="Open Sir Code"><svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-8 8M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg></button>
+      <button id="end" data-do="end" title="End the conversation" aria-label="End the conversation"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></svg></button>
+    </div>
+    <script src="voicePanelPage.js"></script>
+  </body>
+</html>

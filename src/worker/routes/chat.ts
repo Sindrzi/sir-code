@@ -39,7 +39,8 @@ import { hasWork, messageForModel, summaryLine } from '../context'
 import { sweepDeleted } from '../conversationOps'
 import { messageNeedsApproval, runMessageTool } from '../agentMessages'
 import { judgeCall } from '../rules'
-import { noticeFor, notifyPerson, type PersonNotice } from '../notify'
+import { allowableNotice, noticeFor, notifyPerson, type PersonNotice } from '../notify'
+import { personTime, windowClosed, WINDOW_CLOSED, WINDOW_OPEN } from '../personTime'
 import { claimSteer, launchChats, personSteered, reportChat, runTaskTool, wakeForLeftovers, type TaskTarget } from '../backgroundTasks'
 import { readCallOptions, NO_BACKGROUND } from '../callOptions'
 import { runCall, type CallHost, type OutsideAnswer } from '../callRunner'
@@ -174,6 +175,8 @@ type Replacing = {
  * A reply goes on with nobody watching, so there is time to come back to it.
  */
 const PERSON_TIMEOUT = 30 * 60_000
+/** How often a working reply looks whether the window is still there. */
+const WINDOW_LOOK = 10_000
 /** A scheduled run often starts long before anyone is there. */
 const SCHEDULED_TIMEOUT = 12 * 60 * 60_000
 /** How long a presented plan may wait. After that it stays in the chat, and the person can still say go. */
@@ -1117,8 +1120,8 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
     /** Whether what there is of the reply is worth keeping. In the place of an older answer it has to be more than thoughts. */
     const worthKeeping = () => (replacing?.ids.length ? gaveAnswer(text, tools.size) : keepStoppedReply(text, steps, tools.size))
     /** Tells the person on their desktop, when they are not looking at this chat. */
-    const announce = (kind: PersonNotice['kind'], detail: string) =>
-      c.executionCtx.waitUntil(notifyPerson(c.env, { kind, conversationId: conversation.id, ...noticeFor(kind, conversation.title, detail) }))
+    const announce = (kind: PersonNotice['kind'], detail: string, card?: ApprovalRequest) =>
+      c.executionCtx.waitUntil(notifyPerson(c.env, { kind, conversationId: conversation.id, ...noticeFor(kind, conversation.title, detail), ...(card && allowableNotice(card)) }))
     /**
      * Waits for the person to allow or deny one tool. The app writes the answer
      * to the database, which is where both sides can see it. Stopping or
@@ -1147,8 +1150,8 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
       return atComputer ? null : 'approve'
     }
     const approvalAnswer = async (approvalId: string, atComputer: boolean, asked: ApprovalMode): Promise<'approve' | 'deny' | 'mode'> => {
-      const deadline = Date.now() + personTimeout
-      while (Date.now() < deadline) {
+      const over = personTime(c.env, personTimeout)
+      while (!(await over())) {
         if (gone || controller.signal.aborted) return 'deny'
         const answer = await answered(approvalId, atComputer)
         if (answer) return answer
@@ -1163,8 +1166,8 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
      * 'wrote' when they sent or said something instead.
      */
     const waitForPlan = async (requestId: string) => {
-      const deadline = Date.now() + Math.max(PLAN_TIMEOUT, personTimeout)
-      while (Date.now() < deadline) {
+      const over = personTime(c.env, Math.max(PLAN_TIMEOUT, personTimeout))
+      while (!(await over())) {
         if (gone || controller.signal.aborted) return null
         const decision = await takePlanDecision(db, owner, requestId)
         if (decision) return decision
@@ -1180,8 +1183,8 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
      * something instead, which the reply reads next.
      */
     const waitForRow = async (requestId: string, timeoutMs: number): Promise<{ answers: string } | 'wrote' | null> => {
-      const deadline = Date.now() + timeoutMs
-      while (Date.now() < deadline) {
+      const over = personTime(c.env, timeoutMs)
+      while (!(await over())) {
         if (gone || controller.signal.aborted) return null
         const row = await db
           .prepare(`SELECT answers FROM question_answers WHERE owner_sub = ? AND id = ?`)
@@ -1226,10 +1229,11 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
           if (approvals === asked) return { allow: asked === 'all' ? true : 'auto' }
           continue
         }
-        if (!(await send({ type: 'approval', approval: { id: approvalId, tool: name, input, kind: 'outside', detail: path, ...(keys ? { keys: true as const } : {}), ...(asked === 'auto' ? { auto: OUTSIDE_IN_AUTO } : {}) } }))) {
+        const card: ApprovalRequest = { id: approvalId, tool: name, input, kind: 'outside', detail: path, ...(keys ? { keys: true as const } : {}), ...(asked === 'auto' ? { auto: OUTSIDE_IN_AUTO } : {}) }
+        if (!(await send({ type: 'approval', approval: card }))) {
           return { refusal: 'The reply stopped before the person answered.' }
         }
-        if (!shown) announce('approval', name)
+        if (!shown) announce('approval', name, card)
         shown = true
         const answer = await waitForApproval(approvalId, false, asked)
         if (answer === 'approve') return { allow: true }
@@ -1464,6 +1468,16 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
       }
       return { added, gone: false }
     }
+    /** Tells the model when the window was closed or opened while it works. */
+    let [toldClosed, lookedAt] = [false, Number.NEGATIVE_INFINITY]
+    const tellWindow = async () => {
+      if (scheduledReply || Date.now() - lookedAt < WINDOW_LOOK) return
+      lookedAt = Date.now()
+      const closed = await windowClosed(c.env)
+      if (closed === toldClosed) return
+      toldClosed = closed
+      messages.push({ role: 'user', content: `# Note from the app, not from the person\n${closed ? WINDOW_CLOSED : WINDOW_OPEN} Do not mention this note.` })
+    }
     /**
      * A direction came while text was being written. The person has read that
      * text, so it stays as a part of its own, before the direction, and the
@@ -1640,6 +1654,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
       for (;;) {
         const before = await pendingSteering()
         if (before.gone) return await abandon()
+        await tellWindow()
         const calls = await round()
         if (gone) return
         if (!calls.length) {
@@ -1761,7 +1776,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
               continue
             }
             if (!(await send({ type: 'approval', approval: judged.card }))) return await abandon()
-            if (!shown) announce('approval', call.name)
+            if (!shown) announce('approval', call.name, judged.card)
             shown = true
             const given = await waitForApproval(call.id, wish !== null, judged.mode)
             if (gone) return

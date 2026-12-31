@@ -511,3 +511,20 @@ test('paused or cleared while it waits for the rest of a sentence, nothing is lo
   await computerDone()
   expect(heard).toEqual([`computer: ${rest.text}`, 'computer: New one.'])
 })
+
+test('silenced, it reads on without a sound; the computer begins its sentence again at the new volume', async () => {
+  const { speaker, say } = setup(undefined, { engine: 'computer' })
+  const volume = () => (spoken as unknown as { volume: number }).volume
+  await say('Hello there.', 'Next one.')
+  expect(volume()).toBeGreaterThan(0)
+  speaker.silence(true)
+  await settle()
+  expect(volume()).toBe(0)
+  await computerDone()
+  expect(volume()).toBe(0)
+  speaker.silence(false)
+  await settle()
+  expect(volume()).toBeGreaterThan(0)
+  expect(heard).toEqual(['computer: Hello there.', 'computer: Hello there.', 'computer: Next one.', 'computer: Next one.'])
+  expect(most).toBe(1)
+})

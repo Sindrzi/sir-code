@@ -19,6 +19,8 @@ const LEAD_FRAMES = 400 / FRAME_MS
 
 export class VoiceSession {
   state: VoiceState
+  /** Answers are read without a sound. */
+  quiet = false
   private microphone: Microphone | null = null
   private vad = createVad()
   private frames: Float32Array[] = []
@@ -89,6 +91,12 @@ export class VoiceSession {
     this.open.clear()
     this.send({ type: 'end' })
     this.speaker.dispose()
+  }
+
+  silence(on: boolean) {
+    this.quiet = on
+    this.speaker.silence(on)
+    this.on.change()
   }
 
   configure(status: VoiceStatus) {

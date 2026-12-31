@@ -351,6 +351,7 @@ export function Shell() {
   }, [toast, navigate, firstToSay])
   // A clicked notification opens its chat.
   useEffect(() => desktop()?.onOpenChat?.((conversationId) => navigate(`/c/${conversationId}`)), [navigate])
+  useEffect(() => desktop()?.onNewChat?.(() => navigate('/')), [navigate])
   // open_chat from the agent brings the requested chat on screen.
   useEffect(() => onOpenChat((conversationId) => navigate(`/c/${conversationId}`)), [navigate])
   // The tools only reach folders the desktop app has opened; every project's
