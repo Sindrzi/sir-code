@@ -199,6 +199,6 @@ test('a scheduled task keeps a level its model takes', async () => {
   expect(moved.fields.effort).toBe('high')
   const plain = await draftSchedule(env, db, 'me', { model: 'mimo-v2.6-pro' }, saved)
   if (typeof plain === 'string') throw new Error(plain)
-  await updateSchedule(db, 'me', saved.id, plain)
+  await updateSchedule(db, 'me', saved, plain)
   expect((await loadSchedule(db, 'me', saved.id))?.effort).toBe('')
 })
