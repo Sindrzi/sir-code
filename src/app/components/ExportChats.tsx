@@ -54,7 +54,7 @@ export function ExportChats() {
       }
       if (names.length) {
         const what = names.length === 1 ? `Exported ${names[0]}` : `Exported ${names.length} chats`
-        toast(missing ? `${what}. ${missing === 1 ? 'One picture is' : `${missing} pictures are`} not in it, because ${missing === 1 ? 'it' : 'they'} could not be read or the file would be over 200 MB.` : what)
+        toast(missing ? `${what}. ${missing === 1 ? 'One picture is' : `${missing} pictures are`} not in it, because ${missing === 1 ? 'it' : 'they'} could not be read or the file would be too large.` : what)
       }
       // What did not work stays, to be tried again.
       setFailed(bad)
