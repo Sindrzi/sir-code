@@ -17,3 +17,18 @@ The first published version, 1.0 alpha.
 - The bar at the top of the window is Sir Code's own, in the colours of the theme you use.
 - Sir Code has its own icon, and the installer asks about a shortcut on the desktop.
 - Each chat keeps its own thinking effort. Chats and subagents that the agent starts run at the effort you asked for, and show it.
+
+### Fixed
+
+- Answers: a new answer or an edited question replaces the old one only when it is there, and a message sent into a running reply is no longer lost.
+- Notes and memory: a note that could not be read is never saved over, and one changed elsewhere in the meantime is not overwritten.
+- Search finds words whatever their capitals, in every language: "ŁÓDŹ" and "łódź" are the same.
+- Schedules: dates and repeats that cannot happen are refused, and a changed task keeps its run time right.
+- Chats: long lists, archived chats and projects show the right numbers, and deleting a chat also removes what belonged to it.
+- Exported chats keep all their files, also large ones.
+- Helpers: a message sent just as a helper finishes is always answered.
+- An answer that breaks off is shown as interrupted, not as finished.
+- Moving a file can no longer destroy what it replaces when the move fails, and downloads are saved whole or not at all.
+- Pages shown as a preview reach only the files of their own project, without hidden ones such as .env.
+- Sir Code starts only with its own server, and says what is wrong when it cannot start.
+- Closing a terminal on macOS and Linux also ends the command that runs in it.
