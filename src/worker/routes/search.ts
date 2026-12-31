@@ -6,32 +6,32 @@
 import { Hono } from 'hono'
 
 import type { SearchHit } from '../../shared/types'
+import { fold } from '../../shared/fold'
 import { messageLabel, type AgentMessageMeta } from '../../shared/agentMessage'
 import { namedMentions } from '../../shared/mentions'
 import { goalLabel, type GoalNoticeMeta } from '../../shared/goal'
 import { noticeBody, noticeLabel, type TaskNoticeMeta } from '../../shared/taskNotice'
 import { privateJson } from '../auth'
 import type { AppContext } from '../env'
+import { holds } from '../textMatch'
 
 export const search = new Hono<AppContext>()
 
 const MAX_TERMS = 8
 const CANDIDATES = 200
 
-const escapeLike = (value: string) => value.replace(/[\\%_]/g, (char) => `\\${char}`)
 const clean = (value: string) => value.replace(/\s+/g, ' ').trim()
 
 const termsOf = (query: string) => {
-  const words = clean(query)
-    .toLocaleLowerCase()
+  const words = fold(clean(query))
     .split(' ')
     .filter((word) => word.length >= 2)
   return [...new Set(words)].slice(0, MAX_TERMS)
 }
 
 const snippet = (content: string, terms: string[]) => {
-  const body = clean(content)
-  const lower = body.toLocaleLowerCase()
+  const body = clean(content).normalize('NFC')
+  const lower = fold(body)
   const at = terms.reduce((found, term) => {
     const index = lower.indexOf(term)
     return index >= 0 && (found < 0 || index < found) ? index : found
@@ -74,17 +74,18 @@ search.get('/', async (c) => {
   if (terms.length === 0) return privateJson(c, { items: [] })
 
   const owner = c.get('user').sub
-  const like = terms.map(() => `m.content LIKE ? ESCAPE '\\'`)
+  const inContent = terms.map((term) => holds('m.content', term))
+  const inTitle = terms.map((term) => holds('c.title', term))
   const rows = await c
     .get('db')
     .prepare(
       `SELECT m.id, m.conversation_id, m.role, m.content, m.kind, m.meta, m.created_at, c.title, c.archived
        FROM messages m JOIN conversations c ON c.id = m.conversation_id AND c.owner_sub = m.owner_sub
-       WHERE m.owner_sub = ? AND m.content <> '' AND ${like.join(' AND ')}
+       WHERE m.owner_sub = ? AND m.content <> '' AND ${inContent.map((match) => match.sql).join(' AND ')}
        -- Notices last: they also match on words the person never sees.
        ORDER BY m.kind <> '', m.created_at DESC, m.rowid DESC LIMIT ?`,
     )
-    .bind(owner, ...terms.map((term) => `%${escapeLike(term)}%`), CANDIDATES)
+    .bind(owner, ...inContent.flatMap((match) => match.values), CANDIDATES)
     .all<Row>()
 
   // A title hit should find the chat even when its newest message does not
@@ -99,15 +100,15 @@ search.get('/', async (c) => {
          WHERE m2.owner_sub = c.owner_sub AND m2.conversation_id = c.id AND m2.content <> ''
          ORDER BY m2.created_at DESC, m2.rowid DESC LIMIT 1
        )
-       WHERE c.owner_sub = ? AND ${terms.map(() => `c.title LIKE ? ESCAPE '\\'`).join(' AND ')}
+       WHERE c.owner_sub = ? AND ${inTitle.map((match) => match.sql).join(' AND ')}
        ORDER BY c.updated_at DESC LIMIT 10`,
     )
-    .bind(owner, ...terms.map((term) => `%${escapeLike(term)}%`))
+    .bind(owner, ...inTitle.flatMap((match) => match.values))
     .all<Row>()
 
   const candidates = new Map<string, Row>()
   for (const row of (rows.results ?? []).map(readable)) {
-    const text = row.content.toLocaleLowerCase()
+    const text = fold(row.content)
     if (terms.every((term) => text.includes(term))) candidates.set(row.id, row)
   }
   const matchedChats = new Set([...candidates.values()].map((row) => row.conversation_id))
@@ -117,8 +118,8 @@ search.get('/', async (c) => {
   const now = Date.now()
   const scored = [...candidates.values()]
     .map((row) => {
-      const body = row.content.toLocaleLowerCase()
-      const title = row.title.toLocaleLowerCase()
+      const body = fold(row.content)
+      const title = fold(row.title)
       let score = 0
       for (const term of terms) {
         let at = 0

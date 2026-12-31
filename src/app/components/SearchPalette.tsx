@@ -84,8 +84,6 @@ function Palette({ onClose }: { onClose: () => void }) {
     }))
     const sources: PaletteItem[] = [
       ...liveChats.map(chat),
-      // A message match counts even when the words are not in the title.
-      ...messageHits,
       ...artifactItems,
       ...projects.map((p): PaletteItem => ({ kind: 'projects', id: p.id, title: p.name, subtitle: p.path || undefined, href: `/projects/${p.id}` })),
       ...PLUGINS.map((p): PaletteItem => ({ kind: 'plugins', id: p.id, title: p.name, subtitle: p.description, href: `/plugins?q=${encodeURIComponent(p.name)}` })),
@@ -106,6 +104,8 @@ function Palette({ onClose }: { onClose: () => void }) {
       recent,
       actions,
       sources,
+      // A message match counts even when the words are not in the title.
+      found: messageHits,
     })
     // A chat can match by title and by message: keep the first of each.
     const seen = new Set<string>()

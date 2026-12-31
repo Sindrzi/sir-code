@@ -4,8 +4,9 @@
 import { Brain, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
-import type { MemoryFact, MemoryNote } from '../../shared/types'
+import type { MemoryFact, MemoryNote, MemoryNoteFull } from '../../shared/types'
 import { useDeleteMemoryFact, useDeleteMemoryNote, useMemory, useMemoryNote, useSaveMemoryFact, useSaveMemoryNote } from '../lib/api'
+import { noteChanges } from '../lib/memoryNote'
 import { ProjectMemorySettings } from './ProjectMemory'
 import { SettingsIntro } from './SettingsIntro'
 import { Button, ConfirmDialog, Dialog, Input, Spinner, useToast } from './ui'
@@ -31,14 +32,19 @@ export function MemorySettings() {
   const [noteId, setNoteId] = useState<string | null>(null)
   const [note, setNote] = useState({ title: '', description: '', content: '' })
   const [noteDelete, setNoteDelete] = useState<MemoryNote | null>(null)
-  const detail = useMemoryNote(noteId)
+  const detail = useMemoryNote(noteOpen ? noteId : null)
+  // The note as it was read for this opening. Without it there is nothing to save over.
+  const [read, setRead] = useState<MemoryNoteFull | null>(null)
+  const unread = Boolean(noteId) && !read
 
   // The full text of a note arrives after the dialog opens: titles and
   // descriptions are all the list carries.
+  // Taken once: a later refetch must not replace what is being typed.
   useEffect(() => {
-    if (!noteOpen || !noteId || !detail.data) return
+    if (!noteOpen || read || !detail.data || !detail.isFetchedAfterMount || detail.data.id !== noteId) return
+    setRead(detail.data)
     setNote({ title: detail.data.title, description: detail.data.description, content: detail.data.content })
-  }, [noteOpen, noteId, detail.data])
+  }, [noteOpen, noteId, read, detail.data, detail.isFetchedAfterMount])
 
   const openFact = (entry?: MemoryFact) => {
     setFact(entry ? { id: entry.id, topic: entry.topic, value: entry.value } : { topic: '', value: '' })
@@ -47,6 +53,7 @@ export function MemorySettings() {
 
   const openNote = (entry?: MemoryNote) => {
     setNoteId(entry?.id ?? null)
+    setRead(null)
     setNote(entry ? { title: entry.title, description: entry.description, content: '' } : { title: '', description: '', content: '' })
     setNoteOpen(true)
   }
@@ -62,7 +69,7 @@ export function MemorySettings() {
 
   const submitNote = () =>
     saveNote.mutate(
-      { ...note, ...(noteId ? { id: noteId } : {}) },
+      read ? noteChanges(read, note) : note,
       {
         onSuccess: () => {
           setNoteOpen(false)
@@ -199,7 +206,7 @@ export function MemorySettings() {
             <Button
               variant="primary"
               loading={saveNote.isPending}
-              disabled={!note.title.trim() || Boolean(noteId && detail.isLoading)}
+              disabled={!note.title.trim() || unread}
               onClick={submitNote}
             >
               Save
@@ -207,7 +214,14 @@ export function MemorySettings() {
           </>
         }
       >
-        {noteId && detail.isLoading ? (
+        {unread && detail.isError && !detail.isFetching ? (
+          <div className="grid h-40 place-content-center justify-items-center gap-3">
+            <p className="text-[12.5px] text-faint">Could not load the note.</p>
+            <Button size="sm" onClick={() => void detail.refetch()}>
+              Try again
+            </Button>
+          </div>
+        ) : unread ? (
           <div className="grid h-40 place-items-center">
             <Spinner />
           </div>

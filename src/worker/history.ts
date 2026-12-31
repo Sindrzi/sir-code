@@ -6,6 +6,8 @@
 // a window around that message. Every message in the answer carries its
 // [msg:id], so a later read can ask for it exactly.
 
+import { fold } from '../shared/fold'
+import { holds } from './textMatch'
 import type { ToolOutcome } from './tools'
 
 const MAX_LIMIT = 50
@@ -15,8 +17,7 @@ const MESSAGE_CHARS = 4_000
 
 const clean = (value: unknown, max: number) => (typeof value === 'string' ? value.replace(/\r\n?/g, '\n').trim().slice(0, max) : '')
 const field = (input: unknown, key: string) => (input && typeof input === 'object' ? (input as Record<string, unknown>)[key] : undefined)
-const escapeLike = (value: string) => value.replace(/[\\%_]/g, (char) => `\\${char}`)
-const lower = (value: string) => value.toLocaleLowerCase()
+const lower = fold
 const when = (at: number) => new Date(at).toISOString().slice(0, 16).replace('T', ' ')
 
 const occurrences = (haystack: string, needle: string) => {
@@ -171,16 +172,14 @@ export async function runHistoryTool(db: D1Database, owner: string, conversation
     bindings.push(to)
   }
   const candidates = [...new Set([...parsed.terms, ...(parsed.phrase ? [parsed.phrase] : [])])]
-  if (mode === 'quick') {
-    where.push(`content LIKE ? ESCAPE '\\'`)
-    bindings.push(`%${escapeLike(query)}%`)
-  } else if (mode === 'exact') {
-    where.push(`content LIKE ? ESCAPE '\\'`)
-    bindings.push(`%${escapeLike(exactNeedle)}%`)
-  } else if (candidates.length) {
-    where.push(`(${candidates.map(() => `content LIKE ? ESCAPE '\\'`).join(' OR ')})`)
-    for (const term of candidates) bindings.push(`%${escapeLike(term)}%`)
+  const wanted = (needle: string) => {
+    const match = holds('content', needle)
+    bindings.push(...match.values)
+    return match.sql
   }
+  if (mode === 'quick') where.push(wanted(query))
+  else if (mode === 'exact') where.push(wanted(exactNeedle))
+  else if (candidates.length) where.push(`(${candidates.map(wanted).join(' OR ')})`)
 
   const rows = await db
     .prepare(

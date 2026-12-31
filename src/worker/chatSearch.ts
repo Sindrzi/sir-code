@@ -9,6 +9,8 @@
 // Everything is owner-scoped in SQL, and the result format is deliberately
 // compact: chat and message ids are citations the model can pass back.
 
+import { fold } from '../shared/fold'
+import { holds } from './textMatch'
 import type { ToolOutcome } from './tools'
 
 const MAX_LIMIT = 30
@@ -21,8 +23,7 @@ const SNIPPET_AFTER = 220
 
 const clean = (value: unknown, max: number) => (typeof value === 'string' ? value.replace(/\r\n?/g, '\n').trim().slice(0, max) : '')
 const field = (input: unknown, key: string) => (input && typeof input === 'object' ? (input as Record<string, unknown>)[key] : undefined)
-const escapeLike = (value: string) => value.replace(/[\\%_]/g, (char) => `\\${char}`)
-const lower = (value: string) => value.toLocaleLowerCase()
+const lower = fold
 const when = (at: number) => new Date(at).toISOString().slice(0, 16).replace('T', ' ')
 
 const occurrences = (haystack: string, needle: string) => {
@@ -121,16 +122,14 @@ async function searchChats(db: D1Database, owner: string, _currentConversationId
     bindings.push(to)
   }
   const candidateTerms = [...new Set([...parsed.terms, ...(parsed.phrase ? [parsed.phrase] : [])])]
-  if (mode === 'quick') {
-    where.push(`m.content LIKE ? ESCAPE '\\'`)
-    bindings.push(`%${escapeLike(query)}%`)
-  } else if (mode === 'exact') {
-    where.push(`m.content LIKE ? ESCAPE '\\'`)
-    bindings.push(`%${escapeLike(exactNeedle)}%`)
-  } else if (candidateTerms.length) {
-    where.push(`(${candidateTerms.map(() => `m.content LIKE ? ESCAPE '\\'`).join(' OR ')})`)
-    for (const term of candidateTerms) bindings.push(`%${escapeLike(term)}%`)
+  const wanted = (needle: string) => {
+    const match = holds('m.content', needle)
+    bindings.push(...match.values)
+    return match.sql
   }
+  if (mode === 'quick') where.push(wanted(query))
+  else if (mode === 'exact') where.push(wanted(exactNeedle))
+  else if (candidateTerms.length) where.push(`(${candidateTerms.map(wanted).join(' OR ')})`)
   // An empty ranked query means "show recent messages": useful for a broad
   // scan before asking a narrower question.
   const rows = await db
@@ -276,8 +275,9 @@ async function readChat(db: D1Database, owner: string, currentConversationId: st
     rows = [...beforeRows.reverse(), ...afterRows]
     label = `Context around message ${around} in “${chat.title}”.`
   } else {
-    const filter = query ? ` AND content LIKE ? ESCAPE '\\'` : ''
-    const bindings: unknown[] = query ? [owner, conversationId, `%${escapeLike(query)}%`] : [owner, conversationId]
+    const match = query ? holds('content', query) : undefined
+    const filter = match ? ` AND ${match.sql}` : ''
+    const bindings: unknown[] = [owner, conversationId, ...(match?.values ?? [])]
     rows = (
       await db
         .prepare(
