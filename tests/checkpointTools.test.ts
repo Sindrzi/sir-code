@@ -110,7 +110,7 @@ const NO_FILES = [
   'search_chats', 'read_chat', 'chat_usage', 'save_fact', 'delete_fact', 'list_notes', 'read_note', 'save_note', 'append_note', 'delete_note',
   'spawn_subagent', 'spawn_history_researcher', 'list_subagents', 'send_subagent_message', 'stop_subagent', 'resume_subagent', 'delete_subagent',
   'wait_subagent', 'create_chats', 'list_chats', 'list_projects', 'list_models', 'open_chat', 'start_chat', 'update_chat', 'duplicate_chat', 'delete_chat',
-  'list_prompt_queue', 'add_prompt_to_queue', 'update_queued_prompt', 'remove_queued_prompt', 'send_message', 'list_agents', 'task_output', 'task_stop', 'list_tasks',
+  'list_prompt_queue', 'add_prompt_to_queue', 'update_queued_prompt', 'remove_queued_prompt', 'send_message', 'list_agents', 'task_output', 'task_stop', 'list_tasks', 'wait_for',
   'schedule_task', 'list_schedules', 'update_schedule', 'delete_schedule',
 ]
 

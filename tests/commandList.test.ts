@@ -246,6 +246,8 @@ test('whatever reads a command of a call reads all of them', () => {
     'src/worker/planMode.ts',
     'src/worker/rules.ts',
     'src/worker/secrets.ts',
+    'src/worker/waitCall.ts',
+    'src/worker/waiting.ts',
   ])
   // A field `command` taken from an input by hand.
   expect(reads(/\b(input|record|args|given|unknown>\))\??\.command\b|\[['"]command['"]\]|\{[^{}\n]*\bcommand\b[^{}\n]*\}\)? *(=>|= *\(?(input|record|args)\b)/)).toEqual([

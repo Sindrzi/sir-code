@@ -14,6 +14,7 @@ main. GitHub Actions builds the installers and publishes them.
 - Chats are compacted at 256k tokens instead of 64k, or before the model's window is full if that is smaller. A size you chose stays. Settings, Personalization.
 - The agent searches the history better: only your prompts, whole days from one date to another, one project, all words at once, and the work it did with tools.
 - When a tool looks at a picture, a film or a sound, or makes one, its card shows the thing itself instead of the path.
+- The agent can wait for something to happen and is woken in the same chat when it does: a new line in a log, a file that appears, changes or is deleted, a command's answer, or a state of a connected app, such as Play mode ending in Roblox Studio. Waiting uses no tokens.
 
 ## 1.1.0-beta
 

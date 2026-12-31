@@ -6,7 +6,7 @@ import { runCall, type CallHost } from '../src/worker/callRunner'
 import { planAllows } from '../src/worker/planMode'
 import { ALL_TOOLS, type ToolOutcome } from '../src/worker/tools'
 
-const DIRECT = new Set(['ask_questions', 'request_secret', 'list_secrets', 'write_env_file', 'create_own_tool', 'update_own_tool', 'list_own_tools', 'delete_own_tool', 'present_plan', 'todo_write', 'open_tools', 'search_tools'])
+const DIRECT = new Set(['ask_questions', 'request_secret', 'list_secrets', 'write_env_file', 'create_own_tool', 'update_own_tool', 'list_own_tools', 'delete_own_tool', 'present_plan', 'todo_write', 'open_tools', 'search_tools', 'wait_for'])
 
 function host(outcome: ToolOutcome, writeError?: string) {
   const written: { path: string; content: string }[] = []

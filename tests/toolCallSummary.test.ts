@@ -32,6 +32,7 @@ test('task and agent tools have names', () => {
   const line = (name: string, input: unknown = {}) => headline({ id: '8', name, status: 'completed', input })
   expect(line('list_agents').label).toBe('List agents')
   expect(line('list_tasks').label).toBe('List tasks')
+  expect(line('wait_for', { what: 'Play mode is off', tool: 'run_command' })).toEqual({ label: 'Wait for', detail: 'Play mode is off' })
   expect(line('task_output', { task_id: 'task-1' })).toEqual({ label: 'Task output', detail: 'task-1' })
   expect(line('task_stop', { task_id: 'task-1' })).toEqual({ label: 'Stop task', detail: 'task-1' })
 })

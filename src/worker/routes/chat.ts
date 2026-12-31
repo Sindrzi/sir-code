@@ -43,6 +43,7 @@ import { allowableNotice, noticeFor, notifyPerson, type PersonNotice } from '../
 import { personTime, windowClosed, WINDOW_CLOSED, WINDOW_OPEN } from '../personTime'
 import { claimSteer, launchChats, personSteered, reportChat, runTaskTool, wakeForLeftovers, type TaskTarget } from '../backgroundTasks'
 import { readCallOptions, NO_BACKGROUND } from '../callOptions'
+import { waitedCall } from '../waitCall'
 import { runCall, type CallHost, type OutsideAnswer } from '../callRunner'
 import { undoNotes } from '../checkpoints'
 import type { AppContext } from '../env'
@@ -1178,8 +1179,8 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
      * allowed call runs again. In Auto it only stops where the app's own keys
      * could be, as in a chat with no folder, which has the whole computer.
      */
-    const runFileTool = async (name: string, input: unknown, timeoutMs: number, released: () => boolean, full: boolean | undefined, saving: boolean | undefined, secretUse: SecretUse, asIs: unknown): Promise<ToolOutcome> => {
-      let allowOutside: AllowOutside = approvals === 'all' || (!secretUse.asks && 'auto')
+    const runFileTool = async (name: string, input: unknown, timeoutMs: number, released: () => boolean, full: boolean | undefined, saving: boolean | undefined, secretUse: SecretUse, asIs: unknown, allowed: { outside?: AllowOutside } = {}): Promise<ToolOutcome> => {
+      let allowOutside: AllowOutside = allowed.outside || approvals === 'all' || (!secretUse.asks && 'auto')
       for (;;) {
         const outcome = await runTool(c.env, name, input, chatFolder ?? undefined, owner, { chat: conversation.id, fullAccess: !chatFolder, allowOutside, auto: !secretUse.asks, full, timeoutMs, memoryKey: assistantMessageId, checkpoint: { chat: conversation.id, message: assistantMessageId }, saving, ...(USES_SECRETS.has(name) ? { secretUse } : {}) })
         if (!outcome.outside) return outcome
@@ -1188,7 +1189,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
         if (released()) return { error: `${outcome.outside} is outside this chat's folder, which needs the person's permission. Run it again without run_in_background so they can be asked.` }
         const answer = await askOutside(name, asIs, outcome.outside, outcome.outsideKeys === true)
         if ('refusal' in answer) return { error: answer.refusal }
-        allowOutside = answer.allow
+        allowOutside = allowed.outside = answer.allow
       }
     }
     // The person stopped the reply: stop upstream, but keep the work. A reply with
@@ -1254,7 +1255,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
     const messagesSent = { sent: 0 }
     const secretPlace = { chat: conversation.id, project: projectId }
     /** Every tool that is not part of the reply itself, in the order they are looked up. */
-    const execTool = async (secretUse: SecretUse, name: string, input: unknown, { timeoutMs, released, full, saving, callId, asIs }: Parameters<CallHost['exec']>[2]): Promise<ToolOutcome> => {
+    const execTool = async (secretUse: SecretUse, name: string, input: unknown, { timeoutMs, released, full, saving, callId, asIs, allowed }: Parameters<CallHost['exec']>[2]): Promise<ToolOutcome> => {
       const outcome =
         (await mcp.run(name, input, { timeoutMs, full, plan: approvals === 'plan', released, signal: controller.signal, secretUse, startedBy: starter, callId })) ??
         (await runSkillTool(skills, name, input)) ??
@@ -1268,7 +1269,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
         (await runChatSearchTool(db, owner, conversation.id, name, input)) ??
         (await runHistoryTool(db, owner, conversation.id, name, input)) ??
         (await runUsageTool(db, owner, name, input, { env: c.env, conversationId: conversation.id })) ??
-        (await runFileTool(name, input, timeoutMs, released, full, saving, secretUse, asIs ?? input))
+        (await runFileTool(name, input, timeoutMs, released, full, saving, secretUse, asIs ?? input, allowed))
       if (!outcome.launches?.length) return outcome
       const lines = await launchChats(tasks, outcome.launches.map((launch) => (conversationRow?.schedule_id ? { ...launch, scheduled: true } : launch)))
       return { ...outcome, output: [outcome.output ?? '', ...lines].join('\n') }
@@ -1739,7 +1740,8 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
           if (testing) await mcp.prepare()
           const tested = testing ? testedCall(mcp, asked.input) : null
           const call: ToolCall = tested && 'name' in tested ? { ...asked, ...tested } : { ...asked, input: mcp.callInput(asked.name, asked.input) }
-          const own = mcp.ownAction(call.name, call.input)
+          const waited = waitedCall(call.name, call.input)
+          const own = mcp.ownAction(waited?.name ?? call.name, waited?.input ?? call.input)
           const me = { kind: 'chat' as const, id: conversation.id, conversationId: conversation.id }
           // A tool of the person's own to make, change or delete: worked out once, so what runs is what the question showed.
           let wish = null as Awaited<ReturnType<typeof proposeOwn>> | { refusal: string } | null
@@ -1780,7 +1782,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
               ...(using?.names.length ? { secrets: using.names } : {}),
               ...(using?.keys ? { keys: true as const } : {}),
               ...(!alwaysAsks && verdict.answer === 'ask' && verdict.always ? { always: verdict.always } : {}),
-              ...(mode === 'auto' ? { auto: whyInAuto({ name: call.name, secrets: using, making: wish !== null, testing: trying, scheduling: reaching && checked !== null && 'ask' in checked, reaching }) } : {}),
+              ...(mode === 'auto' ? { auto: whyInAuto({ name: waited?.name ?? call.name, secrets: using, making: wish !== null, testing: trying, scheduling: reaching && checked !== null && 'ask' in checked, reaching }) } : {}),
             }
             return { mode, ids: using?.ids ?? [], card }
           }

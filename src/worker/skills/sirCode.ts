@@ -114,6 +114,7 @@ Needs something first:
     content: () => `- A tool call can run in the background: the agent starts it so, or the person moves the newest running one there with Ctrl + B. The reply goes on.
 - When it ends, a notice appears in the chat and wakes the agent, even if its reply was over. list_tasks, task_output and task_stop show, read and stop such work.
 - In the foreground a call may take at most 10 minutes, in the background 2 hours.
+- wait_for makes the agent sleep until something happens: a line in a log, a file that appears, changes or goes, or the answer of a call that only looks, such as Play mode ending in Roblox Studio. It costs nothing meanwhile and lasts 2 hours unless told otherwise, up to 24. Sir Code has to stay open: after a restart the wait is over, and the chat says so.
 - Closing the window does not quit Sir Code: it stays as an icon in the tray, and replies, scheduled tasks, the phone and a voice conversation go on. The icon's menu opens the window, lists the working chats, stops them all and quits; quitting asks first while a chat works. Settings → General turns this off, and can start Sir Code with the computer.
 - While the window is closed, a short command or a path outside the folder can be allowed or denied on the notification itself. Other questions wait, without running out, until the window is open.
 - A reply keeps going when the window closes or another chat opens. Only Esc, /stop, the stop button or quitting Sir Code end it. "Continue" picks up a stopped reply with what it had already done.

@@ -256,6 +256,7 @@ const TOOL_META: Record<string, ToolMeta> = {
   wait_subagent: { label: 'Wait for helper', icon: Clock },
   send_message: { label: 'Send message', icon: Send, tone: 'accent' },
   list_agents: { label: 'List agents', icon: Users, hint: 'Chats and helpers' },
+  wait_for: { label: 'Wait for', icon: Clock, tone: 'info' },
   task_output: { label: 'Task output', icon: ScrollText },
   task_stop: { label: 'Stop task', icon: X, tone: 'danger' },
   list_tasks: { label: 'List tasks', icon: ListChecks, hint: 'Background work' },
@@ -541,6 +542,7 @@ export function summarize(tool: ToolCall): string {
   }
   if (tool.name === 'port_check') return `${value('host') || '127.0.0.1'}:${input.port ?? ''}`
   if (tool.name === 'wait_for_http') return value('url')
+  if (tool.name === 'wait_for') return value('what') || value('path') || value('tool')
 
   for (const key of ['command', 'query', 'url', 'path', 'cwd', 'from', 'filePath', 'session', 'selector', 'key', 'title', 'topic', 'task', 'message', 'question', 'content', 'description', 'prompt', 'text', 'id']) {
     const found = value(key)
@@ -1549,6 +1551,26 @@ export function ToolCallCard({
           <Fields rows={[['To', text(input.to)]]} />
           <TaskText label="Message">{text(input.message)}</TaskText>
           <OutputBlock text={output} label="Delivery" />
+        </>
+      )
+    }
+
+    if (tool.name === 'wait_for') {
+      const mono = (value: unknown) => text(value) && <code className="break-all font-mono">{text(value)}</code>
+      return (
+        <>
+          <Fields
+            rows={[
+              ['Watches', mono(input.path)],
+              ['Repeats', mono(input.tool)],
+              ['With', input.input !== undefined && <code className="break-all font-mono">{typeof input.input === 'string' ? input.input : JSON.stringify(input.input)}</code>],
+              ['Until', text(input.until).replace('_', ' ')],
+              ['Pattern', mono(input.pattern)],
+              ['Every', input.every_seconds !== undefined && `${input.every_seconds} s`],
+              ['At most', input.timeout_seconds !== undefined && `${input.timeout_seconds} s`],
+            ]}
+          />
+          <OutputBlock text={output} label="Result" />
         </>
       )
     }

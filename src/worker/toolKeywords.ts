@@ -103,6 +103,7 @@ export const TOOL_KEYWORDS: Record<string, string[]> = {
   resume_subagent: ['resume helper', 'restart subagent', 'continue'],
   delete_subagent: ['delete helper', 'remove subagent', 'discard transcript'],
   // Background tasks
+  wait_for: ['wait until', 'wait for event', 'watch file', 'log line', 'when it changes', 'notify when', 'monitor', 'poll'],
   task_output: ['background result', 'task result', 'wait for task', 'read output', 'collect'],
   task_stop: ['stop task', 'kill command', 'cancel background', 'abort'],
   list_tasks: ['background tasks', 'running tasks', 'jobs', 'task status'],

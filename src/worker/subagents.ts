@@ -60,6 +60,7 @@ import { ALL_TOOLS, runTool, type ToolImage, type ToolOutcome } from './tools'
 import { parseToolQuery, toolSearchSemantic } from './toolSearch'
 import { catalogPrompt, META_TOOLS, openToolsResult, searchToolsResult } from './catalogPrompt'
 import { scoped } from './scope'
+import { waitedCall } from './waitCall'
 import {
   activeTools,
   enableTools,
@@ -955,7 +956,8 @@ async function runToEnd(env: Env, db: D1Database, owner: string, subagentId: str
           }
           const place = await chatPlace(db, owner, row.conversation_id)
           const secretPlace = { chat: row.conversation_id, project: place.projectId }
-          const own = ctx.mcp.ownAction(call.name, call.input)
+          const waited = waitedCall(call.name, call.input)
+          const own = ctx.mcp.ownAction(waited?.name ?? call.name, waited?.input ?? call.input)
           const me = { kind: 'subagent' as const, id: subagentId, conversationId: ctx.row.conversation_id }
           const judge = async () => {
             const mode = await takeMode(ctx)
@@ -977,7 +979,7 @@ async function runToEnd(env: Env, db: D1Database, owner: string, subagentId: str
               card: {
                 always: always ? JSON.stringify(always) : '',
                 secrets: wanted?.names.length ? JSON.stringify(wanted.names) : '',
-                auto: mode === 'auto' ? whyInAuto({ name: call.name, secrets: wanted }) : '',
+                auto: mode === 'auto' ? whyInAuto({ name: waited?.name ?? call.name, secrets: wanted }) : '',
               },
             }
           }

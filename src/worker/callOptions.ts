@@ -10,6 +10,8 @@ import type { ToolDef } from './tools'
 
 export const FOREGROUND_MAX_MS = 600_000
 export const BACKGROUND_MAX_MS = 7_200_000
+/** wait_for costs nothing while it waits. */
+const WAIT_MAX_MS = 86_400_000
 
 /** Tools the app answers at once or that wait for the person: nothing to put in the background. */
 export const NO_BACKGROUND = new Set([
@@ -29,6 +31,7 @@ export const NO_BACKGROUND = new Set([
   'task_stop',
   'list_tasks',
   'wait_subagent',
+  'wait_for',
   'voice_settings',
   'send_message',
   'list_agents',
@@ -51,7 +54,7 @@ export const NO_BACKGROUND = new Set([
 const INSTANT = new Set(['list_secrets', 'list_own_tools', 'create_own_tool', 'update_own_tool', 'delete_own_tool', 'todo_write', 'open_tools', 'search_tools', 'task_stop', 'list_tasks', 'send_message', 'list_agents'])
 
 /** Tools the reply answers itself. Their answer is the point, so there is nothing to put in a file. */
-const DIRECT = new Set(['ask_questions', 'request_secret', 'list_secrets', 'write_env_file', 'create_own_tool', 'update_own_tool', 'delete_own_tool', 'list_own_tools', 'present_plan', 'todo_write', 'open_tools', 'search_tools'])
+const DIRECT = new Set(['ask_questions', 'request_secret', 'list_secrets', 'write_env_file', 'create_own_tool', 'update_own_tool', 'delete_own_tool', 'list_own_tools', 'present_plan', 'todo_write', 'open_tools', 'search_tools', 'wait_for'])
 
 /** Tools that return a list, with the parameter that already limits it ('' when there is none). */
 export const LIST_TOOLS: Record<string, string> = {
@@ -94,6 +97,7 @@ const DEFAULTS: Record<string, number> = {
   run_command: 30_000,
   wait_for_http: 30_000,
   wait_subagent: 60_000,
+  wait_for: BACKGROUND_MAX_MS,
   task_output: 30_000,
   ask_questions: FOREGROUND_MAX_MS,
   request_secret: FOREGROUND_MAX_MS,
@@ -173,7 +177,7 @@ export function readCallOptions(name: string, input: unknown): CallOptions {
   const asked = numeric(timeout_seconds)
   const timeoutMs =
     asked !== null && asked > 0
-      ? Math.min(background ? BACKGROUND_MAX_MS : FOREGROUND_MAX_MS, Math.max(1_000, Math.round(asked * 1_000)))
+      ? Math.min(name === 'wait_for' ? WAIT_MAX_MS : background ? BACKGROUND_MAX_MS : FOREGROUND_MAX_MS, Math.max(1_000, Math.round(asked * 1_000)))
       : background
         ? BACKGROUND_MAX_MS
         : defaultTimeoutMs(name)

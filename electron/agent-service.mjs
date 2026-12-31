@@ -14,7 +14,7 @@ import { spawn } from 'node:child_process'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { createReadStream, existsSync, realpathSync } from 'node:fs'
-import { chmod, lstat, readFile, readdir, realpath, stat, statfs } from 'node:fs/promises'
+import { chmod, lstat, open, readFile, readdir, realpath, stat, statfs } from 'node:fs/promises'
 import { connect } from 'node:net'
 import { createServer } from 'node:http'
 import os from 'node:os'
@@ -606,6 +606,56 @@ async function fileInfo(root, input) {
     } else lines.push('Kind: binary')
   }
   return lines.join('\n')
+}
+
+/** How much of the end of a file one look reads. */
+const WATCHED_BYTES = 4 * 1024 * 1024
+const WATCHED_ENTRIES = 2_000
+
+/**
+ * One look of a wait at a file or folder (waiting.ts), as JSON for the Worker:
+ * whether it is there, a sign that changes with it, and the first line that
+ * matches. `from` leaves out what was there before: 'end', or the `at` of the
+ * look before; a file that still has `sign` is not read again.
+ */
+async function lookAt(root, input) {
+  const target = inside(root, input.path)
+  const info = await stat(target).catch((error) => {
+    if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return null
+    throw new ToolError(`${display(root, target)} cannot be read (${error?.code ?? 'unknown error'}).`)
+  })
+  if (!info) return JSON.stringify({ there: false, sign: '', at: 0 })
+  if (info.isDirectory()) {
+    if (input.pattern) throw new ToolError('A folder has no lines. Wait for it to change, or give the path of a file.')
+    const { entries } = await walk(root, target, { limit: WATCHED_ENTRIES })
+    // The app's own files change with every command.
+    const watched = entries.filter(({ rel }) => !/(^|\/)\.sircode(\/|$)/.test(rel))
+    const signs = await Promise.all(watched.map(async ({ rel, dir, absolute, bytes }) => (dir ? `${rel}/` : `${rel} ${bytes} ${(await stat(absolute).catch(() => null))?.mtimeMs ?? 0}`)))
+    return JSON.stringify({ there: true, sign: createHash('sha256').update(signs.join('\n')).digest('hex'), at: 0 })
+  }
+  const state = { there: true, sign: `${info.size} ${info.mtimeMs} ${info.ino}`, at: info.size }
+  if (!input.pattern || input.from === 'end' || input.sign === state.sign) return JSON.stringify(state)
+  // Shorter than before: it was started anew.
+  const from = Math.max(Number(input.from) > info.size ? 0 : Number(input.from) || 0, info.size - WATCHED_BYTES)
+  const handle = await open(target, 'r')
+  try {
+    const mark = Buffer.alloc(2)
+    await handle.read(mark, 0, 2, 0)
+    // PowerShell writes its files so.
+    const wide = mark[0] === 0xff && mark[1] === 0xfe
+    const start = wide ? from - (from % 2) : from
+    const { buffer, bytesRead } = await handle.read(Buffer.alloc(info.size - start), 0, info.size - start, start)
+    const read = buffer.subarray(0, bytesRead)
+    const text = read.toString(wide ? 'utf16le' : 'utf8')
+    // A line that is not finished is read again with the next look.
+    state.at = start + (wide ? (text.lastIndexOf('\n') + 1) * 2 : read.lastIndexOf(10) + 1)
+    const pattern = new RegExp(String(input.pattern), 'i')
+    const line = text.split(/\r?\n/).find((each) => pattern.test(each.slice(0, 2_000)))
+    if (line !== undefined) state.line = line.trim().slice(0, 1_000)
+    return JSON.stringify(state)
+  } finally {
+    await handle.close()
+  }
 }
 
 async function editLinesTool(root, input) {
@@ -3182,6 +3232,7 @@ const TOOLS = {
   read_file: readFileTool,
   read_many: readManyTool,
   file_info: fileInfo,
+  wait_for: lookAt,
   code_outline: codeOutline,
   diff_files: diffFiles,
   json_query: jsonQuery,

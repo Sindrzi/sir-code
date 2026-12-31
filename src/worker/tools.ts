@@ -1848,6 +1848,28 @@ export const ALL_TOOLS: ToolDef[] = [
   {
     type: 'function',
     function: {
+      name: 'wait_for',
+      description:
+        'Waits for something to happen and wakes you in this chat when it does. Give a path to watch a file or folder, or a tool with its input: the app repeats that call until its answer is what you wait for. It returns at once (or says that it is so already); the wait is a background task, needs no model meanwhile, and ends by itself after timeout_seconds; it is lost when the app closes. For example, the person ending Play mode in Roblox Studio is the Studio connector\'s tool that tells the mode, until its answer matches the edit mode. The repeated call must only look and change nothing.',
+      parameters: {
+        type: 'object',
+        properties: {
+          what: { type: 'string', description: 'What you wait for, in a few words the person understands, e.g. "Play mode in Roblox Studio is off".' },
+          path: { ...pathProp, description: 'The file or folder to watch. Leave it out when you give a tool.' },
+          tool: { type: 'string', description: 'The tool to repeat: run_command, git, process_list, port_check, http_request, fetch_url, grep, terminal_read, web_text and others that look, or the full name of a connector tool.' },
+          input: { type: 'object', description: 'The input of that tool. For run_command one command.' },
+          until: { type: 'string', enum: ['created', 'changed', 'deleted', 'new_line', 'matches', 'not_matches', 'succeeds', 'fails'], description: 'For a path: created, changed, deleted, new_line (a line written from now on matches pattern) or matches (any line does). For a tool: its answer matches, not_matches (the pattern) or changed, or the call succeeds or fails. Default: matches with a pattern, else changed.' },
+          pattern: { type: 'string', description: 'A regular expression, whatever the case.' },
+          every_seconds: { type: 'integer', description: 'How often to look. Default 2 for a path, 5 for a tool; more for a slow or outside service.' },
+          timeout_seconds: { type: 'integer', description: 'Give up after this many seconds. Default 7200, at most 86400.' },
+        },
+        required: ['what'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'task_output',
       description:
         'Returns the status and output of a background task. By default it waits for the task to finish, up to timeout_seconds; pass block: false to look without waiting. You are notified when a task ends anyway, so use it only when your next step needs the result now.',
@@ -1874,7 +1896,7 @@ export const ALL_TOOLS: ToolDef[] = [
     type: 'function',
     function: {
       name: 'list_tasks',
-      description: 'Lists this chat’s background tasks, running ones first: commands, tools, helpers and chats, with their ids and how they ended.',
+      description: 'Lists this chat’s background tasks, running ones first: commands, tools, waits, helpers and chats, with their ids and how they ended.',
       parameters: { type: 'object', properties: {}, required: [] },
     },
   },

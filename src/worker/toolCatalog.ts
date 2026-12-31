@@ -133,8 +133,8 @@ export const CATEGORIES: ToolCategory[] = [
   {
     id: 'tasks',
     name: 'Background tasks',
-    description: 'Read, wait for, list and stop work running in the background',
-    tools: ['task_output', 'task_stop', 'list_tasks'],
+    description: 'Wait for any event and be woken by it (a line in a log, a file, a program, a state of a connected app); read, list and stop work running in the background',
+    tools: ['wait_for', 'task_output', 'task_stop', 'list_tasks'],
     defaultRank: 8.5,
   },
   {

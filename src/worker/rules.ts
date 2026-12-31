@@ -17,6 +17,7 @@ import { gitToolReads } from './planMode'
 import { callService, type ServiceEnv } from './service'
 import { TOOL_PATHS, writtenBy } from './toolPaths'
 import { ALL_TOOLS } from './tools'
+import { waitedCall } from './waitCall'
 
 type Place = { path: string; real: string; home: string }
 export type StoredRule = { id: string; effect: RuleEffect; tool: string; match: string; scope: RuleScope; place: string; created_at: number }
@@ -140,6 +141,12 @@ export async function rulesFor(db: D1Database, owner: string, conversationId: st
 }
 
 export async function judgeCall(call: JudgedCall): Promise<Judged> {
+  const waited = waitedCall(call.name, call.input)
+  if (waited) {
+    const judged = await judgeCall({ ...call, ...waited })
+    // The card is about a call that is repeated, so it offers no rule.
+    return judged.answer === 'ask' ? { answer: 'ask' } : judged
+  }
   const { env, db, owner, conversationId, folder, mode, name } = call
   // A command no check can read is not one to ask about either.
   const problem = name === 'run_command' ? commandProblem(inputRecord(call.input)) : null

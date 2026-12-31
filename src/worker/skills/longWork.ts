@@ -19,6 +19,7 @@ The person will be away, so ask now, in one ask_questions: what may change, what
 | The work | How |
 | --- | --- |
 | One slow command | run_command with run_in_background; you are told when it ends |
+| Something outside has to happen first | wait_for, then end the reply; you are woken when it does |
 | Steps that build on each other | This chat, one by one, with a progress file |
 | Stages too big for one reply | The queue (open_tools ["chats/queue"]): one self-contained prompt for each stage |
 | Independent parts | Helpers, each with its own files. See **subagent-driven-development** |

@@ -502,6 +502,7 @@ const WITH_PATH: Record<string, ((file: string) => object) | null> = {
   read_file: (path) => ({ path }),
   read_many: (path) => ({ files: ['a.txt', `${path}:1-2`] }),
   file_info: (path) => ({ path }),
+  wait_for: (path) => ({ path }),
   code_outline: (path) => ({ path }),
   diff_files: (path) => ({ a: 'a.txt', b: path }),
   json_query: (path) => ({ path, query: 'a' }),

@@ -13,6 +13,7 @@ import { commandReads } from './planMode'
 import type { SecretUse } from './secrets'
 import { saveSideUsage } from './sideUsage'
 import type { AllowOutside, ToolOutcome } from './tools'
+import { runWait } from './waiting'
 
 type Watch = {
   timeoutMs: number
@@ -63,8 +64,8 @@ export type CallHost = {
   secretUse?: SecretUse
   /** The reply a command's file changes are undone with. */
   checkpoint?: CheckpointRef
-  /** Runs any tool but run_command. `full` asks for the result without the usual cuts. `released` turns true once nobody waits for it. `saving` marks the app's own copy of a result. `callId` is what an own tool is stopped by. `asIs` is the call as it came, for a question about it. */
-  exec: (name: string, input: unknown, opts: { timeoutMs: number; released: () => boolean; full?: boolean; saving?: boolean; callId?: string; asIs?: unknown }) => Promise<ToolOutcome>
+  /** Runs any tool but run_command. `full` asks for the result without the usual cuts. `released` turns true once nobody waits for it. `saving` marks the app's own copy of a result. `callId` is what an own tool is stopped by. `asIs` is the call as it came, for a question about it. `allowed` keeps the person's yes to a path outside for a call that is repeated. */
+  exec: (name: string, input: unknown, opts: { timeoutMs: number; released: () => boolean; full?: boolean; saving?: boolean; callId?: string; asIs?: unknown; allowed?: { outside?: AllowOutside } }) => Promise<ToolOutcome>
   /** Whether the call was judged in Auto, which asks about a path outside the folder only where the app's own keys could be. */
   auto: boolean
   /** Asks the person about a path outside the folder, with the call as it came. */
@@ -114,6 +115,7 @@ async function countSpent({ db, owner, conversationId }: TaskTarget, name: strin
 export async function runCall(host: CallHost, name: string, rawInput: unknown): Promise<ToolOutcome & { backgrounded?: boolean }> {
   const options = readCallOptions(name, rawInput)
   if (name === 'run_command') return runCommandCall(host, rawInput, options)
+  if (name === 'wait_for') return runWait(host, rawInput, options.timeoutMs)
   const { target } = host
   const { input, timeoutMs, background } = options
 

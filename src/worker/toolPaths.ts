@@ -19,6 +19,7 @@ export const TOOL_PATHS: Readonly<Record<string, ToolPaths>> = {
   read_file: { reads: ['path'] },
   read_many: { reads: ['files[]'] },
   file_info: { reads: ['path'] },
+  wait_for: { reads: ['path'] },
   code_outline: { reads: ['path'] },
   diff_files: { reads: ['a', 'b'] },
   json_query: { reads: ['path'] },
