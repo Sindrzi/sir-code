@@ -3,7 +3,7 @@ import { useState } from 'react'
 
 import { cx } from '../lib/cx'
 import { desktop, type UpdateState } from '../lib/desktop'
-import { RELEASES, hasUpdate, useUpdates } from '../lib/updates'
+import { RELEASES, hasUpdate, useUpdates, versionLabel } from '../lib/updates'
 import { Switch } from './McpView'
 import { SettingsIntro } from './SettingsIntro'
 import { Badge, Button, ConfirmDialog } from './ui'
@@ -13,7 +13,7 @@ function RestartDialog({ version, open, onClose }: { version: string; open: bool
     <ConfirmDialog
       open={open}
       onClose={onClose}
-      title={`Install version ${version} now?`}
+      title={`Install version ${versionLabel(version)} now?`}
       description="Sir Code closes, installs and opens again. A reply that is being written stops; you can continue it afterwards."
       confirmLabel="Restart and install"
       tone="primary"
@@ -32,10 +32,10 @@ export function UpdateButton() {
   if (!hasUpdate(update)) return null
   const label =
     update.status === 'downloading'
-      ? `Downloading version ${update.latest}: ${update.percent}%`
+      ? `Downloading version ${versionLabel(update.latest!)}: ${update.percent}%`
       : update.status === 'ready'
-        ? `Version ${update.latest} is ready to install`
-        : `Version ${update.latest} is available`
+        ? `Version ${versionLabel(update.latest!)} is ready to install`
+        : `Version ${versionLabel(update.latest!)} is available`
   const act = () => {
     if (update.status === 'ready') setAsking(true)
     else if (!update.installed) window.open(RELEASES, '_blank')
@@ -83,12 +83,12 @@ export function UpdateSettings() {
           <div className="flex flex-wrap items-center gap-x-10 gap-y-3">
             <div>
               <p className="text-[12px] text-faint">Your version</p>
-              <p className="text-[20px] font-semibold tabular-nums tracking-[-0.02em]">{update.version}</p>
+              <p className="text-[20px] font-semibold tabular-nums tracking-[-0.02em]">{versionLabel(update.version)}</p>
             </div>
             <div>
               <p className="text-[12px] text-faint">Newest version</p>
               <p className="flex items-center gap-2 text-[20px] font-semibold tabular-nums tracking-[-0.02em]">
-                {update.latest ?? '–'}
+                {update.latest ? versionLabel(update.latest) : '–'}
                 {newer && <Badge tone="success">New</Badge>}
               </p>
             </div>
@@ -105,7 +105,7 @@ export function UpdateSettings() {
                 ) : (
                   <Button variant="primary" disabled={busy} onClick={() => (update.installed ? void bridge.download() : window.open(RELEASES, '_blank'))}>
                     <Download />
-                    {update.installed ? `Download ${update.latest}` : 'Open download page'}
+                    {update.installed ? `Download ${versionLabel(update.latest!)}` : 'Open download page'}
                   </Button>
                 ))}
             </div>

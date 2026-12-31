@@ -31,3 +31,9 @@ export const useUpdates = () => useSyncExternalStore(subscribe, () => state, () 
 /** A newer version is there, whatever is being done with it. */
 export const hasUpdate = (update: UpdateState | null): update is UpdateState & { latest: string } =>
   Boolean(update?.latest && update.latest !== update.version && ['available', 'downloading', 'ready', 'error'].includes(update.status))
+
+/** How a version is written for people: 1.0.0-alpha is 1.0 alpha, 1.0.0-alpha.2 is 1.0 alpha 2. */
+export function versionLabel(version: string): string {
+  const [, main, stage, number] = /^(\d+\.\d+(?:\.[1-9]\d*)?)(?:\.0)?-([a-z]+)(?:\.(\d+))?$/i.exec(version) ?? []
+  return main ? [main, stage, number].filter(Boolean).join(' ') : version
+}
