@@ -71,18 +71,15 @@ export async function listPromptQueue(db: D1Database, owner: string, conversatio
   return (rows.results ?? []).map(map)
 }
 
-/** Rewrites 1..n positions after a removal or reorder, so ordering is stable. */
-async function reindex(db: D1Database, owner: string, conversationId: string): Promise<QueuedPrompt[]> {
-  const items = await listPromptQueue(db, owner, conversationId)
-  if (items.length) {
-    await db.batch(
-      items.map((item, at) =>
-        db.prepare(`UPDATE prompt_queue SET position = ? WHERE owner_sub = ? AND id = ?`).bind(at + 1, owner, item.id),
-      ),
+/** Numbers the rows 1..n in the order they stand in. One statement, so nothing added meanwhile is misplaced. */
+const renumber = (db: D1Database, owner: string, conversationId: string): D1PreparedStatement =>
+  db
+    .prepare(
+      `UPDATE prompt_queue SET position = numbered.place
+       FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY position, created_at, rowid) AS place FROM prompt_queue WHERE owner_sub = ? AND conversation_id = ?) AS numbered
+       WHERE prompt_queue.id = numbered.id`,
     )
-  }
-  return items
-}
+    .bind(owner, conversationId)
 
 const clean = (value: unknown): string => (typeof value === 'string' ? value.replace(/\r\n?/g, '\n').trim() : '')
 
@@ -157,22 +154,29 @@ export async function addPromptToQueue(
   rowId: string = id(),
 ): Promise<QueuedPrompt[]> {
   const text = checkedText(content)
-  const items = await listPromptQueue(db, owner, conversationId)
-  const known = items.some((item) => item.id === rowId) || (await db.prepare(`SELECT 1 FROM messages WHERE owner_sub = ? AND conversation_id = ? AND client_id = ?`).bind(owner, conversationId, rowId).first())
-  if (known) return items
-  const at = position === undefined ? items.length + 1 : Math.max(1, Math.min(items.length + 1, Math.trunc(position) || 1))
-  const statements = [
-    db
-      .prepare(`UPDATE prompt_queue SET position = position + 1 WHERE owner_sub = ? AND conversation_id = ? AND position >= ?`)
-      .bind(owner, conversationId, at),
-    db
-      .prepare(`INSERT INTO prompt_queue (id, owner_sub, conversation_id, content, images, approvals, position, created_at, set_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .bind(rowId, owner, conversationId, text, JSON.stringify(images), writer === 'person' ? '' : writer, at, now(), now()),
+  // Every statement looks again, so the same prompt sent twice at once is added once.
+  const isNew = `NOT EXISTS (SELECT 1 FROM prompt_queue WHERE owner_sub = ?1 AND conversation_id = ?2 AND id = ?3)
+    AND NOT EXISTS (SELECT 1 FROM messages WHERE owner_sub = ?1 AND conversation_id = ?2 AND client_id = ?3)`
+  const at = position === undefined ? null : Math.max(1, Math.trunc(position) || 1)
+  await db.batch([
     // A pause belongs to the queue it held, not to a new one.
-    ...(items.length ? [] : [resumeQueue(db, owner, conversationId)]),
-  ]
-  await db.batch(statements)
-  return reindex(db, owner, conversationId)
+    db
+      .prepare(`UPDATE conversations SET queue_paused = 0 WHERE owner_sub = ?1 AND id = ?2 AND NOT EXISTS (SELECT 1 FROM prompt_queue WHERE owner_sub = ?1 AND conversation_id = ?2) AND ${isNew}`)
+      .bind(owner, conversationId, rowId),
+    // Sending the first one leaves the others at 2 and up; a place is counted from 1.
+    renumber(db, owner, conversationId),
+    ...(at === null ? [] : [
+      db.prepare(`UPDATE prompt_queue SET position = position + 1 WHERE owner_sub = ?1 AND conversation_id = ?2 AND position >= ?4 AND ${isNew}`).bind(owner, conversationId, rowId, at),
+    ]),
+    db
+      .prepare(
+        `INSERT INTO prompt_queue (id, owner_sub, conversation_id, content, images, approvals, position, created_at, set_at)
+         SELECT ?3, ?1, ?2, ?4, ?5, ?6, COALESCE(?7, (SELECT COALESCE(MAX(position), 0) + 1 FROM prompt_queue WHERE owner_sub = ?1 AND conversation_id = ?2)), ?8, ?8 WHERE ${isNew}`,
+      )
+      .bind(owner, conversationId, rowId, text, JSON.stringify(images), writer === 'person' ? '' : writer, at, now()),
+    renumber(db, owner, conversationId),
+  ])
+  return listPromptQueue(db, owner, conversationId)
 }
 
 /** Holds a queue that has something in it, for every window and device. */
@@ -220,7 +224,8 @@ export async function removePromptFromQueue(
     .bind(owner, conversationId, itemId)
     .run()
   if (!result.meta.changes) return null
-  return reindex(db, owner, conversationId)
+  await renumber(db, owner, conversationId).run()
+  return listPromptQueue(db, owner, conversationId)
 }
 
 /** Moves one prompt to a 1-based position, keeping every other item in order. */

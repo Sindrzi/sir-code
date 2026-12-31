@@ -90,10 +90,42 @@ export function scheduleOf(timing: Timing, timezone: string): { cron: string; ru
   return { cron: `${Number(match[2])} ${Number(match[1])} * * ${days}`, runOnceAt: null }
 }
 
-/** The next times it would run. */
-export function preview(timing: Timing, timezone: string, now: number): number[] {
+/**
+ * When an edited task runs. Choices nobody touched keep the task's own time:
+ * written out and read back, a moment that the clock shows twice would become
+ * the first of the two.
+ */
+export function whenOf(schedule: Pick<Schedule, 'cron' | 'runOnceAt' | 'timezone'> | null, timing: Timing, timezone: string): Pick<Schedule, 'cron' | 'runOnceAt'> | null {
   const when = scheduleOf(timing, timezone)
+  if (!schedule || !when || timezone !== schedule.timezone) return when
+  const shown = scheduleOf(timingOf(schedule), timezone)
+  return shown?.cron === when.cron && shown.runOnceAt === when.runOnceAt ? { cron: schedule.cron, runOnceAt: schedule.runOnceAt } : when
+}
+
+/** The two choices of place that are not a project. */
+export const WHOLE = 'computer'
+export const FOLDER = 'folder'
+
+/** Where a task works, as the form shows it. A project that is gone is shown even beside a folder, because the task fails until it is let go. */
+export const placeOf = (schedule: Pick<Schedule, 'projectId' | 'workdir'> | null, gone: boolean): string => (schedule?.workdir && !gone ? FOLDER : (schedule?.projectId ?? WHOLE))
+
+/** What the form's choice of place saves. `gone`: the task's project was deleted. */
+export function whereOf(schedule: Pick<Schedule, 'projectId' | 'workdir'> | null, gone: boolean, place: string, folder: string): Pick<Schedule, 'projectId' | 'workdir'> {
+  if (schedule && gone && place === schedule.projectId) return { projectId: schedule.projectId, workdir: schedule.workdir }
+  if (place === WHOLE) return { projectId: null, workdir: null }
+  if (place !== FOLDER) return { projectId: place, workdir: null }
+  // A folder of its own wins over the project, whose instructions still apply.
+  return { projectId: gone ? null : (schedule?.projectId ?? null), workdir: folder.trim() }
+}
+
+/** A one-time task whose time is over can only run again at a new one, so a new time turns it on. One turned off before its time stays off. */
+export const revived = (schedule: Pick<Schedule, 'cron' | 'runOnceAt' | 'timezone' | 'enabled'>, when: Pick<Schedule, 'cron' | 'runOnceAt'>, now: number): boolean =>
+  !schedule.enabled && !schedule.cron && (schedule.runOnceAt ?? 0) <= now && (when.cron !== null || when.runOnceAt !== schedule.runOnceAt)
+
+/** The next times it would run. */
+export function preview(timing: Timing, timezone: string, now: number, schedule: Pick<Schedule, 'cron' | 'runOnceAt' | 'timezone'> | null = null): number[] {
+  const when = whenOf(schedule, timing, timezone)
   if (!when) return []
   if (when.cron !== null) return nextRuns(when.cron, timezone, now, 3)
-  return when.runOnceAt > now ? [when.runOnceAt] : []
+  return (when.runOnceAt ?? 0) > now ? [when.runOnceAt!] : []
 }

@@ -14,7 +14,7 @@ import { desktop } from '../lib/desktop'
 import { carryEffort, effortStops, listedName, modelProviders } from '../lib/modelGroups'
 import { isPhone, mayUseMode } from '../lib/platform'
 import { useNeverAuto } from '../remote/session'
-import { changedOnly, preview, REPEATS, scheduleOf, timingOf, useDeleteSchedule, useRunSchedule, useSaveSchedule, useSchedules, type Timing } from '../lib/schedules'
+import { changedOnly, FOLDER, placeOf, preview, REPEATS, revived, scheduleOf, timingOf, WHOLE, whenOf, whereOf, useDeleteSchedule, useRunSchedule, useSaveSchedule, useSchedules, type Timing } from '../lib/schedules'
 
 const STATUS: Record<Exclude<ScheduleStatus, ''>, { label: string; tone: 'neutral' | 'success' | 'warning' | 'danger' }> = {
   running: { label: 'Running', tone: 'neutral' },
@@ -128,19 +128,19 @@ function Field({ label, hint, children }: { label: string; hint?: ReactNode; chi
   )
 }
 
-const WHOLE = 'computer'
-const FOLDER = 'folder'
-
 function ScheduleForm({ schedule, onClose }: { schedule: Schedule | null; onClose: () => void }) {
   const toast = useToast()
   const save = useSaveSchedule()
-  const projects = useProjects().data?.items ?? []
+  const known = useProjects().data?.items
+  const projects = known ?? []
+  const gone = Boolean(schedule?.projectId && known && !known.some((project) => project.id === schedule.projectId))
   const models = useModels().data?.items ?? []
   const [name, setName] = useState(schedule?.name ?? '')
   const [prompt, setPrompt] = useState(schedule?.prompt ?? '')
   const [timezone, setTimezone] = useState(schedule?.timezone ?? ownZone())
   const [timing, setTiming] = useState<Timing>(() => timingOf(schedule, Date.now(), ownZone()))
-  const [place, setPlace] = useState(schedule?.workdir ? FOLDER : (schedule?.projectId ?? WHOLE))
+  const [chosenPlace, setPlace] = useState<string | null>(null)
+  const place = chosenPlace ?? placeOf(schedule, gone)
   const [folder, setFolder] = useState(schedule?.workdir ?? '')
   const [model, setModel] = useState(schedule?.model ?? '')
   const [effort, setEffort] = useState(schedule?.effort || DEFAULT_EFFORT)
@@ -151,15 +151,17 @@ function ScheduleForm({ schedule, onClose }: { schedule: Schedule | null; onClos
   const [error, setError] = useState<string | null>(null)
   const change = (part: Partial<Timing>) => setTiming((current) => ({ ...current, ...part }))
   const zones = useMemo(() => [...new Set([ownZone(), schedule?.timezone ?? ownZone(), 'UTC', ...(Intl.supportedValuesOf?.('timeZone') ?? [])])], [schedule])
-  const runs = isTimeZone(timezone) ? preview(timing, timezone, Date.now()) : []
+  const when = whenOf(schedule, timing, timezone)
+  /** The time as it was needs no second look: it may be over, or from before a rule about it. */
+  const sameTime = schedule !== null && when !== null && when.cron === schedule.cron && when.runOnceAt === schedule.runOnceAt && timezone === schedule.timezone
+  const runs = isTimeZone(timezone) ? preview(timing, timezone, Date.now(), schedule) : []
   const wrongCron = timing.repeat === 'custom' ? repeatError(timing.cron) : null
 
   const submit = async () => {
-    const when = scheduleOf(timing, timezone)
     if (!prompt.trim()) return setError('Write what the task should do.')
     if (!when) return setError('Choose a date and time.')
-    if (wrongCron) return setError(wrongCron)
-    if (when.cron === null && !runs.length) return setError('That time has already passed. Choose a later one.')
+    if (wrongCron && !sameTime) return setError(wrongCron)
+    if (when.cron === null && !sameTime && !runs.length) return setError('That time has already passed. Choose a later one.')
     if (place === FOLDER && !folder.trim()) return setError('Choose a folder.')
     setError(null)
     if (approvals !== schedule?.approvals && !(await mayUseMode(approvals))) return
@@ -168,16 +170,13 @@ function ScheduleForm({ schedule, onClose }: { schedule: Schedule | null; onClos
       prompt,
       ...when,
       timezone,
-      // A folder of its own wins over the project, whose instructions still apply.
-      projectId: place === WHOLE ? null : place === FOLDER ? (schedule?.projectId ?? null) : place,
-      workdir: place === FOLDER ? folder.trim() : null,
+      ...whereOf(schedule, gone, place, folder),
       // Sent only when changed: a model that is gone must not block a new time.
       ...(model !== (schedule?.model ?? '') ? { model } : {}),
       ...(effort !== (schedule?.effort || DEFAULT_EFFORT) ? { effort } : {}),
       approvals,
       newChat,
-      // Saving a one-time task with a new time turns it on again.
-      ...(schedule && !schedule.cron && !schedule.enabled ? { enabled: true } : {}),
+      ...(schedule && revived(schedule, when, Date.now()) ? { enabled: true } : {}),
     }
     save.mutate(
       schedule ? { id: schedule.id, ...changedOnly(schedule, input) } : input,
@@ -297,7 +296,7 @@ function ScheduleForm({ schedule, onClose }: { schedule: Schedule | null; onClos
                 {runs.map((run) => runTime(run, timezone)).join(' · ')}
               </p>
             ) : (
-              <p className="text-muted">{timing.repeat === 'once' ? 'Choose a time that is still to come.' : 'No run to show yet.'}</p>
+              <p className="text-muted">{timing.repeat === 'once' ? (sameTime ? 'This time is over. Choose a new one to run it again.' : 'Choose a time that is still to come.') : 'No run to show yet.'}</p>
             )}
           </div>
         </fieldset>

@@ -8,7 +8,7 @@ import type { AppContext } from '../env'
 import { tickGoals } from '../goals'
 import { refusePhoneFolders } from '../phoneFolders'
 import type { Schedule } from '../../shared/schedules'
-import { createSchedule, deleteSchedule, draftSchedule, folderOf, listSchedules, loadSchedule, runNow, tick, updateSchedule } from '../schedules'
+import { createSchedule, deleteSchedule, draftSchedule, folderOf, listSchedules, loadSchedule, runNow, tick, untilSaved, updateSchedule } from '../schedules'
 
 export const schedules = new Hono<AppContext>()
 
@@ -50,15 +50,18 @@ schedules.post('/tick', async (c) => {
 
 schedules.patch('/:id', async (c) => {
   const { sub: owner } = c.get('user')
-  const existing = await loadSchedule(c.get('db'), owner, c.req.param('id'))
-  if (!existing) return gone(c)
   const input = await body(c)
-  const draft = await draftSchedule(c.env, c.get('db'), owner, input, existing)
-  if (typeof draft === 'string') return invalid(c, draft)
-  const refused = await refuseFolders(c, input, draft.fields, existing)
-  if (refused) return c.json(refused.body, refused.status)
-  const schedule = await updateSchedule(c.get('db'), owner, existing.id, draft)
-  return schedule ? privateJson(c, { schedule }) : gone(c)
+  const answer = await untilSaved(async () => {
+    const existing = await loadSchedule(c.get('db'), owner, c.req.param('id'))
+    if (!existing) return gone(c)
+    const draft = await draftSchedule(c.env, c.get('db'), owner, input, existing)
+    if (typeof draft === 'string') return invalid(c, draft)
+    const refused = await refuseFolders(c, input, draft.fields, existing)
+    if (refused) return c.json(refused.body, refused.status)
+    const schedule = await updateSchedule(c.get('db'), owner, existing, draft)
+    return typeof schedule === 'symbol' ? schedule : schedule ? privateJson(c, { schedule }) : gone(c)
+  })
+  return typeof answer === 'string' ? c.json({ error: 'busy', message: answer }, 409) : answer
 })
 
 schedules.post('/:id/run', async (c) => {

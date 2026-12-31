@@ -107,7 +107,8 @@ queue.post('/reorder', async (c) => {
   const body = await c.req.json<Body>().catch(() => ({}) as Body)
   const conversationId = typeof body.conversationId === 'string' ? body.conversationId : ''
   const ids = Array.isArray(body.ids) ? body.ids.filter((value): value is string => typeof value === 'string') : null
-  if (!conversationId || !ids) return c.json({ error: 'queue', message: 'Invalid queue order.' }, 400)
+  // An id given twice would leave two places for one prompt.
+  if (!conversationId || !ids || new Set(ids).size !== ids.length) return c.json({ error: 'queue', message: 'Invalid queue order.' }, 400)
   if (!(await ownsConversation(c.get('db'), owner, conversationId))) {
     return c.json({ error: 'not_found', message: 'This chat is not here any more.' }, 404)
   }

@@ -3,10 +3,13 @@
 //
 // When the clocks change, a time of day still happens once a day: one that is
 // skipped runs right after the jump, one that comes twice runs the first time.
-// A schedule for every hour follows the real hours instead.
+// A schedule for every hour follows the real hours instead. A run that only the
+// change brings too close to another one is left out.
 
 const MINUTE = 60_000
 const DAY = 86_400_000
+/** Minutes between two runs of a task, at least. */
+export const SHORTEST_INTERVAL = 15
 /** How far ahead to look: 29 February on a given weekday comes every 28 years, or 40 around 2100. */
 const MAX_DAYS = 41 * 366
 
@@ -131,23 +134,56 @@ function firstMoment(wall: number, timezone: string): number {
   return after
 }
 
-function nextOf(schedule: Schedule, timezone: string, after: number): number | null {
+/** The runs of a date near a clock change, and whether each stands for a time that was skipped. */
+function runsNear(schedule: Schedule, timezone: string, day: number): { time: number; moved: boolean }[] {
+  if (!runsOn(schedule, new Date(day))) return []
   const everyHour = schedule.hours.length === 24
+  return schedule.hours.flatMap((hour) =>
+    schedule.minutes.flatMap((minute): { time: number; moved: boolean }[] => {
+      const wall = day + (hour * 60 + minute) * MINUTE
+      const moments = momentsOf(wall, timezone)
+      if (everyHour) return moments.map((time) => ({ time, moved: false }))
+      return moments.length ? [{ time: moments[0], moved: false }] : [{ time: firstMoment(wall, timezone), moved: true }]
+    }),
+  )
+}
+
+/**
+ * The runs of a date near a clock change that stay, in order. The change can
+ * bring two times of day together: then the first one stays, and a skipped time
+ * gives way to both sides.
+ */
+function runsKept(schedule: Schedule, timezone: string, day: number): number[] {
+  const own = runsNear(schedule, timezone, day)
+  if (!own.length) return []
+  // The change may be at midnight, so the dates on both sides count too.
+  const all = [...runsNear(schedule, timezone, day - DAY), ...own, ...runsNear(schedule, timezone, day + DAY)]
+  const near = (a: number, b: number) => Math.abs(a - b) < SHORTEST_INTERVAL * MINUTE
+  const kept: number[] = []
+  for (const time of all.filter((run) => !run.moved).map((run) => run.time).sort((a, b) => a - b)) {
+    const last = kept.at(-1)
+    if (last === undefined || !near(last, time) || offsetAt(last, timezone) === offsetAt(time, timezone)) kept.push(time)
+  }
+  for (const { time, moved } of all) if (moved && !kept.some((other) => near(other, time))) kept.push(time)
+  return [...new Set(own.map((run) => run.time))].filter((time) => kept.includes(time)).sort((a, b) => a - b)
+}
+
+function nextOf(schedule: Schedule, timezone: string, after: number): number | null {
   const today = Math.floor(wallOf(after, timezone) / DAY) * DAY
   for (let day = today, end = today + MAX_DAYS * DAY; day < end; day += DAY) {
     if (!runsOn(schedule, new Date(day))) continue
     const offset = offsetAt(day - DAY, timezone)
-    const steady = offset === offsetAt(day + 2 * DAY, timezone)
-    let best: number | null = null
+    if (offset !== offsetAt(day + 2 * DAY, timezone)) {
+      const next = runsKept(schedule, timezone, day).find((time) => time > after)
+      if (next !== undefined) return next
+      continue
+    }
     for (const hour of schedule.hours) {
       for (const minute of schedule.minutes) {
-        const wall = day + (hour * 60 + minute) * MINUTE
-        const moments = steady ? [wall - offset] : everyHour ? momentsOf(wall, timezone) : [firstMoment(wall, timezone)]
-        for (const moment of moments) if (moment > after && (best === null || moment < best)) best = moment
-        if (steady && best !== null) return best
+        const time = day + (hour * 60 + minute) * MINUTE - offset
+        if (time > after) return time
       }
     }
-    if (best !== null) return best
   }
   return null
 }
@@ -175,13 +211,26 @@ export function cronError(cron: string): string | null {
   return nextOf(schedule, 'UTC', 0) === null ? 'This date never comes.' : null
 }
 
-/** The shortest time between two runs on a day it runs, in minutes; Infinity for a wrong schedule. */
+/** Whether it runs on two dates in a row, ever. */
+function runsInARow(schedule: Schedule): boolean {
+  let before = false
+  for (let day = 0; day < MAX_DAYS * DAY; day += DAY) {
+    const runs = runsOn(schedule, new Date(day))
+    if (runs && before) return true
+    before = runs
+  }
+  return false
+}
+
+/** The shortest time between two runs by the clock, in minutes; Infinity for a wrong schedule. */
 export function shortestGap(cron: string): number {
   const schedule = parse(cron)
   if (typeof schedule === 'string') return Infinity
   const times = schedule.hours.flatMap((hour) => schedule.minutes.map((minute) => hour * 60 + minute)).sort((a, b) => a - b)
-  // The last run of a day is followed by the first of the next.
-  return Math.min(...times.map((time, index) => (times[index + 1] ?? times[0] + 24 * 60) - time))
+  const within = Math.min(24 * 60, ...times.slice(1).map((time, index) => time - times[index]))
+  // The last run of a day is followed by the first of the next, if it runs on that one.
+  const overnight = times[0] + 24 * 60 - times.at(-1)!
+  return overnight < within && runsInARow(schedule) ? overnight : within
 }
 
 /** A local date and time such as 2026-12-23T09:00 in a time zone; null when there is no such date. */
@@ -208,7 +257,10 @@ export function describeCron(cron: string): string {
   const { minutes, hours, days, months, weekdays } = schedule
   const [minute, hour] = cron.trim().split(/\s+/)
   const allMonths = months.size === 12
-  const plainDays = days.size === 31 && weekdays.size === 7 && allMonths
+  // As in runsOn: with both kinds of day given, either is enough, so all of one kind is every day.
+  const either = !schedule.anyDay && !schedule.anyWeekday
+  const everyDay = either ? days.size === 31 || weekdays.size === 7 : days.size === 31 && weekdays.size === 7
+  const plainDays = everyDay && allMonths
 
   if (plainDays && hours.length === 24) {
     if (minutes.length === 60) return 'Every minute'
@@ -225,13 +277,13 @@ export function describeCron(cron: string): string {
   const monthNames = allMonths ? 'the month' : listed([...months].sort((a, b) => a - b).map((month) => MONTHS[month - 1]))
   const dayNumbers = [...days].sort((a, b) => a - b)
   const onDays = `day${dayNumbers.length > 1 ? 's' : ''} ${listed(dayNumbers.map(String))} of ${monthNames}`
+  const inMonths = allMonths ? '' : ` in ${monthNames}`
+  if (everyDay) return `Every day${inMonths} at ${time}`
   if (days.size === 31) {
-    const inMonths = allMonths ? '' : ` in ${monthNames}`
-    if (weekdays.size === 7) return `Every day${inMonths} at ${time}`
     const working = weekdays.size === 5 && !weekdays.has(0) && !weekdays.has(6)
     return `Every ${working ? 'weekday' : weekdayNames}${inMonths} at ${time}`
   }
   if (dayNumbers.length > 5) return custom
   if (weekdays.size === 7) return `On ${onDays} at ${time}`
-  return schedule.anyDay || schedule.anyWeekday ? custom : `On ${onDays} or on ${weekdayNames} at ${time}`
+  return !either ? custom : `On ${onDays} or on ${weekdayNames} at ${time}`
 }
