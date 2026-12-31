@@ -50,6 +50,7 @@ import { modeSaved, OUTSIDE_IN_AUTO, saveMode, whyInAuto } from '../chatMode'
 import { opened, pause, replies, stopAndWait, type ReplyEntry } from '../replyRegistry'
 import { isInternal } from '../wake'
 import { runHistoryTool } from '../history'
+import { seeZone } from '../historyQuery'
 import { loadFacts, loadNotes, runMemoryTool } from '../memory'
 import { imageParts, toolImageParts } from '../mentions'
 import { expandMentions } from '../mentionSources'
@@ -352,6 +353,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
     : null
   if (input.conversationId && !conversationRow) return c.json({ error: 'not_found', message: 'This chat no longer exists.' }, 404)
   if (queuedId && conversationRow?.queue_paused) return c.json({ error: 'paused', message: 'The queue is paused.' }, 409)
+  if (!internal && input.context) seeZone(timezoneOf(input.context))
   // Everything a task sets off, also wake-ups and chats it made, shares one part of the day.
   const scheduledReply = internal && Boolean(scheduleId || input.scheduled || conversationRow?.schedule_id)
   const personTimeout = scheduledReply ? SCHEDULED_TIMEOUT : PERSON_TIMEOUT
