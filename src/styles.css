@@ -579,3 +579,48 @@ html[data-theme='dark'] {
 .format-wait {
   animation: format-wait 120ms linear 500ms backwards;
 }
+
+/* The desktop window has no system bar: the page draws it (WindowBar) and
+   everything else starts below. The bar has no background of its own, so the
+   shade behind a dialog covers it too while its buttons stay in reach. */
+html[data-bar] {
+  --bar: 40px;
+}
+html[data-bar] #root {
+  padding-top: var(--bar);
+}
+html[data-bar] .h-dvh {
+  height: calc(100dvh - var(--bar));
+}
+html[data-bar] .min-h-dvh {
+  min-height: calc(100dvh - var(--bar));
+}
+/* Layers with a header of their own at the top of the window. */
+html[data-bar] .below-bar {
+  top: var(--bar);
+}
+/* A narrow window has the phone's layout, whose layers place themselves. */
+@media (width < 48rem) {
+  html[data-bar] .phone-area,
+  html[data-bar] .phone-full {
+    height: calc(var(--area-height, 100dvh) - var(--bar));
+    top: calc(var(--area-top, 0px) + var(--bar));
+  }
+}
+.window-bar {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 110;
+  display: flex;
+  height: var(--bar);
+  align-items: center;
+  user-select: none;
+  -webkit-app-region: drag;
+}
+.window-bar-item {
+  -webkit-app-region: no-drag;
+  transition: opacity 150ms;
+}
+.window-bar[data-away] .window-bar-item {
+  opacity: 0.6;
+}

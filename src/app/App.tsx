@@ -4,6 +4,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
 
 import { ProjectMemoryDialog } from './components/ProjectMemory'
 import { Shell } from './components/Shell'
+import { WindowBar } from './components/WindowBar'
 import { Spinner, ToastProvider } from './components/ui'
 import { ApiError, useMe } from './lib/api'
 import { isPhone } from './lib/platform'
@@ -77,6 +78,7 @@ export function App() {
             </Suspense>
           ) : (
             <>
+              <WindowBar />
               <Gate />
               <ProjectMemoryDialog />
             </>

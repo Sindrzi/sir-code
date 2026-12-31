@@ -7,6 +7,7 @@ import { ProfileCard } from '../components/ProfileCard'
 import { Mark } from '../components/Shell'
 import { Button, Spinner, inputClass, useToast } from '../components/ui'
 import { cx } from '../lib/cx'
+import { hasWindowBar } from '../lib/windowBar'
 import { useProfile, useSaveProfile } from '../lib/profile'
 
 /** The first start: a few questions about the person, each of which can be skipped. */
@@ -76,8 +77,12 @@ function Questions({ profile, onDone }: { profile: ProfilePage; onDone: () => vo
   return (
     <div className="flex min-h-dvh flex-col bg-bg" onKeyDown={onKey}>
       <header className="flex h-16 shrink-0 items-center gap-3 px-6">
-        <Mark size={24} />
-        <span className="text-[14px] font-semibold tracking-[-0.01em]">Sir Code</span>
+        {!hasWindowBar() && (
+          <>
+            <Mark size={24} />
+            <span className="text-[14px] font-semibold tracking-[-0.01em]">Sir Code</span>
+          </>
+        )}
         {question && (
           <Button variant="ghost" size="sm" className="ml-auto" onClick={finish}>
             Skip all

@@ -186,7 +186,7 @@ function LargePage({ url, name, onClose }: { url: string; name: string; onClose:
     }
   }, [])
   return createPortal(
-    <div ref={layer} role="dialog" aria-label={name} className="fixed inset-0 z-[100] flex flex-col bg-bg" onContextMenu={(event) => event.stopPropagation()}>
+    <div ref={layer} role="dialog" aria-label={name} className="below-bar fixed inset-0 z-[100] flex flex-col bg-bg" onContextMenu={(event) => event.stopPropagation()}>
       <div className="flex h-10 shrink-0 items-center gap-1 border-b border-line bg-surface pl-4 pr-2">
         <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-fg">{name}</span>
         <button type="button" onClick={() => setReload((count) => count + 1)} aria-label="Reload the page" title="Reload" className={iconButton}>

@@ -1560,7 +1560,7 @@ function EmptyState({ onPick, disabled }: { onPick: (text: string) => void; disa
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
-      className="phone-start flex min-h-[calc(100dvh-14rem)] flex-col items-center justify-center pb-12 text-center"
+      className="phone-start flex min-h-[calc(100dvh-14rem-var(--bar,0px))] flex-col items-center justify-center pb-12 text-center"
     >
       <Mark size={34} className="mb-5 rounded-[10px]" />
       <p className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-faint">Start a conversation</p>

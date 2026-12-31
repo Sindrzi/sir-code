@@ -12,4 +12,5 @@ main. GitHub Actions builds the installers and publishes them.
 - Chats of a copy that ran from its source folder can be brought in at the first start.
 - Updates: automatic, or when you choose, in Settings, Updates.
 - Uninstalling asks what to keep.
+- The bar at the top of the window is Sir Code's own, in the colours of the theme you use.
 - Sir Code has its own icon, and the installer asks about a shortcut on the desktop.

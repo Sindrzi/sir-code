@@ -70,6 +70,10 @@ export type ArtifactInput = {
   slides?: { title: string; body?: string; html?: string }[]
 }
 
+export type WindowState = { maximized: boolean; full: boolean; focused: boolean }
+
+export type AppMenu = { label: string; items: ({ separator: true } | { id: string; label: string; keys: string; enabled: boolean })[] }
+
 /** As electron/updates.mjs keeps it. `installed` is false for a copy that runs from its source folder. */
 export type UpdateState = {
   version: string
@@ -193,6 +197,14 @@ export type PhoneStatus = {
 type DesktopBridge = {
   /** The system's name in Node: win32, darwin or linux. */
   platform?: string
+  window?: {
+    state: () => Promise<WindowState | null>
+    onState: (listener: (state: WindowState) => void) => () => void
+    do: (action: 'minimize' | 'maximize' | 'close') => Promise<void>
+    color: (color: string) => Promise<void>
+    menu: () => Promise<AppMenu[]>
+    runMenu: (id: string) => Promise<void>
+  }
   attach: (kind: 'files' | 'folder', chat?: string) => Promise<Attachment[]>
   copyToWorkspace: (paths: string[], chat?: string) => Promise<Attachment[]>
   workspace: () => Promise<string>
