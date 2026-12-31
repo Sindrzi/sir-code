@@ -1257,8 +1257,8 @@ function pushOutput(session, text) {
 function attachShell(session, shell, command) {
   const options = { cwd: session.cwd, windowsHide: true, env: { ...process.env, ...session.env } }
   // A group of its own, so that stopping it also stops what it started.
-  session.group = Boolean(command) && process.platform !== 'win32'
-  const child = command ? spawn(command, { ...options, shell: true, detached: session.group }) : spawn(shell, [], options)
+  session.group = process.platform !== 'win32'
+  const child = command ? spawn(command, { ...options, shell: true, detached: session.group }) : spawn(shell, [], { ...options, detached: session.group })
   session.child = child
   session.shell = shell
   session.exited = false
