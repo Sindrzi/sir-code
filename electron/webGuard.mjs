@@ -146,7 +146,7 @@ export function createWebGuard({ agents, ask, askNow = () => false, tell = () =>
       const key = `${hostOf(from)} ${permission} ${(details.mediaTypes ?? []).join()}`
       if (allowed.has(key) && permission !== 'openExternal') return answer(true)
       if (!name) return answer(false)
-      ask(`${hostOf(from)} wants ${name}.`).then(
+      ask(`${hostOf(from)} wants ${name}.`, contents.id).then(
         (allow) => {
           if (allow) allowed.add(key)
           answer(allow)

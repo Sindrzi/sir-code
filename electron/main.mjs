@@ -29,6 +29,7 @@ import { READ_ANNOTATION, START_ANNOTATION, STOP_ANNOTATION, installAnnotation }
 import { attachPaths, copyIntoWorkspace } from './attachments.mjs'
 import { createChatPages } from './chatPages.mjs'
 import { createWindowGate, pageMenu } from './pageMenu.mjs'
+import { createPageNotices } from './pageNotices.mjs'
 import { connectChatGpt, moveChatGptHint } from './chatgpt-auth.mjs'
 import { createWebGuard, PAGE_SCRIPT } from './webGuard.mjs'
 import { keyEvent, webInput, within } from './webInput.mjs'
@@ -202,6 +203,7 @@ const watchWeb = (contents) => {
     pages.unregister(id)
     guard.forget(id)
     webDiagnostics.delete(id)
+    notices.drop(id)
   })
   // The picker is installed again after every navigation, so Ctrl+Shift+C
   // keeps working on a fresh page.
@@ -279,15 +281,29 @@ const pages = createChatPages()
 const opening = new Set()
 /** Tabs whose page was closed to save memory. */
 const closedTabs = new Set()
-const askPerson = async (message) => {
-  const window = appWindow()
-  return Boolean(window) && (await dialog.showMessageBox(window, { type: 'question', message, buttons: ['Block', 'Allow'], defaultId: 0, cancelId: 0 })).response === 1
-}
+const notices = createPageNotices({ send: (notice) => sendToWindow('sircode:web-notice', notice), agents: (id) => pages.agents(id) })
+/** A page of the built-in browser that says something, and the site it is on. */
+const fromPage = (event) => (webDiagnostics.has(event.sender.id) && event.senderFrame === event.sender.mainFrame ? event.senderFrame.origin : null)
+const fromApp = (event) => event.sender === appWindow()?.webContents
+ipcMain.on('sircode:page-notify-state', (event) => {
+  const origin = fromPage(event)
+  event.returnValue = origin ? notices.state(event.sender, origin) : 'denied'
+})
+ipcMain.handle('sircode:page-notify-ask', (event) => {
+  const origin = fromPage(event)
+  return origin ? notices.request(event.sender, origin) : 'denied'
+})
+ipcMain.on('sircode:page-notify', (event, note) => {
+  const origin = fromPage(event)
+  if (origin) notices.show(event.sender, origin, note)
+})
+ipcMain.handle('sircode:web-notice-answer', (event, key, allow) => void (fromApp(event) && notices.answer(key, allow)))
+ipcMain.handle('sircode:web-notice-click', (event, page, n) => void (fromApp(event) && webDiagnostics.has(page) && webFor(page)?.send('sircode:page-notify-click', n)))
 const askPersonNow = (message) => {
   const window = appWindow()
   return Boolean(window) && dialog.showMessageBoxSync(window, { type: 'question', message, buttons: ['Block', 'Allow'], defaultId: 0, cancelId: 0 }) === 1
 }
-const guard = createWebGuard({ askNow: askPersonNow, agents: (id) => pages.agents(id) || (opening.size > 0 && !pages.ids().includes(id)), ask: askPerson, tell: (id, text) => !pages.hidden(id) && sendToWindow('sircode:web-refused', { id, text }) })
+const guard = createWebGuard({ askNow: askPersonNow, agents: (id) => pages.agents(id) || (opening.size > 0 && !pages.ids().includes(id)), ask: notices.ask, tell: (id, text) => !pages.hidden(id) && sendToWindow('sircode:web-refused', { id, text }) })
 /** Each page follows whether an agent works in it or the person has it. */
 const guardPages = () => {
   for (const id of pages.ids()) {
