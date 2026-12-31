@@ -150,6 +150,7 @@ test('versions compare by their numbers', () => {
   expect(isNewer('1.0.0', '1.0.0')).toBe(false)
   expect(isNewer('0.9.9', '1.0.0')).toBe(false)
   expect(isNewer('1.0.0-alpha', '0.1.0')).toBe(true)
+  expect(isNewer('1.0.1-alpha', '1.0.0-alpha')).toBe(true)
   expect(isNewer('1.0.0', '1.0.0-alpha')).toBe(true)
   expect(isNewer('1.0.0-alpha.10', '1.0.0-alpha.9')).toBe(true)
   expect(isNewer('1.0.0-beta', '1.0.0-alpha.2')).toBe(true)
@@ -251,6 +252,7 @@ test('the installer files things under the name notifications use', () => {
 test('a version is shown as people write it', () => {
   expect(versionLabel('1.0.0-alpha')).toBe('1.0 alpha')
   expect(versionLabel('1.0.0-alpha.2')).toBe('1.0 alpha 2')
+  expect(versionLabel('1.0.1-alpha')).toBe('1.0.1 alpha')
   expect(versionLabel('1.2.3-beta')).toBe('1.2.3 beta')
   expect(versionLabel('1.0.0')).toBe('1.0.0')
 })

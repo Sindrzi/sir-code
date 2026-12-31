@@ -6,19 +6,9 @@ of its release on GitHub, and "What is new" in Settings, Updates.
 To release: raise `version` in package.json, write its part here, and merge into
 main. GitHub Actions builds the installers and publishes them.
 
-## 1.0.0-alpha
+## 1.0.1-alpha
 
-The first published version, 1.0 alpha.
-
-- Made to be installed: there is an installer for Windows (.exe and .msi). Sir Code no longer needs its source folder, bun or a terminal window.
-- Chats of a copy that ran from its source folder can be brought in at the first start.
-- Updates: automatic, or when you choose, in Settings, Updates.
-- Uninstalling asks what to keep.
-- The bar at the top of the window is Sir Code's own, in the colours of the theme you use.
-- Sir Code has its own icon, and the installer asks about a shortcut on the desktop.
-- Each chat keeps its own thinking effort. Chats and subagents that the agent starts run at the effort you asked for, and show it.
-
-### Fixed
+Fixes from a review of the whole app.
 
 - Answers: a new answer or an edited question replaces the old one only when it is there, and a message sent into a running reply is no longer lost.
 - Notes and memory: a note that could not be read is never saved over, and one changed elsewhere in the meantime is not overwritten.
@@ -32,3 +22,15 @@ The first published version, 1.0 alpha.
 - Pages shown as a preview reach only the files of their own project, without hidden ones such as .env.
 - Sir Code starts only with its own server, and says what is wrong when it cannot start.
 - Closing a terminal on macOS and Linux also ends the command that runs in it.
+
+## 1.0.0-alpha
+
+The first published version, 1.0 alpha.
+
+- Made to be installed: there is an installer for Windows (.exe and .msi). Sir Code no longer needs its source folder, bun or a terminal window.
+- Chats of a copy that ran from its source folder can be brought in at the first start.
+- Updates: automatic, or when you choose, in Settings, Updates.
+- Uninstalling asks what to keep.
+- The bar at the top of the window is Sir Code's own, in the colours of the theme you use.
+- Sir Code has its own icon, and the installer asks about a shortcut on the desktop.
+- Each chat keeps its own thinking effort. Chats and subagents that the agent starts run at the effort you asked for, and show it.
