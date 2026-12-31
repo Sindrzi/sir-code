@@ -50,6 +50,18 @@ export async function api<T>(path: string, init?: TransportRequest & { json?: un
 
 export type ConversationPage = { conversation: Conversation; messages: Message[]; marks?: ConversationMark[] }
 
+/** When `/me` is asked again by itself. */
+export function meRefetch(me: Me | undefined, now = Date.now()): number | false {
+  if (!me) return false
+  // Until an API key is configured, keep checking so the app unlocks on its
+  // own once the owner adds one.
+  if (!me.capabilities.ai) return 4_000
+  // At the limit typing is closed until it renews. A timer stands still while
+  // the computer sleeps, so a long wait is taken in short steps.
+  const { used, limit, resetsAt } = me.usage
+  return used >= limit ? Math.min(30_000, Math.max(5_000, resetsAt - now)) : false
+}
+
 export const useMe = () =>
   useQuery({
     queryKey: ['me'],
@@ -57,9 +69,7 @@ export const useMe = () =>
     retry: false,
     staleTime: 30_000,
     refetchOnWindowFocus: true,
-    // Until an API key is configured, keep checking so the app unlocks on its
-    // own once the owner adds one.
-    refetchInterval: (query) => (query.state.data && !query.state.data.capabilities.ai ? 4_000 : false),
+    refetchInterval: (query) => meRefetch(query.state.data),
   })
 /** Looks again while the server reads the ChatGPT list, and when it may ask for one that could not be read. */
 export const lookAgain = (list: ChatGptList | undefined): number | false => (list === 'reading' ? 1_500 : list === 'unread' ? 90_000 : false)
@@ -223,7 +233,39 @@ export const useSecretCount = (projectId: string | undefined) =>
     gcTime: 0,
   })
 
-export const useProjects = () => useQuery({ queryKey: ['projects'], queryFn: () => api<{ items: Project[] }>('/projects'), staleTime: 30_000 })
+/** `live` keeps the chat counts current where they are what is looked at. */
+export const useProjects = ({ live = false } = {}) =>
+  useQuery({
+    queryKey: ['projects'],
+    queryFn: () => api<{ items: Project[] }>('/projects'),
+    staleTime: 30_000,
+    ...(live ? { refetchOnMount: 'always' as const, refetchInterval: 10_000 } : {}),
+  })
+
+/** One project: from the list, or asked for by itself when the list does not reach it. `gone` once the server says there is none. */
+export function useProject(id: string | null | undefined) {
+  const list = useProjects()
+  const listed = list.data?.items.find((project) => project.id === id)
+  const alone = useQuery({
+    queryKey: ['projects', id],
+    queryFn: () =>
+      api<{ project: Project }>(`/projects/${encodeURIComponent(id!)}`).then(
+        (body) => body.project,
+        (error: unknown) => {
+          if (error instanceof ApiError && error.status === 404) return null
+          throw error
+        },
+      ),
+    enabled: Boolean(id && list.data && !listed),
+    staleTime: 30_000,
+  })
+  return {
+    project: listed ?? alone.data ?? undefined,
+    gone: Boolean(list.data && !listed && alone.data === null),
+    error: listed ? null : (list.error ?? alone.error),
+    refetch: () => void (list.data ? alone.refetch() : list.refetch()),
+  }
+}
 
 /** Keeps every cached view of a project's chats in step after a change. */
 function useProjectMutations() {
@@ -254,7 +296,8 @@ export function useUpdateProject() {
       api<{ project: Project }>(`/projects/${id}`, { method: 'PATCH', json: patch }),
     onSuccess: ({ project }) => {
       client.setQueryData<{ items: Project[] }>(['projects'], (old) =>
-        old && { items: old.items.map((item) => (item.id === project.id ? project : item)) },
+        // The answer to a change does not count the chats again.
+        old && { items: old.items.map((item) => (item.id === project.id ? { chats: item.chats, lastChatAt: item.lastChatAt, ...project } : item)) },
       )
       invalidate()
     },
@@ -275,7 +318,9 @@ export function useUpdateConversation() {
   return useMutation({
     mutationFn: ({ id, ...patch }: { id: string; pinned?: boolean; archived?: boolean; projectId?: string | null }) =>
       api<{ conversation: Conversation }>(`/conversations/${id}`, { method: 'PATCH', json: patch }),
-    onSuccess: ({ conversation }, { projectId }) => {
+    onSuccess: ({ conversation }, { projectId, archived }) => {
+      // The chats of each project are counted by the server.
+      if (projectId !== undefined || archived !== undefined) void client.invalidateQueries({ queryKey: ['projects'] })
       client.setQueriesData<{ items: Conversation[] }>({ queryKey: ['conversations'] }, (old) => old && { items: old.items.map((c) => (c.id === conversation.id ? conversation : c)) })
       client.setQueryData<ConversationPage>(['conversation', conversation.id], (old) => old && { ...old, conversation })
       // The project's own list may never have held this chat.
@@ -289,6 +334,7 @@ export function useDuplicateConversation() {
   return useMutation({
     mutationFn: (id: string) => api<{ conversation: Conversation }>(`/conversations/${id}/duplicate`, { method: 'POST' }),
     onSuccess: ({ conversation }) => {
+      void client.invalidateQueries({ queryKey: ['projects'] })
       client.setQueryData<{ items: Conversation[] }>(['conversations'], (old) =>
         old ? { items: [conversation, ...old.items.filter((chat) => chat.id !== conversation.id)] } : old,
       )
@@ -301,6 +347,7 @@ export function useDeleteConversation() {
   return useMutation({
     mutationFn: (id: string) => api(`/conversations/${id}`, { method: 'DELETE' }),
     onSuccess: (_, id) => {
+      void client.invalidateQueries({ queryKey: ['projects'] })
       client.setQueriesData<{ items: Conversation[] }>({ queryKey: ['conversations'] }, (old) => old && { items: old.items.filter((c) => c.id !== id) })
       client.removeQueries({ queryKey: ['conversation', id] })
       forgetChats(id)
@@ -313,6 +360,7 @@ export function useDeleteAllConversations() {
   return useMutation({
     mutationFn: () => api('/account/conversations', { method: 'DELETE' }),
     onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['projects'] })
       client.setQueriesData({ queryKey: ['conversations'] }, { items: [] })
       client.removeQueries({ queryKey: ['conversation'] })
       forgetChats(null)

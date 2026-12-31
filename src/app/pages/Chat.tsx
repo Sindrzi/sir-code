@@ -32,7 +32,7 @@ import { ChangedElsewhere, FileChanges, UndoDialog } from '../components/UndoCha
 import { UsageDialog } from '../components/UsageDialog'
 
 import { Popover, Spinner, useToast } from '../components/ui'
-import { ApiError, api, useConversation, useConversations, useMe, useModels, useProjects, useRenameConversation, useSaveSettings, useSetConversationModel, useSettings, type ConversationPage } from '../lib/api'
+import { ApiError, api, useConversation, useConversations, useMe, useModels, useProject, useRenameConversation, useSaveSettings, useSetConversationModel, useSettings, type ConversationPage } from '../lib/api'
 import { readApprovalMode, writeApprovalMode } from '../lib/approvals'
 import { dropHeldMode, heldMode, holdMode, pickMode } from '../lib/chatMode'
 import { ReplyMode, replyModeToSay } from '../components/ApprovalPicker'
@@ -116,7 +116,6 @@ export function Chat() {
     if (place) go(place, true)
   }, [id, inHistory, startProject, isListed, opening, asking, fresh?.conversationId, go])
   const page = useConversation(id)
-  const projects = useProjects()
   const turns = useTurns()
   const setConversationModel = useSetConversationModel()
   const renameConversation = useRenameConversation()
@@ -1234,9 +1233,9 @@ export function Chat() {
   }
 
   const projectId = id ? conversation?.projectId : startProject
-  const project = projects.data?.items.find((item) => item.id === projectId)
-  // A project without a folder does not narrow anything.
-  const inProjectFolder = projects.data ? Boolean(project?.path) : Boolean(projectId)
+  const { project, gone: projectGone } = useProject(projectId)
+  // A project without a folder does not narrow anything. Until it is known, assume it has one.
+  const inProjectFolder = project ? Boolean(project.path) : !projectGone && Boolean(projectId)
   const folderLabel = workdir ? folderName(workdir) : inProjectFolder ? 'Project folder' : 'Whole PC'
   const usageMeter = id && <ChatUsage key={id} id={id} streaming={busy} version={`${saved.length}:${page.data?.marks?.length ?? 0}`} onExplain={() => setUsageOpen(true)} />
   const screen = (

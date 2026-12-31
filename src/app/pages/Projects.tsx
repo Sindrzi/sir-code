@@ -8,10 +8,12 @@ import { useProjectMenu } from '../components/ProjectGroups'
 import { Button, Input, Menu, Spinner } from '../components/ui'
 import { useConversations, useProjects } from '../lib/api'
 import { shortDay } from '../lib/format'
-import { countOf, projectChats, projectsByActivity } from '../lib/projects'
+import { chatCount, countOf, projectChats, projectsByActivity } from '../lib/projects'
 
 function Row({ project, chats }: { project: Project; chats: Conversation[] }) {
   const menu = useProjectMenu(project)
+  const count = chatCount(project, chats)
+  const used = Math.max(project.lastChatAt ?? 0, chats[0]?.updatedAt ?? 0)
   return (
     <li className="flex items-center gap-2 py-1.5 pl-4 pr-2">
       <Link to={`/projects/${project.id}`} className="group flex min-w-0 flex-1 items-center gap-3 rounded-tile py-1.5">
@@ -19,7 +21,7 @@ function Row({ project, chats }: { project: Project; chats: Conversation[] }) {
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[14px] font-medium decoration-line-strong underline-offset-2 group-hover:underline">{project.name}</span>
           <span className="block truncate text-[12px] text-faint">
-            {chats.length ? `${countOf(chats.length, 'chat')} · ${shortDay(chats[0]!.updatedAt)}` : 'No chats yet'}
+            {count ? `${countOf(count, 'chat')}${used ? ` · ${shortDay(used)}` : ''}` : 'No chats yet'}
             {project.path && <span className="font-mono text-[11.5px]"> · {project.path}</span>}
           </span>
         </span>
@@ -38,7 +40,7 @@ function Row({ project, chats }: { project: Project; chats: Conversation[] }) {
 
 /** Every project. */
 export function Projects() {
-  const { data, isLoading, error, refetch } = useProjects()
+  const { data, isLoading, error, refetch } = useProjects({ live: true })
   const conversations = (useConversations().data?.items ?? []).filter((chat) => !chat.archived)
   const { create } = useProjectDialogs()
   const [text, setText] = useState('')

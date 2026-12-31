@@ -9,13 +9,13 @@ import { InstructionsField, useProjectDialogs } from '../components/ProjectDialo
 import { ProjectMemoryCard } from '../components/ProjectMemory'
 import { SecretsView } from '../components/SecretsView'
 import { Button, Input, Menu, Spinner, useToast } from '../components/ui'
-import { useProjectConversations, useProjects, useUpdateProject } from '../lib/api'
+import { useProject, useProjectConversations, useUpdateProject } from '../lib/api'
 import { chatState } from '../lib/chatState'
 import { cx } from '../lib/cx'
 import { shortDay } from '../lib/format'
 import { useChats } from '../lib/newChats'
 import { isPhone, ON_COMPUTER } from '../lib/platform'
-import { keepInstructions, projectChats, unsavedInstructions, type Draft } from '../lib/projects'
+import { keepInstructions, projectChats, typedDraft, unsavedInstructions, type Draft } from '../lib/projects'
 import { turnOf, useTurns } from '../lib/turn'
 
 const TABS = [
@@ -108,7 +108,7 @@ function Instructions({ project }: { project: ProjectInfo }) {
   const [draft, setDraft] = useState(() => (isPhone() ? null : unsavedInstructions(project.id)))
   const dirty = draft !== null && draft.text !== project.instructions
   const change = (text: string | null) => {
-    const next = text === null || text === project.instructions ? null : { text, from: draft?.from ?? project.instructions }
+    const next = typedDraft(draft, text, project.instructions, save.isPending)
     setDraft(next)
     keepInstructions(project.id, next)
   }
@@ -131,7 +131,12 @@ function Instructions({ project }: { project: ProjectInfo }) {
           keepInstructions(project.id, left(unsavedInstructions(project.id)))
           toast('Instructions saved')
         },
-        onError: (error) => toast(error instanceof Error ? error.message : 'Could not save the instructions', 'danger'),
+        onError: (error) => {
+          // Typed back to what is still saved: nothing is left to keep.
+          setDraft((typed) => (typed?.text === project.instructions ? null : typed))
+          if (unsavedInstructions(project.id)?.text === project.instructions) keepInstructions(project.id, null)
+          toast(error instanceof Error ? error.message : 'Could not save the instructions', 'danger')
+        },
       },
     )
   return (
@@ -142,7 +147,7 @@ function Instructions({ project }: { project: ProjectInfo }) {
         {dirty && (
           <>
             <span className="mr-auto text-[12.5px] text-warning">{draft.from === project.instructions ? 'Not saved yet' : 'Not saved yet, and the saved text has changed since you started'}</span>
-            <Button variant="ghost" onClick={() => change(null)}>
+            <Button variant="ghost" onClick={() => change(project.instructions)}>
               Undo changes
             </Button>
           </>
@@ -238,11 +243,10 @@ export function Project() {
   const { projectId } = useParams()
   const [params] = useSearchParams()
   const navigate = useNavigate()
-  const { data, error, refetch } = useProjects()
+  const { project, gone, error, refetch } = useProject(projectId)
   const { edit, remove } = useProjectDialogs()
-  const project = data?.items.find((item) => item.id === projectId)
   if (!project) {
-    if (data) {
+    if (gone) {
       return (
         <Missing title="This project is not here any more.">
           <p className="mt-1 text-[13px] text-muted">It was deleted, or the link is wrong. Chats of a deleted project stay in the sidebar.</p>
@@ -256,7 +260,7 @@ export function Project() {
       return (
         <Missing title="This project could not be loaded.">
           <p className="mt-1 text-[13px] text-muted">{error.message}</p>
-          <Button className="mt-4" onClick={() => void refetch()}>
+          <Button className="mt-4" onClick={refetch}>
             Try again
           </Button>
         </Missing>

@@ -23,6 +23,8 @@ function page(address: string, phone = false) {
   setPlatform({ ...browserPlatform(), phone })
   const client = new QueryClient()
   client.setQueryData(['projects'], { items: [shop] })
+  // The server was asked for this one by itself and has none.
+  client.setQueryData(['projects', 'none'], null)
   client.setQueryData(['conversations'], { items: [chat('new', { updatedAt: 2 }), chat('fixed', { pinned: true }), chat('elsewhere', { projectId: null }), chat('put-away', { archived: true })] })
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>

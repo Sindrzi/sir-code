@@ -3,7 +3,7 @@
 // in development mode (see routes/account.ts); real accounts start empty.
 
 import { DEFAULT_MODEL } from '../shared/config'
-import { id, now, titleFrom } from './db'
+import { now, titleFrom } from './db'
 
 export const WELCOME_CONVERSATION_ID = 'welcome'
 
@@ -36,20 +36,21 @@ export function seedStatements(db: D1Database, owner: string) {
   // Dated yesterday, so it does not count toward today's replies.
   const start = now() - 26 * 60 * 60_000
   const content = turns[0]![0]
+  // Fixed ids and OR IGNORE: written a second time, it changes nothing.
   const statements = [
     db
-      .prepare(`INSERT INTO conversations (id, owner_sub, title, model, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`)
+      .prepare(`INSERT OR IGNORE INTO conversations (id, owner_sub, title, model, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`)
       .bind(WELCOME_CONVERSATION_ID, owner, titleFrom(content), DEFAULT_MODEL, start, start + turns.length * 2 * 60_000),
   ]
   turns.forEach(([question, answer], i) => {
     const at = start + i * 2 * 60_000
     statements.push(
       db
-        .prepare(`INSERT INTO messages (id, owner_sub, conversation_id, role, content, model, created_at) VALUES (?, ?, ?, 'user', ?, NULL, ?)`)
-        .bind(id(), owner, WELCOME_CONVERSATION_ID, question, at),
+        .prepare(`INSERT OR IGNORE INTO messages (id, owner_sub, conversation_id, role, content, model, created_at) VALUES (?, ?, ?, 'user', ?, NULL, ?)`)
+        .bind(`${WELCOME_CONVERSATION_ID}-${i}-question`, owner, WELCOME_CONVERSATION_ID, question, at),
       db
-        .prepare(`INSERT INTO messages (id, owner_sub, conversation_id, role, content, model, created_at) VALUES (?, ?, ?, 'assistant', ?, ?, ?)`)
-        .bind(id(), owner, WELCOME_CONVERSATION_ID, answer, DEFAULT_MODEL, at + 9_000),
+        .prepare(`INSERT OR IGNORE INTO messages (id, owner_sub, conversation_id, role, content, model, created_at) VALUES (?, ?, ?, 'assistant', ?, ?, ?)`)
+        .bind(`${WELCOME_CONVERSATION_ID}-${i}-answer`, owner, WELCOME_CONVERSATION_ID, answer, DEFAULT_MODEL, at + 9_000),
     )
   })
   return statements

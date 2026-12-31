@@ -65,6 +65,9 @@ export interface Project {
   updatedAt: number
   /** It never had a secret; absent when that is not known. */
   noSecrets?: true
+  /** Its chats that are not archived, however old, and when the newest was last used. Missing from an older computer. */
+  chats?: number
+  lastChatAt?: number
 }
 
 /** A helper a reply started, with its own task and transcript. */

@@ -15,7 +15,9 @@ export const safeName = (title: string) =>
     .trim()
     .slice(0, 80)
     // Windows drops these from an end, and a name of dots alone is a folder.
-    .replace(/^[. ]+|[. ]+$/g, '') || 'chat'
+    .replace(/^[. ]+|[. ]+$/g, '')
+    // Windows reads these as devices, whatever follows the dot.
+    .replace(/^(?=(?:con|prn|aux|nul|com[\d¹²³]|lpt[\d¹²³]) *(?:\.|$))/i, '_') || 'chat'
 
 const escaped = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 /** One block that folds. The text in it cannot close it. */
