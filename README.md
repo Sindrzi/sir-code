@@ -443,7 +443,7 @@ for it; `bun run preview` does that when it starts.
 
 Every `/api/*` route is scoped by `owner_sub`, which is the local user unless an
 optional session is present; mutations must also be same-origin. The Worker refuses
-any model that is not allowed, caps messages at `MAX_MESSAGE_CHARS`, summarises
-history past `MAX_CONTEXT_MESSAGES` instead of dropping it, and allows
+any model that is not allowed, caps messages at `MAX_MESSAGE_CHARS`, has the
+chat's model sum up a conversation before its window is full (`compact.ts`), and allows
 `DAILY_MESSAGE_LIMIT` replies per UTC day. Personalised responses are
 `Cache-Control: private, no-store`.

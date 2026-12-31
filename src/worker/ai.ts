@@ -32,7 +32,7 @@ import { MESSAGES_HEADERS, messagesBody, readMessages } from './messagesApi'
 import { NO_THINKING, RETRY_AFTER, catalogOf, readModelList, takesLevel, type Capabilities, type MultiplierRule, type Price, type Thinking } from './modelCatalog'
 import { claudeComplete } from './claude'
 import { claudeCapabilities } from './claudeModels'
-import { AiError, DEADLINE, cutOff, jsonEvents, notRun, toToolCall, type Signals } from './modelStream'
+import { AiError, DEADLINE, contextFull, cutOff, isTooLong, jsonEvents, notRun, toToolCall, type Signals } from './modelStream'
 import { isHeld, takeLock } from './dbLock'
 import { KeyStoreError, WAIT_FOR_RENEWAL, readKey, readTokens, renewedTokens, storeRenewed } from './keyStore'
 import { accountAccess } from './opencodeAccount'
@@ -138,7 +138,7 @@ export const builtinTarget = (env: Env, model: string): ModelTarget => ({
 })
 
 /**
- * What writes titles and summaries: the cheap built-in model, or the chat's own
+ * What writes titles: the cheap built-in model, or the chat's own
  * when the built-in API has no key, as after signing in with OpenCode only.
  */
 export const upkeepModel = (env: Env, own: ModelTarget): ModelTarget => (env.OPENAI_API_KEY ? builtinTarget(env, SUMMARY_MODEL) : own)
@@ -704,6 +704,7 @@ async function failure(response: Response, target: ModelTarget, capabilities?: C
   // Waiting a moment does not help here, unlike with too many requests at once.
   if (status === 429 && usedUp) return new AiError('plan_limit', 'The usage limit of this model’s plan is reached.', 429)
   if (status === 429) return new AiError('busy', 'The model is busy. Try again in a moment.', 429)
+  if (status === 413 || ((status === 400 || status === 422) && isTooLong(code, detail))) return contextFull(capabilities?.name ?? target.name ?? target.model, detail)
   if (status === 400 || status === 422) return new AiError('refused', detail ? `The request was refused: ${detail}` : 'The request was refused.', 400)
   return new AiError('unavailable', 'The model is unavailable right now. Try again shortly.', 503)
 }
@@ -1008,6 +1009,7 @@ async function* readSse(response: Response, signals: Signals, pending: Map<numbe
   let partial = false
   const end = { cut: false, said: false }
   for await (const chunk of jsonEvents<Chunk>(response, signals)) {
+    if (isTooLong(undefined, chunk.error?.message)) throw contextFull()
     if (chunk.error) throw new AiError('unavailable', 'The model stopped unexpectedly.', 502)
     const counted = toUsage(chunk.usage)
     usage = counted ?? usage

@@ -14,6 +14,7 @@
 import { compactLabel, CONTEXT_TRACE_MESSAGES, DEFAULT_COMPACT_TOKENS } from '../shared/config'
 import type { UsageAction, UsageInsights } from '../shared/usageTypes'
 import type { ActivityStep, ConversationUsage, ToolCall } from '../shared/types'
+import { compactPoint } from './compact'
 import { messageForModel } from './context'
 import { mapMessage, UNFINISHED_PART } from './db'
 import type { Env } from './env'
@@ -441,13 +442,6 @@ export function summarizeUsage(rows: ReplyUsageRow[], spent: { tokens: number; c
 export const contextTokens = (summary: string, messageChars: number[]) =>
   estimateTokens(summary) + messageChars.reduce((total, chars) => total + Math.ceil(chars / 4) + 4, 0)
 
-/** How large the context may grow before older turns are summarized: the same budget routes/chat.ts applies. */
-export function contextLimit(compactAt: number, contextWindow: number): number {
-  if (!contextWindow) return compactAt
-  const reserve = Math.min(16_000, Math.max(2_000, Math.round(contextWindow * 0.08)))
-  return Math.max(2_000, Math.min(compactAt, contextWindow - reserve))
-}
-
 /** Everything the chat's usage meter shows, or null when there is no such chat. */
 export async function conversationUsage(
   db: D1Database,
@@ -498,7 +492,7 @@ export async function conversationUsage(
          ORDER BY msg.created_at DESC, msg.rowid DESC LIMIT ?`,
       )
       .bind(owner, conversationId, chat.summary_up_to, CONTEXT_TRACE_MESSAGES),
-    db.prepare(`SELECT compact_tokens FROM user_settings WHERE owner_sub = ?`).bind(owner),
+    db.prepare(`SELECT compact_at FROM user_settings WHERE owner_sub = ?`).bind(owner),
     db
       .prepare(
         `SELECT COALESCE(SUM(kind = 'helper'), 0) AS runs, COALESCE(SUM(prompt_tokens + completion_tokens), 0) AS tokens, COALESCE(SUM(cost), 0) AS cost,
@@ -513,12 +507,12 @@ export async function conversationUsage(
   ])
   const withWork = new Map(newest.results.map((row) => [String(row.id), messageForModel(mapMessage(row)).length]))
   const chars = sizes.results.map((row) => withWork.get(String(row.id)) ?? Number(row.chars ?? 0))
-  const compactAt = Number(settings.results[0]?.compact_tokens) || DEFAULT_COMPACT_TOKENS
+  const compactAt = Number(settings.results[0]?.compact_at) || DEFAULT_COMPACT_TOKENS
   // The total of an imported chat holds what the file says was spent, so what was spent here is added up.
   const here = [...replies.results.map((row) => ({ tokens: Number(row.prompt_tokens ?? 0) + Number(row.completion_tokens ?? 0), cost: row.cost })), side.results[0], replaced.results[0]]
   const spent = importedAt ? { tokens: here.reduce((total, row) => total + Number(row.tokens ?? 0), 0), cost: here.reduce((total, row) => total + Number(row.cost ?? 0), 0) } : { tokens: Number(chat.tokens ?? 0), cost: Number(chat.cost ?? 0) }
   return {
     ...summarizeUsage(replies.results as ReplyUsageRow[], spent, side.results[0] as SideTotals),
-    context: { used: contextTokens(chat.summary ?? '', chars), limit: contextLimit(compactAt, await windowOf(chat.model)) },
+    context: { used: contextTokens(chat.summary ?? '', chars), limit: compactPoint(compactAt, await windowOf(chat.model)) },
   }
 }

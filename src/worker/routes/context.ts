@@ -41,9 +41,9 @@ context.get('/:id/context', async (c) => {
           .first<{ name: string; path: string; instructions: string }>()
       : null,
     db
-      .prepare(`SELECT instructions, compact_tokens, subagent_depth, subagent_limit, pinned_tools, share_location FROM user_settings WHERE owner_sub = ?`)
+      .prepare(`SELECT instructions, compact_at, subagent_depth, subagent_limit, pinned_tools, share_location FROM user_settings WHERE owner_sub = ?`)
       .bind(owner)
-      .first<{ instructions: string; compact_tokens: number; subagent_depth: number; subagent_limit: number; pinned_tools: string; share_location: number }>(),
+      .first<{ instructions: string; compact_at: number; subagent_depth: number; subagent_limit: number; pinned_tools: string; share_location: number }>(),
     loadFacts(db, owner),
     loadNotes(db, owner),
     profileForModel(db, owner),
@@ -127,7 +127,7 @@ context.get('/:id/context', async (c) => {
       summaryUpTo: Number(row.summary_up_to ?? 0),
       messages,
       window: capabilities?.context ?? 0,
-      compactTokens: Number(settings?.compact_tokens) || DEFAULT_COMPACT_TOKENS,
+      compactTokens: Number(settings?.compact_at) || DEFAULT_COMPACT_TOKENS,
       measured: measuredPrompt(messages, Boolean(steering)),
     }),
   )

@@ -11,10 +11,9 @@ import type { ActivityStep, Message, ToolCall } from '../shared/types'
 const clip = (value: string, max: number) => (value.length > max ? `${value.slice(0, max)}…` : value)
 const oneLine = (value: string, max: number) => clip(value.replace(/\s+/g, ' ').trim(), max)
 
-type TraceLimits = { thought: number; input: number; output: number; total: number }
+export type TraceLimits = { thought: number; input: number; output: number; total: number }
 
 const FULL: TraceLimits = { thought: 800, input: 300, output: 600, total: 3_500 }
-const BRIEF: TraceLimits = { thought: 400, input: 200, output: 400, total: 1_500 }
 
 const describeCall = (call: ToolCall, limits: TraceLimits): string => {
   let input = ''
@@ -63,20 +62,11 @@ function presentedPlan(message: Message): string {
 const UNFINISHED = '[You had not finished this when the next message arrived. The person has read it: it stays in the chat as it is.]'
 
 /** One message as it is sent to the model, with its work attached when asked. */
-export function messageForModel(message: Message, withWork = true): string {
-  const trace = withWork ? workTrace(message) : ''
+export function messageForModel(message: Message, withWork = true, limits: TraceLimits = FULL): string {
+  const trace = withWork ? workTrace(message, limits) : ''
   if (!trace) return message.unfinished ? `${message.content}\n\n${UNFINISHED}` : message.content
   const answer = message.content.trim() || '(no answer text in this reply)'
   return `${answer}\n\n<work_trace>\n${trace}\n</work_trace>${presentedPlan(message)}`
-}
-
-/** One line for the summary prompt: the answer plus a brief account of the work. */
-export function summaryLine(message: Message): string {
-  const role = message.role === 'user' ? 'User' : 'Assistant'
-  const trace = workTrace(message, BRIEF)
-  const content = (message.unfinished ? '(not finished) ' : '') + oneLine(message.content, 1_200) || (trace ? '(no answer text yet)' : '')
-  if (!trace) return `${role}: ${content}`
-  return `${role}: ${content} | ${trace.replace(/\n+/g, ' ')}`
 }
 
 /** Whether a message carries any work worth sending or summarising. */

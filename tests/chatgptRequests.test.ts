@@ -6,7 +6,7 @@ import { EFFORT_LEVELS } from '../src/shared/config'
 import { complete, resolveModel, type ChatMessage, type Piece } from '../src/worker/ai'
 import { ensureSchema } from '../src/worker/db'
 import type { Env } from '../src/worker/env'
-import { summarize } from '../src/worker/summary'
+import { writeSummary } from '../src/worker/compact'
 import { ALL_TOOLS } from '../src/worker/tools'
 import { broken, chatgptServer, refusal } from './chatgptFixture'
 import { memoryD1 } from './d1'
@@ -73,7 +73,7 @@ test('a model the catalog does not know gets no level', async () => {
 
 test('a summary goes the same way', async () => {
   const target = await resolveModel(env, 'me', 'cg:gpt-6-luna')
-  expect(await summarize(env, target!, 'chat', '', 'It was said.')).toBe('Hello')
+  expect(await writeSummary(env, { model: target!, messages: HI, session: 'chat', room: 0, longest: 4_000 })).toBe('Hello')
 })
 
 test('words arrive as they are written, and only a completed answer counts', async () => {

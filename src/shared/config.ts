@@ -268,19 +268,9 @@ export const subagentLimitLabel = (value: number) => (value === UNLIMITED_SUBAGE
 
 /** Per-user limits. Messages are counted per UTC day. */
 export const DAILY_MESSAGE_LIMIT = 50
-/**
- * How much of a conversation goes to the model word for word. Past this the
- * oldest messages are folded into the conversation's summary instead of being
- * dropped, so the model keeps the thread of a long chat.
- */
-export const MAX_CONTEXT_MESSAGES = 24
-/** How many of the newest messages always stay word for word after a summary. */
-export const CONTEXT_KEEP_MESSAGES = 12
 /** How many of the newest messages also travel with their thinking and tool calls. */
 export const CONTEXT_TRACE_MESSAGES = 6
-/** The most text one summarisation pass folds in, so that extra request stays small. */
-export const CONTEXT_SUMMARY_CHARS = 24_000
-/** Summaries are written by the cheapest model; they are housekeeping, not the answer. */
+/** Names chats: the cheapest model. Summaries are written by the chat's own (worker/compact.ts). */
 export const SUMMARY_MODEL: ModelId = 'subq-savant-1.4-free'
 /** How many stored messages a reply may read back when building its context. */
 export const MAX_STORED_HISTORY = 400
@@ -296,7 +286,7 @@ export const MAX_INSTRUCTIONS_CHARS = 4_000
 export const MIN_COMPACT_TOKENS = 8_000
 /** Some models hold several million tokens. */
 export const MAX_COMPACT_TOKENS = 10_000_000
-export const DEFAULT_COMPACT_TOKENS = 64_000
+export const DEFAULT_COMPACT_TOKENS = 256_000
 /** The slider's stops; roughly doubling, from 8k to 1M. */
 export const COMPACT_STOPS = [8_000, 16_000, 32_000, 64_000, 128_000, 256_000, 512_000, 1_000_000] as const
 export const compactLabel = (tokens: number) =>

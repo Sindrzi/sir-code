@@ -6,6 +6,15 @@ of its release on GitHub, and "What is new" in Settings, Updates.
 To release: raise `version` in package.json, write its part here, and merge into
 main. GitHub Actions builds the installers and publishes them.
 
+## Next
+
+- Compacting is done by the chat's own model, at the end of the conversation it is in: it knows best what it did, and most of that request is already in the provider's cache. It gets thorough instructions on what to keep.
+- It happens before the model's window is full, also in the middle of a long reply and in helpers, so no work is cut off. A line above the answer says so. A request the model still refuses as too long is compacted and sent again.
+- `/compact` takes a note: `/compact keep the file layout and the architecture`.
+- Chats are compacted at 256k tokens instead of 64k, or before the model's window is full if that is smaller. A size you chose stays. Settings, Personalization.
+- The agent searches the history better: only your prompts, whole days from one date to another, one project, all words at once, and the work it did with tools.
+- When a tool looks at a picture, a film or a sound, or makes one, its card shows the thing itself instead of the path.
+
 ## 1.1.0-beta
 
 - Closing the window no longer quits Sir Code. It stays by the clock, and chats, scheduled tasks, the phone and a voice conversation go on. The icon shows when a chat works or waits for you, and its menu opens, stops and quits. To have it as before: Settings, General.

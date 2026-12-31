@@ -18,7 +18,7 @@ export type SlashCommand = {
 export const SLASH_COMMANDS: SlashCommand[] = [
   { name: 'context', usage: '/context', description: 'Show what is filling the context window' },
   { name: 'usage', aliases: ['explain-usage'], usage: '/usage', description: 'See your usage, your plan’s limits and what uses the most' },
-  { name: 'compact', usage: '/compact', description: 'Fold older messages into the summary now' },
+  { name: 'compact', usage: '/compact [what to keep]', description: 'Sum up the chat now and go on from the summary' },
   { name: 'autocompact', usage: '/autocompact <size>', description: 'Compact at this size instead of a full context, e.g. 100k, 400k, 1m or off' },
   { name: 'cut', usage: '/cut <n>', description: 'Keep only the last n messages in the context' },
   { name: 'clear', usage: '/clear', description: 'Start the context fresh; read_history still sees everything' },

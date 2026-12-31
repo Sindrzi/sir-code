@@ -632,6 +632,10 @@ const MIGRATIONS = [
   `ALTER TABLE user_notes ADD COLUMN title_key TEXT`,
   `CREATE UNIQUE INDEX IF NOT EXISTS user_facts_topic_key ON user_facts(owner_sub, topic_key)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS user_notes_title_key ON user_notes(owner_sub, title_key)`,
+  // The size at which a chat is compacted; 0 is the default. It took the place
+  // of compact_tokens, where a chosen 64k and the old default looked the same.
+  `ALTER TABLE user_settings ADD COLUMN compact_at INTEGER NOT NULL DEFAULT 0`,
+  `UPDATE user_settings SET compact_at = compact_tokens, compact_tokens = 64000 WHERE compact_tokens <> 64000`,
 ]
 
 /**

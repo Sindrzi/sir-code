@@ -408,7 +408,7 @@ export function Settings() {
           <SettingsIntro
             Icon={SlidersHorizontal}
             title="Context"
-            description="When a chat grows past this many tokens, older messages are folded into a summary. That happens between turns, never in the middle of a reply. If the chat's model has a smaller context window, Sir Code compacts a little below it so the answer still fits. /autocompact 400k in a chat sets any size."
+            description="When a chat grows past this many tokens, its own model sums it up and goes on from the summary, also in the middle of long work. If the model has a smaller context window, Sir Code compacts before that is full. /compact does it now, and takes a note on what to keep. /autocompact 400k in a chat sets any size."
           />
           <div className="mt-3 rounded-card bg-surface p-4 shadow-card">
             <div className="flex items-baseline justify-between gap-3">
@@ -430,7 +430,7 @@ export function Settings() {
               <span>1M</span>
             </div>
             <div className="mt-2 flex flex-wrap gap-1.5">
-              {[COMPACT_STOPS[0], 64_000, COMPACT_STOPS[COMPACT_STOPS.length - 1]].map((value) => (
+              {[COMPACT_STOPS[0], DEFAULT_COMPACT_TOKENS, COMPACT_STOPS[COMPACT_STOPS.length - 1]].map((value) => (
                 <button
                   key={value}
                   type="button"
@@ -446,7 +446,7 @@ export function Settings() {
               ))}
             </div>
             <div className="mt-3 flex items-center justify-between gap-3">
-              <span className="text-[11.5px] text-faint">Default is 64k.</span>
+              <span className="text-[11.5px] text-faint">Default is {compactLabel(DEFAULT_COMPACT_TOKENS)}.</span>
               <Button
                 onClick={() =>
                   saveSettings.mutate(

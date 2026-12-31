@@ -28,7 +28,7 @@ Never let two workers write to the same file. Do not poll or sleep for something
 
 ## 3. Keep the state outside your head
 
-Older messages are folded into a summary, and a reply can stop at any time. So keep a file in the folder, e.g. \`.sircode/progress/<topic>.md\`:
+A long conversation is replaced by a summary, also in the middle of a reply, and a reply can stop at any time. So keep a file in the folder, e.g. \`.sircode/progress/<topic>.md\`:
 - the goal and the rules agreed, in a few lines
 - the steps, with done, doing, failed and why
 - the exact command for the next step

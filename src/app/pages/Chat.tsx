@@ -799,7 +799,7 @@ export function Chat() {
   }
 
   /** /compact, /cut and /clear: what the next reply may see. */
-  const changeContext = async (action: 'compact' | 'cut' | 'clear', keep?: number) => {
+  const changeContext = async (action: 'compact' | 'cut' | 'clear', keep?: number, focus = '') => {
     const target = conversation?.id ?? id
     if (!target) {
       toast('Send a message first — this chat has no context yet.')
@@ -809,13 +809,14 @@ export function Chat() {
       toast('Wait for the current reply to finish.')
       return
     }
+    if (action === 'compact') toast(focus ? 'Compacting with your instructions…' : 'Compacting…')
     try {
       const result = await api<{ summarized?: number; cut?: number; kept?: number }>(`/conversations/${target}/context`, {
         method: 'POST',
-        json: { action, ...(keep === undefined ? {} : { keep }) },
+        json: { action, ...(keep === undefined ? {} : { keep }), ...(focus ? { focus } : {}) },
       })
       if (action === 'compact') {
-        toast(result.summarized ? `Compacted ${result.summarized} messages into the summary.` : 'Nothing older to compact yet.')
+        toast(result.summarized ? `Compacted ${result.summarized} messages. The chat goes on from the summary.` : 'Nothing to compact yet.')
       } else if (action === 'cut') {
         toast(result.cut ? `Cut ${result.cut} messages; the last ${result.kept} stay in the context.` : 'Nothing to cut — the context is already this short.')
       } else {
@@ -1455,7 +1456,8 @@ export function Chat() {
             approvals={approvals}
             onApprovalsChange={changeApprovals}
             onCommand={(name, arg) => {
-              if (name === 'compact' || name === 'clear') void changeContext(name)
+              if (name === 'compact') void changeContext('compact', undefined, arg)
+              else if (name === 'clear') void changeContext('clear')
               else if (name === 'goal') void changeGoal(arg)
               else if (name === 'autocompact') void changeAutocompact(arg)
               else if (name === 'usage') setUsageOpen(true)

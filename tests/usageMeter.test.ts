@@ -3,7 +3,8 @@ import { expect, test } from 'bun:test'
 import { costLabel, tokenCount, tokenLabel } from '../src/app/lib/format'
 import { contextShare, meterLabel, meterTitle, usageSections } from '../src/app/lib/usageMeter'
 import type { ConversationUsage } from '../src/shared/types'
-import { contextLimit, contextTokens, summarizeUsage, type ReplyUsageRow } from '../src/worker/usage'
+import { compactPoint } from '../src/worker/compact'
+import { contextTokens, summarizeUsage, type ReplyUsageRow } from '../src/worker/usage'
 
 const row = (over: Partial<ReplyUsageRow> = {}): ReplyUsageRow => ({
   model: 'a',
@@ -76,9 +77,9 @@ test('what replaced replies spent stays in the total', () => {
 test('the context counts the summary and the messages, and its limit respects the model', () => {
   expect(contextTokens('', [])).toBe(0)
   expect(contextTokens('x'.repeat(400), [40, 0])).toBe(100 + 14 + 4)
-  expect(contextLimit(64_000, 0)).toBe(64_000)
-  expect(contextLimit(64_000, 200_000)).toBe(64_000)
-  expect(contextLimit(200_000, 128_000)).toBe(118_000 - 240)
+  expect(compactPoint(64_000, 0)).toBe(64_000)
+  expect(compactPoint(64_000, 200_000)).toBe(64_000)
+  expect(compactPoint(200_000, 128_000)).toBe(128_000 - 25_600)
   expect(contextShare({ used: 16_000, limit: 64_000 })).toBe(25)
   expect(contextShare({ used: 90_000, limit: 64_000 })).toBe(100)
   expect(contextShare({ used: 5, limit: 0 })).toBe(0)

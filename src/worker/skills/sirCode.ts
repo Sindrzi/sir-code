@@ -6,7 +6,6 @@ import { SLASH_COMMANDS } from '../../shared/commands'
 import {
   AI_PROVIDERS,
   COMPACT_STOPS,
-  CONTEXT_KEEP_MESSAGES,
   CONTEXT_TRACE_MESSAGES,
   DAILY_MESSAGE_LIMIT,
   DANGEROUS_TOOLS,
@@ -223,7 +222,7 @@ ${list(AI_PROVIDERS.map((provider) => `**${provider.name}**${provider.note ? `: 
 
 **Thinking effort** is how long a model thinks first: ${EFFORT_LEVELS.map((level) => `${level} (${effortLabel(level)})`).join(', ')}. Each model takes only some of them, and the slider beside the message box shows which. Off answers without thinking first; a model without Off always thinks. Default sends nothing, so the model decides. More effort costs more and takes longer. A chat that changes its model keeps the level when the new one takes it. If a provider refuses a level, the reply goes on without it and says so.
 
-Change the model with /model or the picker, for the next message on, also while a reply runs. ${MODELS.find((model) => model.id === SUMMARY_MODEL)?.name ?? SUMMARY_MODEL} names a chat right after its first message and writes summaries, whatever model the chat uses; without a key for the built-in API, the chat's own model does.`,
+Change the model with /model or the picker, for the next message on, also while a reply runs. ${MODELS.find((model) => model.id === SUMMARY_MODEL)?.name ?? SUMMARY_MODEL} names a chat right after its first message, whatever model the chat uses; without a key for the built-in API, the chat's own model does.`,
   },
   {
     id: 'usage',
@@ -241,8 +240,8 @@ Change the model with /model or the picker, for the next message on, also while 
     title: 'Context and compaction',
     about: 'what the model sees, the summary, /autocompact, starting fresh',
     content: () => `- The model sees the system text, a summary of older messages and the newest messages. The newest ${CONTEXT_TRACE_MESSAGES} keep their thinking and tool results; older ones are plain text.
-- When the request grows past the size in Settings → Personalization → Context, older messages are folded into the summary, between turns. Up to ${CONTEXT_KEEP_MESSAGES} of the newest stay word for word. The size is ${compactLabel(DEFAULT_COMPACT_TOKENS)} tokens by default; the slider has ${COMPACT_STOPS.map(compactLabel).join(', ')}, and /autocompact takes any size from ${compactLabel(MIN_COMPACT_TOKENS)}, or off. A model with a smaller window compacts a little below it.
-- /context, or the meter beside the message box, shows what fills it. /compact folds now, /cut 4 keeps the last four messages, /clear starts fresh. None of them brings back what an earlier one took out, and an aside (/btw) is never part of it.
+- When the request grows past the size in Settings → Personalization → Context, the chat's own model sums up the conversation and goes on from that summary. This is looked at before every request, also in the middle of a reply, so long work never runs into the end of the window; a line above the answer says so. The newest question and answer stay word for word. The size is ${compactLabel(DEFAULT_COMPACT_TOKENS)} tokens by default; the slider has ${COMPACT_STOPS.map(compactLabel).join(', ')}, and /autocompact takes any size from ${compactLabel(MIN_COMPACT_TOKENS)}, or off for the model's whole window. A model with a smaller window compacts below it. Helpers do the same with their own work.
+- /context, or the meter beside the message box, shows what fills it. /compact does it now, and text after it says what to keep or how: \`/compact keep the file layout and the architecture\`. For every compaction, put such a wish in the instructions or in SIR.md. /cut 4 keeps the last four messages, /clear starts fresh. None of them brings back what an earlier one took out, and an aside (/btw) is never part of it.
 - The chat itself keeps everything: read_history finds what the context lost.
 - Switching to another topic? A new chat, or /clear, is better than a long summary of the old one.`,
   },
@@ -342,7 +341,7 @@ When a server shows **Error**, its reason is on the page: usually a missing prog
 
 **Leaves the computer**:
 - To the provider of the chosen model, with every reply: the message, the recent chat, the instructions, facts, and whatever files or pages the agent read for it.
-- To the built-in API: text for chat titles and for summaries of long chats, also when the chat uses another provider's model. Without a key for it, the chat's own provider gets them.
+- To the built-in API: text for chat titles, also when the chat uses another provider's model. Summaries of long chats are written by the chat's own model. Without a key for it, the chat's own provider gets them.
 - To the search service: the search words. To a site: what the agent opens there.
 - To the image service: the prompt, when a picture is generated.
 - To an MCP server the person connected: what the agent sends to its tools.

@@ -76,7 +76,7 @@ const transcript = async (id: string) => (await getSubagent(real, owner, id))!.m
 const send = (id: string, message: string, mode: 'queue' | 'steer' = 'queue') => sendToHelper(ctx, id, message, mode)
 const call = { content: '', tool_calls: [{ id: 'x', type: 'function', function: { name: 'list_subagents', arguments: '{}' } }] }
 
-test.each([['the settings', 'smart_tool_search FROM user_settings'], ['the task', 'INSERT INTO background_tasks']])('a helper that breaks on %s says so and can be started again', async (_, words) => {
+test.each([['the settings', 'smart_tool_search, compact_at FROM user_settings'], ['the task', 'INSERT INTO background_tasks']])('a helper that breaks on %s says so and can be started again', async (_, words) => {
   answer = () => 'Found it.'
   const quiet = spyOn(console, 'error').mockImplementation(() => {})
   before = { words, act: () => Promise.reject(new Error('database is locked')) }
@@ -186,4 +186,21 @@ test('a long session shows its newest messages in order and says that there are 
   const { messages, older } = (await getSubagent(real, owner, 'h1'))!
   expect(older).toBe(true)
   expect(messages.map((message) => message.content)).toEqual(Array.from({ length: 500 }, (_, at) => `m${at + 3}`))
+})
+
+test('a helper whose work grows too long sums it up itself and goes on, with its task word for word', async () => {
+  await real.prepare(`INSERT INTO user_settings (owner_sub, compact_at, updated_at) VALUES ('me', 4000, 1)`).run()
+  answer = (nth) => {
+    if (String(prompts[nth - 1]!.at(-1)!.content).startsWith('# Compact this conversation')) return 'RECAP'
+    return nth === 1 ? { ...call, content: `alpha ${'word '.repeat(9_000)}` } : 'Found it.'
+  }
+  await spawn()
+  await settled()
+  expect(await helper()).toMatchObject({ status: 'idle', result: 'Found it.' })
+  expect(prompts).toHaveLength(3)
+  expect(JSON.stringify(prompts[1])).toContain('alpha')
+  const last = prompts[2]!
+  expect(JSON.stringify(last)).toContain('RECAP')
+  expect(last.filter(({ role }) => role === 'user').some(({ content }) => String(content).includes('Look'))).toBe(true)
+  expect(JSON.stringify(last).length).toBeLessThan(JSON.stringify(prompts[1]).length - 20_000)
 })

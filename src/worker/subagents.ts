@@ -12,7 +12,7 @@
 // its output goes: back into its own transcript, and its last answer into the
 // parent's hands.
 
-import {
+import { DEFAULT_COMPACT_TOKENS,
   DEFAULT_MODEL,
   DEFAULT_SUBAGENT_LIMIT,
   UNLIMITED_SUBAGENTS,
@@ -30,6 +30,7 @@ import type { RuleOffer } from '../shared/rules'
 import type { Subagent, SubagentDetail, SubagentMessage, SubagentStatus, TokenUsage, ToolCall } from '../shared/types'
 import { availableModels, capabilitiesOf, complete, isModelId, missingChatgptModel, resolveModel, type ChatMessage, type ModelTarget } from './ai'
 import { AiError, rejection, toldAgent, unusableCalls } from './modelStream'
+import { compactPoint, contextSize, longestSummary, rebuilt, reserveOf, sizeOf, squeezed, worthwhile, writeSummary } from './compact'
 import { messageNeedsApproval, runMessageTool } from './agentMessages'
 import { whyInAuto } from './chatMode'
 import { levelsOf, takesLevel } from './modelCatalog'
@@ -762,9 +763,9 @@ async function runToEnd(env: Env, db: D1Database, owner: string, subagentId: str
     return
   }
   const pinnedRow = await db
-    .prepare(`SELECT pinned_tools, smart_tool_search FROM user_settings WHERE owner_sub = ?`)
+    .prepare(`SELECT pinned_tools, smart_tool_search, compact_at FROM user_settings WHERE owner_sub = ?`)
     .bind(owner)
-    .first<{ pinned_tools: string; smart_tool_search: number }>()
+    .first<{ pinned_tools: string; smart_tool_search: number; compact_at: number }>()
   const ctx: RunContext = {
     db,
     env,
@@ -856,15 +857,70 @@ async function runToEnd(env: Env, db: D1Database, owner: string, subagentId: str
     ]
 
     const unusable = unusableCalls(abilities?.name ?? model.model)
+    // As in a chat: before the window is full, the helper's model sums up its own work and goes on from there.
+    const window = abilities?.context ?? 0
+    const limit = compactPoint(Number(pinnedRow?.compact_at) || DEFAULT_COMPACT_TOKENS, window)
+    const size = contextSize(() => helperTools(ctx))
+    /** The newest message with work for it, which stays word for word, as directions do. */
+    let task = messages.findLast((message) => message.role === 'user')
+    const said = new Set<ChatMessage>()
+    let compactAgainAt = 0
+    let refusedFull = false
+    const compact = async (full = false): Promise<boolean> => {
+      const tokens = size.now(messages)
+      if (!full && (tokens <= limit || tokens < compactAgainAt)) return false
+      const front = messages.slice(0, messages.findIndex((message) => message.role !== 'system'))
+      const turn = task && messages.includes(task) ? [task] : []
+      if (!turn.length || sizeOf(messages) - sizeOf(front) - sizeOf(turn) < (full ? 200 : worthwhile(limit))) return false
+      await setActivity(db, owner, subagentId, 'Compacting its context…')
+      try {
+        const text = await writeSummary(env, {
+          model, messages, tools: helperTools(ctx), effort: ctx.row.effort || undefined, session: subagentId, signal: controller.signal,
+          room: window && Math.round((window - Math.min(20_000, Math.round(reserveOf(window) * 0.6))) * (full ? 0.8 : 1)),
+          longest: longestSummary(limit),
+          inputOf: (name) => inputOf(name, [...ALL_TOOLS, ...META_TOOLS], ctx.mcp),
+          spent: ctx.spent,
+        })
+        messages.splice(0, Infinity, ...rebuilt({ messages, lead: front, summary: { role: 'user', content: `# Your work so far\nA summary of what was said and done before the messages below.\n\n${text}` }, turn, said, room: Math.round(limit / 4) }))
+      } catch (error) {
+        await halt(db, owner, subagentId)
+        compactAgainAt = tokens + worthwhile(limit)
+        if (!full && !(window && tokens > window - 2_000)) return false
+        const less = squeezed(messages, Math.round(Math.min(tokens, window || tokens) * 0.6))
+        if (sizeOf(less) >= sizeOf(messages)) return false
+        messages.splice(0, Infinity, ...less, ...(less.some((message) => message.content === task!.content) ? [] : turn))
+        size.reset()
+        return true
+      }
+      size.reset()
+      compactAgainAt = size.now(messages) + worthwhile(limit)
+      return true
+    }
     for (let round = 0; round < MAX_ROUNDS; round++) {
       await halt(db, owner, subagentId)
       await setActivity(db, owner, subagentId, 'Thinking…')
-      for (const content of await takeQueue(db, owner, subagentId, 'steer')) messages.push(directionMessage(content))
+      for (const content of await takeQueue(db, owner, subagentId, 'steer')) {
+        const direction = directionMessage(content)
+        said.add(direction)
+        messages.push(direction)
+      }
+      await compact()
+      await halt(db, owner, subagentId)
 
       ctx.partial = ''
       let text = ''
       let calls: Awaited<ReturnType<typeof collectRound>>['calls'] = []
-      const result = await collectRound(ctx, model, messages)
+      let result: Awaited<ReturnType<typeof collectRound>>
+      try {
+        result = await collectRound(ctx, model, messages)
+      } catch (error) {
+        if (!(error instanceof AiError && error.code === 'context_full') || ctx.partial.trim() || refusedFull) throw error
+        refusedFull = true
+        if (!(await compact(true))) throw error
+        continue
+      }
+      refusedFull = false
+      if (result.usage) size.counted(result.usage, messages)
       text = result.text
       calls = result.calls
       const { wire } = result
@@ -1017,7 +1073,8 @@ async function runToEnd(env: Env, db: D1Database, owner: string, subagentId: str
         // was a draft of the old direction: keep it as work and answer again.
         const late = (await takeQueue(db, owner, subagentId, 'steer')).map(directionMessage)
         // Work queued for later starts a new stretch of the same session.
-        if (!late.length) for (const content of await takeQueue(db, owner, subagentId, 'queue')) late.push({ role: 'user', content })
+        if (!late.length) for (const content of await takeQueue(db, owner, subagentId, 'queue')) late.push((task = { role: 'user', content }))
+        for (const message of late) said.add(message)
         messages.push(...late)
         behind = late.length > 0
         if (behind) break
@@ -1077,14 +1134,19 @@ async function runToEnd(env: Env, db: D1Database, owner: string, subagentId: str
   }
 }
 
-/** One model round, with its text and the tools it asked for. */
-async function collectRound(ctx: RunContext, model: ModelTarget, messages: ChatMessage[]) {
+function helperTools(ctx: RunContext) {
   // Only the chat presents a plan, so no helper is offered present_plan.
   const active = withoutPlanTool(activeTools(ctx.toolState, ctx.pinned, ALL_TOOLS, META_TOOLS, ctx.mcp))
-  const tools = ctx.row.approvals === 'plan' ? planTools(active, ctx.mcp.readers) : active
+  return ctx.row.approvals === 'plan' ? planTools(active, ctx.mcp.readers) : active
+}
+
+/** One model round, with its text and the tools it asked for. */
+async function collectRound(ctx: RunContext, model: ModelTarget, messages: ChatMessage[]) {
+  const tools = helperTools(ctx)
   let text = ''
   const calls: ToolCall[] = []
   let wire: unknown[] | undefined
+  let usage: TokenUsage | undefined
   const { signal } = ctx.controller
   let [sent, counted] = [false, false]
   // A stop ends the request, and this goes on until it has said what it used.
@@ -1099,6 +1161,7 @@ async function collectRound(ctx: RunContext, model: ModelTarget, messages: ChatM
       else if (piece.kind === 'wire') wire = piece.content
       else if (piece.kind === 'usage') {
         counted = true
+        usage = piece.usage
         await ctx.spent(piece.usage)
       }
       // Its model did not take the level, so the rest of this run does not ask for it again.
@@ -1110,7 +1173,7 @@ async function collectRound(ctx: RunContext, model: ModelTarget, messages: ChatM
   } finally {
     if (signal.aborted && sent && !counted) await ctx.spent(null)
   }
-  return { text, calls, wire }
+  return { text, calls, wire, usage }
 }
 
 type ToolContext = {

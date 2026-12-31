@@ -83,7 +83,7 @@ account.put('/profile', async (c) => {
 // Settings, and added to the system prompt of every reply.
 type SettingsRow = {
   instructions: string
-  compact_tokens: number
+  compact_at: number
   subagent_depth: number
   subagent_limit: number
   pinned_tools: string
@@ -91,12 +91,12 @@ type SettingsRow = {
   goal_model: string
   share_location: number
 }
-const SETTINGS_COLUMNS = 'instructions, compact_tokens, subagent_depth, subagent_limit, pinned_tools, smart_tool_search, goal_model, share_location'
+const SETTINGS_COLUMNS = 'instructions, compact_at, subagent_depth, subagent_limit, pinned_tools, smart_tool_search, goal_model, share_location'
 
 const settingsOf = (row: Partial<SettingsRow> | null) => ({
   instructions: row?.instructions ?? '',
   limit: MAX_INSTRUCTIONS_CHARS,
-  compactTokens: Number(row?.compact_tokens) || DEFAULT_COMPACT_TOKENS,
+  compactTokens: Number(row?.compact_at) || DEFAULT_COMPACT_TOKENS,
   subagentDepth: Math.min(
     MAX_SUBAGENT_DEPTH,
     Math.max(MIN_SUBAGENT_DEPTH, Number(row?.subagent_depth ?? DEFAULT_SUBAGENT_DEPTH) || 0),
@@ -185,7 +185,7 @@ account.put('/settings', async (c) => {
   // Only what was sent is written over, so two saves at once keep both.
   const changes = Object.entries({
     instructions,
-    compact_tokens: compactTokens,
+    compact_at: compactTokens,
     subagent_depth: subagentDepth,
     subagent_limit: subagentLimit,
     pinned_tools: pinnedTools && JSON.stringify(pinnedTools),
@@ -196,7 +196,7 @@ account.put('/settings', async (c) => {
   const first = settingsOf(null)
   const row: Record<string, string | number> = {
     instructions: first.instructions,
-    compact_tokens: first.compactTokens,
+    compact_at: 0,
     subagent_depth: first.subagentDepth,
     subagent_limit: first.subagentLimit,
     pinned_tools: JSON.stringify(first.pinnedTools),

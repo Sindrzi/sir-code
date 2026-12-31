@@ -207,7 +207,7 @@ export function ContextMeter({
                 type="button"
                 onClick={() => void compactNow()}
                 disabled={busy || compacting || !conversationId}
-                title={busy ? 'Wait for the current reply to finish' : 'Fold older messages into the summary (/compact)'}
+                title={busy ? 'Wait for the current reply to finish' : 'Sum up the chat and go on from there (/compact)'}
                 className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-[9px] border border-line px-2.5 text-[12px] font-medium text-fg transition-colors hover:border-line-strong hover:bg-surface-2 disabled:opacity-45"
               >
                 <Minimize2 className="size-3.5" />

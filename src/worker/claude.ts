@@ -12,7 +12,7 @@ import type { ChatMessage, ModelTarget, Piece, Sending } from './ai'
 import { HOST, claudeClient } from './claudeModels'
 import type { Env } from './env'
 import { MAX_OUTPUT, conversation, countTokens, type Block } from './messagesApi'
-import { AiError, DEADLINE, cutOff, notRun, readAhead, toToolCall } from './modelStream'
+import { AiError, DEADLINE, contextFull, cutOff, isTooLong, notRun, readAhead, toToolCall } from './modelStream'
 import { shownReason } from './providerReason'
 import { claudeThinking } from './thinking'
 import { misfit } from './toolInput'
@@ -265,6 +265,7 @@ function problem(error: unknown, { apiKey, model, baseUrl }: ModelTarget, name: 
   if (type === 'not_found_error' || status === 404) return new AiError('model_unavailable', `${name} is not available to this key. Choose another model.`, 503)
   if (status === 413) return new AiError('too_large', 'This request is too large for Claude. Send fewer or smaller pictures, or start a new chat.', 400)
   if (type === 'timeout_error' || status === 504) return new AiError('timeout', 'The model took too long to answer.', 504)
+  if ((type === 'invalid_request_error' || status === 400) && isTooLong(undefined, reason)) return contextFull(name, reason)
   if (type === 'invalid_request_error' || status === 400 || status === 422) return new AiError('refused', reason ? `The request was refused: ${reason}` : 'The request was refused.', 400)
   return new AiError('unavailable', 'The model is unavailable right now. Try again shortly.', 503)
 }

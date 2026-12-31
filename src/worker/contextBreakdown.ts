@@ -9,6 +9,7 @@
 import { CONTEXT_TRACE_MESSAGES } from '../shared/config'
 import type { ContextBreakdown, ContextItem, ContextPart, ContextPartId } from '../shared/contextTypes'
 import type { Message } from '../shared/types'
+import { compactPoint, reserveOf } from './compact'
 import { hasWork, messageForModel } from './context'
 import type { FileParts } from './projectMemory'
 import type { PromptLayer } from './prompt'
@@ -139,11 +140,10 @@ export function contextBreakdown(input: ContextInput): ContextBreakdown {
 
   // The chat route compacts when the whole request, tools included, passes this.
   const { window } = input
-  const reserve = window ? Math.min(16_000, Math.max(2_000, Math.round(window * 0.08))) : 0
-  const compactAt = window ? Math.max(2_000, Math.min(input.compactTokens, window - reserve)) : input.compactTokens
+  const compactAt = compactPoint(input.compactTokens, window)
   // When Settings compacts well before the window ends, the rest of the window
   // is never used: measuring against it would keep the meter near zero forever.
-  const limit = window && input.compactTokens >= window - reserve ? window : compactAt
+  const limit = window && input.compactTokens >= window - reserveOf(window) ? window : compactAt
 
   const buffer = Math.max(0, Math.min(limit - compactAt, limit - used))
   if (buffer) parts.push({ id: 'buffer', label: 'Autocompact buffer', tokens: buffer })

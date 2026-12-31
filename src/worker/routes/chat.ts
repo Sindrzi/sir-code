@@ -12,8 +12,7 @@ import {
   DEFAULT_APPROVALS,
   DEFAULT_EFFORT,
   DEFAULT_MODEL,
-  CONTEXT_KEEP_MESSAGES,
-  CONTEXT_SUMMARY_CHARS,
+  compactLabel,
   CONTEXT_TRACE_MESSAGES,
   DEFAULT_COMPACT_TOKENS,
   DEFAULT_SUBAGENT_DEPTH,
@@ -35,7 +34,8 @@ import { AiError, aiConfigured, capabilitiesOf, complete, costOf, missingChatgpt
 import { cutAside, endedShort, rejection, toldAgent, unusableCalls } from '../modelStream'
 import { MODEL_REFUSED } from '../chatgpt'
 import { countReply, id, isClientId, mapConversation, mapMessage, now, repliesToday, saveActivity, saveUsage, scheduledRepliesToday, titleFrom, uncountReply, UNFINISHED_PART, utcDay } from '../db'
-import { hasWork, messageForModel, summaryLine } from '../context'
+import { compactPoint, contextSize, fromMessages, keepRequest, lastRequest, longestSummary, rebuilt, reserveOf, sizeOf, squeezed, withLastWords, worthwhile, writeSummary } from '../compact'
+import { hasWork, messageForModel } from '../context'
 import { sweepDeleted } from '../conversationOps'
 import { messageNeedsApproval, runMessageTool } from '../agentMessages'
 import { judgeCall } from '../rules'
@@ -74,7 +74,6 @@ import { afterReply, goalActive, goalPrompt, goalStands, goalStarter, goalWorked
 import { finishRun, SCHEDULED_PROMPT } from '../schedules'
 import { goalError } from '../../shared/goal'
 import { SCHEDULED_REPLIES } from '../../shared/schedules'
-import { summarize } from '../summary'
 import { nameChat, newNames } from '../title'
 import { ALL_TOOLS, runTool, type AllowOutside, type ToolImage, type ToolOutcome } from '../tools'
 import { parseToolQuery, toolSearchSemantic } from '../toolSearch'
@@ -377,7 +376,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
   const resolved = requestedTarget ?? (await resolveModel(c.env, owner, model))
   if (!resolved) return c.json({ error: 'not_configured', message: 'No AI API is connected yet. Add one in Settings → AI providers.' }, 503)
   const target: ModelTarget = resolved
-  // Titles and summaries.
+  // Titles.
   const upkeep = upkeepModel(c.env, target)
   if (target.kind === 'builtin' && !target.apiKey) {
     return c.json(
@@ -702,9 +701,9 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
   const chatFolder = ownFolder || project?.path?.trim() || null
   const folderSource: 'chat' | 'project' = ownFolder ? 'chat' : 'project'
   const settings = await db
-    .prepare(`SELECT instructions, compact_tokens, subagent_depth, subagent_limit, pinned_tools, smart_tool_search, share_location FROM user_settings WHERE owner_sub = ?`)
+    .prepare(`SELECT instructions, compact_at, subagent_depth, subagent_limit, pinned_tools, smart_tool_search, share_location FROM user_settings WHERE owner_sub = ?`)
     .bind(owner)
-    .first<{ instructions: string; compact_tokens: number; subagent_depth: number; subagent_limit: number; pinned_tools: string; smart_tool_search: number; share_location: number }>()
+    .first<{ instructions: string; compact_at: number; subagent_depth: number; subagent_limit: number; pinned_tools: string; smart_tool_search: number; share_location: number }>()
   const instructions = (settings?.instructions ?? '').trim()
   // The tool catalog: the chat starts with the core plus pinned categories and
   // whatever it opened before. The category list's order is frozen on the
@@ -769,18 +768,13 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
     await db.prepare(`UPDATE conversations SET without_files = ? WHERE owner_sub = ? AND id = ?`).bind(assistantMessageId, owner, conversation.id).run()
   }
   const system = voice ? `${baseSystem}\n\n${voicePrompt((await loadVoice(db, owner)).settings)}` : baseSystem
-  // How much context a reply may fill before older turns are folded into the
-  // summary. The size is chosen in Settings; a model with a smaller window
-  // lowers it further, leaving room for the answer itself.
-  const requestedCompact = Number(settings?.compact_tokens) || DEFAULT_COMPACT_TOKENS
+  // How large a request may grow before the conversation is compacted. The size
+  // is chosen in Settings; a model with a smaller window lowers it further,
+  // leaving room for the summary and the answer.
   const contextWindow = modelInfo?.context ?? 0
-  const reserve = contextWindow ? Math.min(16_000, Math.max(2_000, Math.round(contextWindow * 0.08))) : 0
-  const budget = contextWindow ? Math.max(2_000, Math.min(requestedCompact, contextWindow - reserve)) : requestedCompact
-  const estimate = (text: string) => Math.ceil(text.length / 4)
+  const budget = compactPoint(Number(settings?.compact_at) || DEFAULT_COMPACT_TOKENS, contextWindow)
   const noteOf = (text: string) =>
     !text ? '' : importedAt ? importedSummary(text) : `# Earlier in this conversation\nA summary of what was said before the messages below. Treat it as context you already know.\n\n${text}`
-  // The tool definitions fill the window like any other text.
-  const fixed = estimate(system) + estimate(situation) + estimate(JSON.stringify(activeTools(toolState, pinnedTools, ALL_TOOLS, META_TOOLS, mcp)))
   // What the message mentions with @: a note for the model, and the pictures
   // that did not come with the message. The saved message stays as written.
   const mentioned = await expandMentions(c.env, db, owner, {
@@ -791,74 +785,6 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
     seesImages: modelInfo?.images === true,
     maxChars: Math.min(150_000, Math.floor(budget * 1.6)),
   })
-  const promptTokens = () => {
-    const recent = history.filter((message) => message.createdAt > summary.upTo)
-    const traceStart = Math.max(0, recent.length - CONTEXT_TRACE_MESSAGES)
-    return (
-      fixed +
-      estimate(noteOf(summary.text)) +
-      (importedAt ? estimate(importedPrompt(importedAt)) : 0) +
-      estimate(mentioned.note) +
-      recent.reduce((total, message, index) => total + estimate(index >= traceStart ? messageForModel(message) : message.content) + 4, 0)
-    )
-  }
-  // Older messages are folded into the summary rather than cut away: the newest
-  // stay word for word at all times. This runs before the model is called, so
-  // compaction always falls between turns, never inside a reply. A summary
-  // costs tokens of its own, so a second pass may be needed.
-  for (let pass = 0; pass < 4; pass++) {
-    const over = promptTokens() - budget
-    if (over <= 0) break
-    const pending = history.filter((message) => message.createdAt > summary.upTo)
-    // Keep the newest messages word for word: at least four, and as many more
-    // as fit in a third of the room the system prompt leaves. Everything older
-    // is what gets folded into the summary.
-    const keepBudget = Math.max(1_000, Math.floor((budget - fixed) * 0.4))
-    let keepCount = 0
-    let kept = 0
-    for (let at = pending.length - 1; at >= 0 && keepCount < CONTEXT_KEEP_MESSAGES; at--) {
-      const size = estimate(messageForModel(pending[at])) + 4
-      if (keepCount >= 4 && kept + size > keepBudget) break
-      kept += size
-      keepCount++
-    }
-    const olderCount = pending.length - keepCount
-    if (olderCount <= 0) break
-    const lines: string[] = []
-    let used = 0
-    let saved = 0
-    let covered: Message | null = null
-    for (const message of pending.slice(0, olderCount)) {
-      // One long paste should not crowd out the rest of the conversation; the
-      // line also carries a brief account of the thinking and tool work.
-      const line = summaryLine(message)
-      if (!line.trim()) continue
-      if (lines.length && used + line.length > CONTEXT_SUMMARY_CHARS) break
-      used += line.length
-      saved += estimate(line) + 4
-      lines.push(line)
-      covered = message
-      // Enough to get back under the budget, with room for the summary itself.
-      if (saved >= over + 1_500) break
-    }
-    if (!covered || !lines.length) break
-    const text = await summarize(c.env, upkeep, conversation.id, summary.text, lines.join('\n'), sideMeter(c.env, db, owner, { conversationId: conversation.id, kind: 'summary', model: upkeep.id })).catch((error: unknown) => {
-      // The reply goes on without a new summary.
-      if (!(error instanceof AiError)) console.error('Could not sum up a chat', error)
-      return null
-    })
-    if (!text) break
-    // Not over a /clear or /cut made meanwhile: that holds for the next reply.
-    // One made while an answer is written again waits for that answer.
-    if (!replacing)
-      await db
-        .prepare(`UPDATE conversations SET summary = ?, summary_up_to = ? WHERE owner_sub = ? AND id = ? AND summary_up_to = ?`)
-        .bind(text, covered.createdAt, owner, conversation.id, summary.upTo)
-        .run()
-    summary.text = text
-    summary.upTo = covered.createdAt
-    if (replacing) replacing.summary = summary
-  }
   const recent = history.filter((message) => message.createdAt > summary.upTo)
   const summaryNote = noteOf(summary.text)
   // "Continue" after a stop: tell the model what it already did, because the
@@ -946,11 +872,14 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
   // The clock goes right before the newest question: everything above it stays
   // the same from one message to the next, and is read from the cache.
   const newest = recentMessages.findLastIndex((message) => message.role === 'user')
-  const prompt: ChatMessage[] = [
-    { role: 'system', content: system },
-    ...(importedAt ? [{ role: 'system' as const, content: importedPrompt(importedAt) }] : []),
-    ...(summaryNote ? [{ role: importedAt ? ('user' as const) : ('system' as const), content: summaryNote }] : []),
-    ...recentMessages.slice(0, Math.max(0, newest)),
+  const noteMessage = (text: string): ChatMessage => ({ role: importedAt ? 'user' : 'system', content: noteOf(text) })
+  /** What stands before the conversation. */
+  const lead: ChatMessage[] = [{ role: 'system', content: system }, ...(importedAt ? [{ role: 'system' as const, content: importedPrompt(importedAt) }] : [])]
+  /** What was said before the newest question: this is what a summary takes the place of. */
+  const past: ChatMessage[] = [...(summaryNote ? [noteMessage(summary.text)] : []), ...recentMessages.slice(0, Math.max(0, newest))]
+  const before = recent.slice(0, Math.max(0, recent.findLastIndex((message) => message.role === 'user')))
+  /** The question with what belongs to it, which stays word for word while this reply runs. */
+  const turn: ChatMessage[] = [
     { role: 'system', content: situation },
     ...recentMessages.slice(Math.max(0, newest)),
     ...(skillNote ? [{ role: 'system' as const, content: skillNote }] : []),
@@ -1292,7 +1221,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
     let told: ReturnType<typeof toldAgent> | null = null
 
     // The conversation as the model sees it, growing with each tool round.
-    const messages: ChatMessage[] = [...prompt]
+    const messages: ChatMessage[] = [...lead, ...past, ...turn]
     // Its own system message, right after the first, so approving the plan can
     // take it out again.
     const planNote: ChatMessage = { role: 'system', content: PLAN_PROMPT }
@@ -1462,13 +1391,94 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
               row.content,
               ...(steered.note ? ['', steered.note] : []),
             ].join('\n')
-        messages.push({ role: 'user', content: pictures.length ? [{ type: 'text', text: instruction }, ...imageParts(pictures)] : instruction })
+        const said: ChatMessage = { role: 'user', content: pictures.length ? [{ type: 'text', text: instruction }, ...imageParts(pictures)] : instruction }
+        messages.push(said)
+        directions.add(said)
+        texts.set(message.id, message)
         added = true
         // The first try may have failed long before this reply ends.
         if (unnamed && !nameAfter && !message.kind) giveName(message, images)
         if (!(await send({ type: 'steer', message }))) return { added, gone: true }
       }
       return { added, gone: false }
+    }
+    /** What this chat says so far, to know later whether the last request still fits it. */
+    const texts = new Map<string, Pick<Message, 'content' | 'createdAt'>>(recent.map((message) => [message.id, message]))
+    const directions = new Set<ChatMessage>()
+    const size = contextSize(roundTools)
+    /** Not worth another try before the request is this large. */
+    let compactAgainAt = 0
+    /**
+     * Has the model sum up the conversation and goes on from there. False when
+     * nothing got shorter. `full`: the model has refused the request as too long.
+     */
+    const compactNow = async (full = false): Promise<boolean> => {
+      const now = size.now(messages)
+      const front = messages.slice(0, messages.indexOf(past[0] ?? turn[0]))
+      const working = messages.indexOf(turn.at(-1)!) < messages.length - 1
+      const foldable = sizeOf(messages) - sizeOf(front) - sizeOf(turn)
+      if (foldable < worthwhile(budget) && !full) return false
+      if (foldable < 200) return false
+      const room = contextWindow ? contextWindow - Math.min(20_000, Math.round(reserveOf(contextWindow) * 0.6)) : 0
+      let written = ''
+      try {
+        steps.push({ kind: 'note', text: `Compacting the conversation: it has reached ${compactLabel(now)} tokens.`, startedAt: Date.now(), ms: 0, notice: true })
+        const note = steps.at(-1) as Extract<ActivityStep, { kind: 'note' }>
+        if (!(await send({ type: 'note', text: note.text, at: steps.length - 1, notice: true }))) return false
+        // While it works, the request it has just had is nearly all in the cache.
+        // Before it starts, that is the last request of the reply before.
+        const last = working ? null : lastRequest(conversation.id, target.id, summary.upTo, before)
+        const source = working ? { messages, tools: roundTools(), effort } : (last ?? { messages: fromMessages(before, summary.text), tools: undefined, effort })
+        const work = writeSummary(c.env, {
+          model: target, messages: source.messages, tools: source.tools, effort: source.effort, session: conversation.id, signal: controller.signal,
+          room: full && room ? Math.round(room * 0.8) : room, longest: longestSummary(budget),
+          inputOf: (name) => inputOf(name, [...ALL_TOOLS, ...META_TOOLS], mcp),
+          spent: sideMeter(c.env, db, owner, { conversationId: conversation.id, kind: 'summary', model: target.id }),
+        })
+        asking = work.then(() => {}, () => {})
+        written = await work
+        note.ms = Date.now() - note.startedAt
+      } catch (error) {
+        if (gone) return false
+        if (!(error instanceof AiError)) console.error('Could not compact a chat', error)
+        // Whatever is wrong, the next request says it, unless there is still room for one.
+        const over = full || (contextWindow > 0 && now > contextWindow - 2_000)
+        compactAgainAt = now + worthwhile(budget)
+        if (!over) return false
+        const work = messages.slice(messages.indexOf(turn.at(-1)!) + 1)
+        const left = Math.max(1_000, Math.round(Math.min(now, contextWindow || now) * 0.6) - sizeOf(front) - sizeOf(turn))
+        const older = squeezed(past, Math.max(left - sizeOf(work), Math.round(left / 4)), 0)
+        const less = [...front, ...older, ...turn, ...squeezed(work, Math.max(500, left - sizeOf(older)))]
+        if (sizeOf(less) >= sizeOf(messages)) return false
+        past.splice(0, Infinity, ...older)
+        messages.splice(0, Infinity, ...less)
+        size.reset()
+        return true
+      }
+      if (gone) return false
+      const text = withLastWords(written, before)
+      const next = rebuilt({ messages, lead: front, summary: noteMessage(text), turn, said: directions, room: Math.round(budget / 4) })
+      past.splice(0, Infinity, next[front.length])
+      messages.splice(0, Infinity, ...next)
+      size.reset()
+      compactAgainAt = size.now(messages) + worthwhile(budget)
+      // For the next reply. A side question is not part of the chat, and an
+      // answer that is written again waits for that answer.
+      if (!aside) {
+        const upTo = working ? userMessage.createdAt : (before.at(-1)?.createdAt ?? summary.upTo)
+        const kept = working ? withLastWords(text, [userMessage]) : text
+        // Not over a /clear or /cut made meanwhile: that holds for the next reply.
+        if (!replacing) await db.prepare(`UPDATE conversations SET summary = ?, summary_up_to = ? WHERE owner_sub = ? AND id = ? AND summary_up_to = ?`).bind(kept, upTo, owner, conversation.id, summary.upTo).run()
+        summary.text = kept
+        summary.upTo = upTo
+        if (replacing) replacing.summary = summary
+      }
+      return true
+    }
+    /** Makes room before a request that would come too near to the end of the window. */
+    const makeRoom = async () => {
+      const now = size.now(messages)
+      if (now > budget && now >= compactAgainAt) await compactNow()
     }
     /** Tells the model when the window was closed or opened while it works. */
     let [toldClosed, lookedAt] = [false, Number.NEGATIVE_INFINITY]
@@ -1496,6 +1506,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
           .bind(part.id, owner, conversation.id, part.content, model, part.createdAt, aside ? 1 : 0, UNFINISHED_PART)
           .run()
         partSaved = true
+        texts.set(part.id, part)
         messages.push({ role: 'assistant', content: messageForModel(part) })
       }
       text = text.slice(0, text.length - roundText.length)
@@ -1609,6 +1620,8 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
       // then the reply is written again with the draft in front of the model so
       // it can check, correct and only then answer.
       if (think) {
+        await makeRoom()
+        if (gone) return
         let draft = ''
         let cut = false
         try {
@@ -1651,14 +1664,34 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
         }
       }
       const unusable = unusableCalls(modelInfo?.name ?? target.name ?? target.model)
+      /** The last request was refused as too long. */
+      let refusedFull = false
       // Rounds continue until the model answers without asking for another
       // tool; how much work a reply needs is the model's call, not a cap here.
       for (;;) {
         const before = await pendingSteering()
         if (before.gone) return await abandon()
         await tellWindow()
-        const calls = await round()
+        await makeRoom()
         if (gone) return
+        const counted = requests.length
+        let calls: ToolCall[]
+        try {
+          calls = await round()
+        } catch (error) {
+          // Longer than the app thought, or than the model's list says.
+          if (!(error instanceof AiError && error.code === 'context_full') || roundText || refusedFull || gone) throw error
+          refusedFull = true
+          endThought()
+          if (!(await compactNow(true))) {
+            if (gone) return
+            throw error
+          }
+          continue
+        }
+        refusedFull = false
+        if (gone) return
+        if (requests.length > counted) size.counted(requests.at(-1)!, messages)
         if (!calls.length) {
           // A direction that arrived while the model was answering: the model
           // answers again with it in front of it.
@@ -1986,6 +2019,12 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
         ...(steps.length ? { activity: steps, durationMs: Date.now() - startedAt } : {}),
         ...(totalUsage.prompt || totalUsage.completion ? { usage: totalUsage, ...(cost > 0 ? { cost } : {}) } : {}),
         ...(measured?.requests ? { speed: measured } : {}),
+      }
+      // Most of the next request, and of a /compact, is in the provider's cache by now.
+      if (!aside && text.trim()) {
+        texts.set(message.id, message)
+        const said = [...texts].filter(([, { createdAt }]) => createdAt > summary.upTo)
+        keepRequest(conversation.id, { model: target.id, messages: [...messages, { role: 'assistant', content: text }], tools: roundTools(), effort, upTo: summary.upTo, texts: new Map(said.map(([key, { content }]) => [key, content])) })
       }
       await send({ type: 'done', message, conversation, usage: { used: used + 1, limit: DAILY_MESSAGE_LIMIT, resetsAt: utcDay().end } })
     } catch (error) {
