@@ -47,7 +47,7 @@ import { connectChatGpt, moveChatGptHint } from './chatgpt-auth.mjs'
 import { isFilePage, isSystemLink, pageAddress, watchGestures } from './webAddress.mjs'
 import { createWebGuard, PAGE_SCRIPT, windowMay } from './webGuard.mjs'
 import { keyEvent, webInput, within } from './webInput.mjs'
-import { frontSource, windowKey } from './frontWindow.mjs'
+import { captureFront, windowKey } from './frontWindow.mjs'
 import { portalShot } from './portalShot.mjs'
 import { createShotShortcut, SHOT } from './shotShortcut.mjs'
 import { activeWindowInfo, isWayland } from './activeWindow.mjs'
@@ -2333,15 +2333,18 @@ async function screenshotActiveApp() {
       const displays = screen.getAllDisplays()
       const width = Math.max(800, ...displays.map((display) => Math.round(display.size.width * display.scaleFactor)))
       const height = Math.max(600, ...displays.map((display) => Math.round(display.size.height * display.scaleFactor)))
-      const sources = await desktopCapturer.getSources({
-        types: ['window'],
-        thumbnailSize: { width: Math.min(width, 7_680), height: Math.min(height, 4_320) },
-        fetchWindowIcons: false,
+      const captured = await captureFront({
+        active,
+        look: () =>
+          desktopCapturer.getSources({
+            types: ['window'],
+            thumbnailSize: { width: Math.min(width, 7_680), height: Math.min(height, 4_320) },
+            fetchWindowIcons: false,
+          }),
       })
-      if (!sources.length) throw new Error('No application windows were available to capture.')
-      const source = frontSource(sources, active)
+      const { source } = captured
       if (!source) throw new Error(unknown)
-      image = source.thumbnail
+      image = captured.image
       // “electron” is a process name, not a useful application name; the
       // window source usually has the readable title in that case.
       appName = active?.process && !/^electron(\.exe)?$/i.test(active.process) ? active.process : source.name || active?.process || 'Application'

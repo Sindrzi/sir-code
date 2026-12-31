@@ -5,7 +5,7 @@
 import { app, BrowserWindow, desktopCapturer, globalShortcut, systemPreferences } from 'electron'
 
 import { activeWindowInfo } from '../electron/activeWindow.mjs'
-import { frontSource } from '../electron/frontWindow.mjs'
+import { captureFront } from '../electron/frontWindow.mjs'
 import { standardShortcut } from '../electron/shotShortcut.mjs'
 
 const TITLE = 'Zażółć – window in front'
@@ -45,13 +45,13 @@ async function tryAll() {
   const allowed = process.platform !== 'darwin' || systemPreferences.getMediaAccessStatus('screen') === 'granted'
   if (!allowed) console.log('skip the picture: macOS has not allowed this program to record the screen')
   else {
-    const source = frontSource(await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: 1_000, height: 800 } }), active)
+    const { source, image, looks } = await captureFront({ active, look: () => desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: 1_000, height: 800 } }) })
     check('the captured window is that one', source?.name === TITLE, source && [source.id, source.name])
-    const { width, height } = source?.thumbnail.getSize() ?? { width: 0, height: 0 }
+    const { width, height } = image?.getSize() ?? { width: 0, height: 0 }
     // A pixel in the lower half, under any title bar.
     const at = (Math.floor(height * 0.7) * width + Math.floor(width / 2)) * 4
-    const [blue, , red] = source?.thumbnail.toBitmap().subarray(at, at + 4) ?? []
-    check('and it has its picture', red > 150 && blue < 100, { width, height, red, blue })
+    const [blue, , red] = image?.toBitmap().subarray(at, at + 4) ?? []
+    check('and it has its picture', red > 150 && blue < 100, { width, height, red, blue, looks })
   }
   app.exit(failed.length ? 1 : 0)
 }

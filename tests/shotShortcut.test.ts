@@ -8,6 +8,8 @@ import { pathToFileURL } from 'node:url'
 // @ts-expect-error plain ESM module of the desktop app
 import { isWayland } from '../electron/activeWindow.mjs'
 // @ts-expect-error plain ESM module of the desktop app
+import { captureFront } from '../electron/frontWindow.mjs'
+// @ts-expect-error plain ESM module of the desktop app
 import { busAddress, decode, encode, portalShot } from '../electron/portalShot.mjs'
 // @ts-expect-error plain ESM module of the desktop app
 import { createShotShortcut } from '../electron/shotShortcut.mjs'
@@ -195,4 +197,13 @@ test('closing the dialog of the desktop is no error, a failure is', async () => 
   await expect((await desktop({ targets: 7, code: 2 })).shoot()).rejects.toThrow('could not take')
   await expect(portalShot({ env: { DBUS_SESSION_BUS_ADDRESS: `unix:path=${dir}/none` } })).rejects.toThrow()
   await expect(portalShot({ env: {} })).rejects.toThrow('no service')
+})
+
+test('an empty picture of the right window is taken again, another window never', async () => {
+  const source = (empty: boolean) => [{ id: 'window:7:0', name: 'Notes', thumbnail: { isEmpty: () => empty } }]
+  const shoot = (pictures: boolean[], id = 7) => captureFront({ active: { id, title: '', process: '' }, look: async () => source(pictures.shift() ?? true), pauseMs: 0 })
+  expect(await shoot([true, false])).toMatchObject({ looks: 2, source: { name: 'Notes' } })
+  expect((await shoot([true, false])).image).not.toBeNull()
+  expect(await shoot([])).toMatchObject({ looks: 4, image: null })
+  expect(await shoot([false], 8)).toEqual({ source: null, image: null, looks: 1 })
 })
