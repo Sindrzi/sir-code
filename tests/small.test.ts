@@ -55,6 +55,25 @@ test.skipIf(process.platform === 'win32')('terminal_read keeps waiting while a f
   expect(waited).toBeGreaterThanOrEqual(1_900)
 })
 
+test.skipIf(process.platform === 'win32')('closing a terminal ends the command that runs in it', async () => {
+  const session = /term-\d+/.exec((await tool('terminal_start', {})).output!)![0]
+  await tool('terminal_write', { session, input: 'sleep 300 & echo "it is $!"; wait' })
+  const pid = Number(/it is (\d+)/.exec((await tool('terminal_read', { session, wait_seconds: 5 })).output!)![1])
+  const runs = () => {
+    try {
+      process.kill(pid, 0)
+      // One that has ended stays listed until its parent has looked.
+      return process.platform !== 'linux' || !/^State:\s+Z/m.test(readFileSync(`/proc/${pid}/status`, 'utf8'))
+    } catch {
+      return false
+    }
+  }
+  expect(runs()).toBe(true)
+  await tool('terminal_close', { session })
+  for (let left = 50; runs() && left > 0; left--) await Bun.sleep(50)
+  expect(runs()).toBe(false)
+})
+
 test('delete_file asks for recursive for a folder that holds only skipped names', async () => {
   mkdirSync(path.join(root, 'build/node_modules'), { recursive: true })
   const refused = await tool('delete_file', { path: 'build' })
