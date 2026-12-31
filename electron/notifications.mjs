@@ -41,7 +41,7 @@ export function shortcutPlan(existing, wanted) {
  * gets the click handler here; an app run from its folder has no `main` in the
  * program itself, so its shortcut names it.
  */
-export function registerWithWindows({ app, shell, main, cwd, log = () => {} }) {
+export function registerWithWindows({ app, shell, main, cwd, icon, log = () => {} }) {
   if (process.platform !== 'win32') return
   const programs = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs')
   const read = (file) => {
@@ -56,12 +56,12 @@ export function registerWithWindows({ app, shell, main, cwd, log = () => {} }) {
     // id from it when it is already there. Both shortcuts must agree on it.
     const clsid = read(path.join(programs, 'Electron.lnk'))?.toastActivatorClsid || TOAST_ACTIVATOR_CLSID
     app.setToastActivatorCLSID(clsid)
-    const wanted = { target: process.execPath, args: main ? `"${main}"` : '', cwd, appUserModelId: APP_USER_MODEL_ID, toastActivatorClsid: clsid }
+    const wanted = { target: process.execPath, args: main ? `"${main}"` : '', cwd, icon, appUserModelId: APP_USER_MODEL_ID, toastActivatorClsid: clsid }
     for (const name of ['Sir Code.lnk', 'Sir Code (desktop).lnk']) {
       const file = path.join(programs, name)
       const plan = shortcutPlan(read(file), wanted)
       if (plan === 'foreign') continue
-      if (plan === 'write' && !shell.writeShortcutLink(file, 'create', { ...wanted, description: 'Sir Code' })) log(`[notify] could not write ${file}`)
+      if (plan === 'write' && !shell.writeShortcutLink(file, 'create', { ...wanted, iconIndex: 0, description: 'Sir Code' })) log(`[notify] could not write ${file}`)
       return
     }
   } catch (error) {

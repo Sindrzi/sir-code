@@ -131,6 +131,8 @@ test("Start Menu shortcut: ours is kept or refreshed, the person's own is left a
   expect(shortcutPlan(null, wanted)).toBe('write')
   expect(shortcutPlan({ ...wanted, target: 'c:\\E.exe' }, wanted)).toBe('keep')
   expect(shortcutPlan({ ...wanted, cwd: 'C:\\old' }, wanted)).toBe('write')
+  // One written before the app had its own icon.
+  expect(shortcutPlan({ ...wanted, icon: '' }, { ...wanted, icon: 'C:\\p\\icon.ico' })).toBe('write')
   expect(shortcutPlan({ target: 'C:\\Start.bat', appUserModelId: '' }, wanted)).toBe('foreign')
 })
 
