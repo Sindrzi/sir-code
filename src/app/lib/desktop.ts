@@ -260,6 +260,8 @@ type DesktopBridge = {
    * answer is its tab, or null when the chat has none. Here and below: without
    * a chat the person clicked something, so it is the chat on screen.
    */
+  /** A page asks for a link in a new tab; `id` is the page's own. */
+  onWebNewTab?: (listener: (event: { id: number; url: string; private?: boolean }) => void) => () => void
   onWebOpen?: (listener: (event: { chat?: string; url?: string }) => { tab: string; fresh: boolean } | null) => () => void
   /** The window was minimised or hidden. */
   onWindowAway?: (listener: () => void) => () => void
