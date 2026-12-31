@@ -45,8 +45,8 @@ afterAll(async () => {
 
 test.skipIf(process.platform === 'win32')('terminal_read keeps waiting while a full buffer still takes output', async () => {
   const session = /term-\d+/.exec((await tool('terminal_start', {})).output!)![0]
-  await tool('terminal_write', { session, input: 'yes 0123456789012345678901234567890123456789012345678901234567890123456789' })
-  // Until the 200,000 characters that are kept are full.
+  await tool('terminal_write', { session, input: 'yes 0123456789 | head -c 300000; while :; do echo more; sleep 0.1; done' })
+  // The 200,000 characters that are kept are full by then, and more goes on coming.
   await tool('terminal_read', { session, wait_seconds: 1 })
   const from = Date.now()
   await tool('terminal_read', { session, wait_seconds: 2 })
