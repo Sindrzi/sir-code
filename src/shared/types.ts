@@ -138,6 +138,8 @@ export interface SubagentMessage {
 export interface SubagentDetail {
   subagent: Subagent
   messages: SubagentMessage[]
+  /** The session is longer: these are its newest messages. */
+  older?: true
 }
 
 /** A small detail the assistant remembers and puts in every system prompt. */

@@ -113,11 +113,12 @@ type Event = {
 export async function* readMessages(response: Response, signals: Signals): AsyncGenerator<Piece, ToolCall[]> {
   const pending = new Map<number, { id?: string; name?: string; args: string }>()
   const tokens = countTokens()
-  let [said, cut] = [false, false]
+  let [said, cut, completed] = [false, false, false]
   for await (const event of jsonEvents<Event>(response, signals)) {
     if (event.type === 'error') throw new AiError('unavailable', 'The model stopped unexpectedly.', 502)
     tokens.add(event.message?.usage ?? event.usage, Boolean(event.usage))
     cut ||= event.delta?.stop_reason === 'max_tokens'
+    completed ||= Boolean(event.delta?.stop_reason) || event.type === 'message_stop'
     const index = event.index ?? 0
     const { text, thinking, partial_json: input } = event.delta ?? {}
     const wrote = text ?? input ?? (event.content_block?.type === 'tool_use' ? event.content_block.name : undefined)
@@ -131,6 +132,11 @@ export async function* readMessages(response: Response, signals: Signals): Async
       const call = pending.get(index)
       if (call) call.args += event.delta.partial_json ?? ''
     }
+  }
+  if (!completed && !signals.client?.aborted) {
+    const usage = tokens.piece()
+    if (usage) yield usage
+    throw new AiError('interrupted', 'The reply was interrupted.', 502)
   }
   const whole = [...pending.values()].map((call, index) => toToolCall({ id: call.id, function: { name: call.name, arguments: call.args } }, index))
   const calls = cut ? notRun(whole) : whole

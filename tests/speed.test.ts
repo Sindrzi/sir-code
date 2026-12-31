@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test'
 
-import { complete, type Piece } from '../src/worker/ai'
+import { complete, type AiError, type Piece } from '../src/worker/ai'
 import type { Env } from '../src/worker/env'
 import { readMessages } from '../src/worker/messagesApi'
 import { readResponses } from '../src/worker/responsesApi'
@@ -425,6 +425,7 @@ test('the messages API: the same', async () => {
       { type: 'content_block_start', index: 2, content_block: { type: 'tool_use', id: 'a', name: 'read_file' } },
       { type: 'content_block_delta', index: 2, delta: { type: 'input_json_delta', partial_json: '' } },
       { type: 'content_block_delta', index: 2, delta: { type: 'input_json_delta', partial_json: '{"path":' } },
+      { type: 'message_stop' },
     ]),
   ).toEqual([{ thought: 3 }, 5, 9, 8])
 })
@@ -439,6 +440,7 @@ test('the Responses API: the same, and the finished call is not counted twice', 
       { type: 'response.function_call_arguments.delta', delta: '"a"}' },
       { type: 'response.function_call_arguments.done', arguments: '{"path":"a"}' },
       { type: 'response.output_item.done', item: { type: 'function_call', call_id: 'a', name: 'read_file', arguments: '{"path":"a"}' } },
+      { type: 'response.completed' },
     ]),
   ).toEqual([{ thought: 3 }, 5, 9, 8, 4])
 })
@@ -448,11 +450,14 @@ test('counts that came before the text ended are not the counts of the reply', a
   const start = { type: 'message_start', message: { usage: { input_tokens: 5, output_tokens: 1 } } }
   const usage = async (events: object[]) => {
     const pieces: Piece[] = []
-    for await (const piece of readMessages(sse(...events), { timeout: new AbortController().signal })) pieces.push(piece)
-    return pieces.at(-1)
+    const error = await (async () => {
+      for await (const piece of readMessages(sse(...events), { timeout: new AbortController().signal })) pieces.push(piece)
+    })().catch((failure: AiError) => failure)
+    return { last: pieces.at(-1), code: error?.code }
   }
-  expect(await usage([start, ...deltas])).toEqual({ kind: 'usage', usage: { prompt: 5, completion: 1 }, partial: true })
-  expect(await usage([start, ...deltas, { type: 'message_delta', usage: { output_tokens: 9 } }])).toEqual({ kind: 'usage', usage: { prompt: 5, completion: 9 } })
+  // Without its end the reply is interrupted, and what it used by then still counts.
+  expect(await usage([start, ...deltas])).toEqual({ last: { kind: 'usage', usage: { prompt: 5, completion: 1 }, partial: true }, code: 'interrupted' })
+  expect(await usage([start, ...deltas, { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 9 } }])).toEqual({ last: { kind: 'usage', usage: { prompt: 5, completion: 9 } }, code: undefined })
   // Chat completions: a running count belongs to the text it came with.
   const chunk = (completion?: number) => ({ choices: [{ delta: { content: 'word' } }], ...(completion ? { usage: { prompt_tokens: 5, completion_tokens: completion } } : {}) })
   expect((await watched(own, [chunk(1), chunk(2), chunk(3)])).seen.at(-1)).toEqual({ usage: true, tools: [] })

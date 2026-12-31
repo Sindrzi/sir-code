@@ -1,7 +1,7 @@
 // The speed of real streams over a real connection, read by someone who is slower than the model.
 import { afterEach, expect, test } from 'bun:test'
 
-import { complete, type ModelTarget, type Piece } from '../src/worker/ai'
+import { AiError, complete, type ModelTarget, type Piece } from '../src/worker/ai'
 import { createSpeedMeter } from '../src/worker/speed'
 import { asOpenAI, modelServer, OPENAI } from './modelFixture'
 import { APIS, steady, writing, type Api, type Script } from './speedFixture'
@@ -22,17 +22,22 @@ async function measure(api: Api, script: Script, { slow = 0, stopAfter = Infinit
   const speed = createSpeedMeter()
   const stop = new AbortController()
   const pieces: Piece[] = []
-  let text = ''
-  for await (const piece of complete(server.env, { model, messages: [{ role: 'user', content: 'Hi' }], effort: { chat: undefined, messages: 'none', responses: 'high' }[api], signal: stop.signal, speed })) {
-    pieces.push(piece)
-    if (piece.kind === 'text') text += piece.text
-    if (slow) await Bun.sleep(slow)
-    if (pieces.length === stopAfter) stop.abort()
+  let [text, code] = ['', '']
+  try {
+    for await (const piece of complete(server.env, { model, messages: [{ role: 'user', content: 'Hi' }], effort: { chat: undefined, messages: 'none', responses: 'high' }[api], signal: stop.signal, speed })) {
+      pieces.push(piece)
+      if (piece.kind === 'text') text += piece.text
+      if (slow) await Bun.sleep(slow)
+      if (pieces.length === stopAfter) stop.abort()
+    }
+  } catch (error) {
+    if (!(error instanceof AiError)) throw error
+    code = error.code
   }
   const [{ path }] = server.sent as [{ path: string }]
   expect(path).toEndWith({ chat: '/chat/completions', messages: '/messages', responses: '/responses' }[api])
   close()
-  return { ...speed.result(), text, spent: speed.spent() }
+  return { ...speed.result(), text, code, spent: speed.spent() }
 }
 const near = (value: number | null, wanted: number, off = 0.1) => {
   expect(value).toBeGreaterThan(wanted * (1 - off))
@@ -64,10 +69,11 @@ for (const api of APIS) {
 
   test(`${api}: a reply that is stopped or cut off has times and no speed`, async () => {
     const cut = await measure(api, { beats: steady(60, 15), completion: 60, cut: true })
-    expect(cut).toMatchObject({ average: null, measured: 0, text: 'word'.repeat(60) })
+    // Chat completions have no last event that every server sends.
+    expect(cut).toMatchObject({ average: null, measured: 0, text: 'word'.repeat(60), code: api === 'chat' ? '' : 'interrupted' })
     near(cut.writingMs, 885, 0.2)
     const stopped = await measure(api, { beats: steady(400, 15), completion: 400 }, { stopAfter: 40 })
-    expect(stopped).toMatchObject({ average: null, measured: 0 })
+    expect(stopped).toMatchObject({ average: null, measured: 0, code: '' })
     // What the API did count is still paid for.
     if (api === 'messages') expect(stopped.spent).toMatchObject({ prompt: 50 })
   }, 15_000)

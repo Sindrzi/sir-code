@@ -85,7 +85,7 @@ type Event = ResponsesError & {
 /** Events that carry a piece of the answer or of a tool call's input. */
 const WRITING = /^response\.(?:output_text|refusal|function_call_arguments)\.delta$/
 
-/** `strict`: what an error becomes, for an API whose answer counts only once it is completed. */
+/** `strict`: what an error becomes, for an API with errors of its own. Only OpenAI itself is asked here, and it ends every whole answer with `response.completed`. */
 export async function* readResponses(response: Response, signals: Signals, strict?: (error: ResponsesError) => AiError): AsyncGenerator<Piece, ToolCall[]> {
   const whole: ToolCall[] = []
   let [completed, said, cut] = [false, false, false]
@@ -109,7 +109,11 @@ export async function* readResponses(response: Response, signals: Signals, stric
     completed ||= cut || event.type === 'response.completed'
     usage = responsesUsage(event.response?.usage) ?? usage
   }
-  if (strict && !completed && !signals.client?.aborted) throw new AiError('interrupted', 'The reply was interrupted.', 502)
+  if (!completed && !signals.client?.aborted) {
+    // What it used by then is still paid for.
+    if (usage) yield { kind: 'usage', usage }
+    throw new AiError('interrupted', 'The reply was interrupted.', 502)
+  }
   const calls = cut ? notRun(whole) : whole
   for (const tool of calls) yield { kind: 'tool', tool }
   if (usage) yield { kind: 'usage', usage }
