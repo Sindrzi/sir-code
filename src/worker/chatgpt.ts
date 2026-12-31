@@ -22,7 +22,12 @@ function modelOf(id: unknown, name: unknown): ChatGptModel[] {
   const said = typeof name === 'string' ? plain(name).slice(0, 80) : ''
   return [{ id, ...(said ? { name: said } : {}) }]
 }
-const unique = (models: ChatGptModel[]) => [...new Map(models.toReversed().map((model) => [model.id, model])).values()].toReversed().slice(0, MAX_MODELS)
+/** Each model once, where it is first named. */
+function unique(models: ChatGptModel[]): ChatGptModel[] {
+  const first = new Map<string, ChatGptModel>()
+  for (const model of models) if (!first.has(model.id)) first.set(model.id, model)
+  return [...first.values()].slice(0, MAX_MODELS)
+}
 
 /** The models an account may choose, in OpenAI's order, or null for what is no list. The older shape, `data`, names ids only. */
 export function readChatgptModels(body: unknown): ChatGptModel[] | null {

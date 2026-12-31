@@ -457,8 +457,9 @@ function whenMatches(when: unknown, at: Date): boolean {
     const now = at.getUTCHours() * 60 + at.getUTCMinutes()
     const from = clockMinutes(hours.gte)
     const until = clockMinutes(hours.lt)
-    if (from !== null && now < from) return false
-    if (until !== null && now >= until) return false
+    const [early, late] = [from !== null && now < from, until !== null && now >= until]
+    // Hours such as 22:00 to 06:00 go past midnight: only what is between the two is left out.
+    if (from !== null && until !== null && from > until ? early && late : early || late) return false
   }
   if (Array.isArray(rule.all) && !rule.all.every((part) => whenMatches(part, at))) return false
   if (Array.isArray(rule.any) && !rule.any.some((part) => whenMatches(part, at))) return false
@@ -596,6 +597,8 @@ async function send(
   extra?: Record<string, string>,
 ): Promise<Response | null> {
   const attempts = signals.once ? 1 : ATTEMPTS
+  // Outside the tries: a missing key is no connection that failed, and trying again does not help.
+  const head = { ...headers(target, signals.session), ...extra }
   let last: AiError | null = null
   for (let attempt = 1; attempt <= attempts; attempt++) {
     if (attempt > 1) await sleep(400 * (attempt - 1) ** 2)
@@ -604,7 +607,7 @@ async function send(
     try {
       const answer = fetch(url, {
         method: 'POST',
-        headers: { ...headers(target, signals.session), ...extra },
+        headers: head,
         body: JSON.stringify(body),
         signal: signals.signal,
       })

@@ -82,6 +82,8 @@ const APPROVAL_POLL = 400
 const CONTROL_POLL = 250
 /** How much of a subagent's transcript goes back into its next round. */
 const CONTEXT_MESSAGES = 60
+/** How much of it the app shows, newest first. */
+const SHOWN_MESSAGES = 500
 const MAX_TASK_CHARS = 8_000
 const MAX_TITLE_CHARS = 80
 const HELPER_PLAN_PROMPT =
@@ -222,11 +224,12 @@ export async function getSubagent(db: D1Database, owner: string, subagentId: str
   const [pending, messages] = await Promise.all([
     openApprovals(db, owner, [row.id]),
     db
-      .prepare(`SELECT id, role, content, meta, created_at FROM subagent_messages WHERE owner_sub = ? AND subagent_id = ? ORDER BY created_at ASC LIMIT 500`)
-      .bind(owner, row.id)
+      .prepare(`SELECT id, role, content, meta, created_at FROM subagent_messages WHERE owner_sub = ? AND subagent_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?`)
+      .bind(owner, row.id, SHOWN_MESSAGES + 1)
       .all<{ id: string; role: string; content: string; meta: string; created_at: number }>(),
   ])
-  const transcript: SubagentMessage[] = (messages.results ?? []).map((message) => {
+  const newest = messages.results ?? []
+  const transcript: SubagentMessage[] = newest.slice(0, SHOWN_MESSAGES).reverse().map((message) => {
     const meta = parseInput(message.meta) as Pick<SubagentMessage, 'tools' | 'usage' | 'model'> & { speed?: unknown; interrupted?: boolean; note?: string; notice?: Pick<SubagentMessage, 'kind' | 'meta'> }
     // Notices saved before their card was kept beside them only have the text.
     const speed = readSpeed(meta.speed)
@@ -243,7 +246,7 @@ export async function getSubagent(db: D1Database, owner: string, subagentId: str
       ...notice,
     }
   })
-  return { subagent: asSubagent(row, pending.get(row.id) ?? null), messages: transcript }
+  return { subagent: asSubagent(row, pending.get(row.id) ?? null), messages: transcript, ...(newest.length > SHOWN_MESSAGES ? { older: true as const } : {}) }
 }
 
 /** The controllers of runs in this isolate, so a stop takes effect at once. */
@@ -267,6 +270,41 @@ const setStatus = (db: D1Database, owner: string, subagentId: string, status: Su
     .prepare(`UPDATE subagents SET status = ?, result = COALESCE(?, result), error = COALESCE(?, error), updated_at = ? WHERE owner_sub = ? AND id = ?`)
     .bind(status, extra?.result ?? null, extra?.error ?? null, now(), owner, subagentId)
     .run()
+
+/** Lets a run rest with its answer, unless a message is waiting: looked at in one step, so none arrives in between. */
+const rest = async (db: D1Database, owner: string, subagentId: string, result: string): Promise<boolean> =>
+  (
+    await db
+      .prepare(
+        `UPDATE subagents SET status = 'idle', result = ?, error = '', activity = '', updated_at = ?
+         WHERE owner_sub = ? AND id = ? AND NOT EXISTS (SELECT 1 FROM subagent_queue WHERE owner_sub = subagents.owner_sub AND subagent_id = subagents.id)`,
+      )
+      .bind(result, now(), owner, subagentId)
+      .run()
+  ).meta.changes > 0
+
+/**
+ * The same for a run that cannot go on itself. With a message waiting the
+ * helper stays at work, and the next run starts as this one is cleared away.
+ * That run reads the transcript, so the message goes after what was said
+ * before anyone read it.
+ */
+const handOver = (db: D1Database, owner: string, subagentId: string, result: string, error = '') =>
+  db.batch([
+    db
+      .prepare(
+        `UPDATE subagent_messages SET created_at = (SELECT MAX(created_at) + 1 FROM subagent_messages WHERE owner_sub = ? AND subagent_id = ?)
+         WHERE id IN (SELECT message_id FROM subagent_queue WHERE owner_sub = ? AND subagent_id = ?)`,
+      )
+      .bind(owner, subagentId, owner, subagentId),
+    db
+      .prepare(
+        `UPDATE subagents SET result = ?, error = ?, activity = '', updated_at = ?,
+           status = CASE WHEN EXISTS (SELECT 1 FROM subagent_queue WHERE owner_sub = subagents.owner_sub AND subagent_id = subagents.id) THEN status ELSE 'idle' END
+         WHERE owner_sub = ? AND id = ?`,
+      )
+      .bind(result, error, now(), owner, subagentId),
+  ])
 
 /** What the helper is doing now, shown in the app's list. */
 const setActivity = (db: D1Database, owner: string, subagentId: string, activity: string) =>
@@ -329,30 +367,36 @@ export async function sendToHelper(
   notice?: Pick<SubagentMessage, 'kind' | 'meta'>,
 ): Promise<'sent' | 'started' | 'gone'> {
   const { env, db, owner, waitUntil } = runtime
-  const row = await loadRow(db, owner, subagentId)
-  if (!row) return 'gone'
   const at = now()
   const messageId = id()
-  await db.batch([
+  // Each statement looks at the helper itself, in one batch: a run that ends
+  // meanwhile either finds the message, or is over and a new one starts.
+  const [saved, , woken] = await db.batch([
     db
-      .prepare(`INSERT INTO subagent_messages (id, owner_sub, subagent_id, role, content, meta, created_at) VALUES (?, ?, ?, 'user', ?, ?, ?)`)
-      .bind(messageId, owner, subagentId, content, notice ? JSON.stringify({ notice }) : '', at),
+      .prepare(
+        `INSERT INTO subagent_messages (id, owner_sub, subagent_id, role, content, meta, created_at)
+         SELECT ?, owner_sub, id, 'user', ?, ?, ? FROM subagents WHERE owner_sub = ? AND id = ? RETURNING id`,
+      )
+      .bind(messageId, content, notice ? JSON.stringify({ notice }) : '', at, owner, subagentId),
     // It only needs a queue row while a run is going: an idle helper starts a
     // fresh run that reads the transcript, so queueing it too would make it
     // say the same thing twice.
-    ...(row.status === 'running'
+    db
+      .prepare(
+        `INSERT INTO subagent_queue (id, owner_sub, subagent_id, message_id, content, mode, created_at)
+         SELECT ?, owner_sub, id, ?, ?, ?, ? FROM subagents WHERE owner_sub = ? AND id = ? AND status = 'running'`,
+      )
+      .bind(id(), messageId, content, mode, at, owner, subagentId),
+    ...(wakes
       ? [
           db
-            .prepare(`INSERT INTO subagent_queue (id, owner_sub, subagent_id, message_id, content, mode, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
-            .bind(id(), owner, subagentId, messageId, content, mode, at),
+            .prepare(`UPDATE subagents SET status = 'running', error = '', activity = 'Thinking…', updated_at = ? WHERE owner_sub = ? AND id = ? AND status != 'running' RETURNING id`)
+            .bind(at, owner, subagentId),
         ]
       : []),
   ])
-  if (row.status === 'running' || !wakes) return 'sent'
-  await db
-    .prepare(`UPDATE subagents SET status = 'running', error = '', activity = 'Thinking…', updated_at = ? WHERE owner_sub = ? AND id = ?`)
-    .bind(at, owner, subagentId)
-    .run()
+  if (!saved.results.length) return 'gone'
+  if (!woken?.results.length) return 'sent'
   scheduleRun(env, db, owner, subagentId, waitUntil)
   return 'started'
 }
@@ -665,6 +709,45 @@ export async function runSubagent(env: Env, db: D1Database, owner: string, subag
   // cannot both start it.
   const controller = new AbortController()
   controllers.set(subagentId, controller)
+  // A message that arrived as the run ended set the helper to work, and could not start it while this one was here.
+  const goOn = async () => {
+    if (!controllers.has(subagentId) && (await loadRow(db, owner, subagentId))?.status === 'running') scheduleRun(env, db, owner, subagentId, waitUntil)
+  }
+  try {
+    await runToEnd(env, db, owner, subagentId, waitUntil, controller)
+    await goOn()
+  } catch (error) {
+    // Once a run is under way it clears up after itself.
+    if (controllers.get(subagentId) !== controller) {
+      await goOn()
+      throw error
+    }
+    await startFailed({ env, db, owner, waitUntil }, subagentId, error).catch((failure) => console.error('Could not report a helper that did not start', failure))
+  }
+}
+
+/** Ends a run that broke before its work began, so the helper can be started again. */
+async function startFailed(runtime: TaskRuntime, subagentId: string, error: unknown): Promise<void> {
+  const { db, owner } = runtime
+  const taskId = runTasks.get(subagentId)
+  controllers.delete(subagentId)
+  runTasks.delete(subagentId)
+  console.error('A helper could not start', error)
+  const said = `It could not start: ${error instanceof Error ? error.message : String(error)}`
+  const row = await loadRow(db, owner, subagentId)
+  if (row?.status !== 'running') {
+    // Stopped or deleted meanwhile: whoever did that knows.
+    if (taskId) await finishTask(runtime, taskId, { status: 'stopped', output: '' }, false)
+    return
+  }
+  await setActivity(db, owner, subagentId, '')
+  await setStatus(db, owner, subagentId, 'error', { error: said })
+  // Whoever started it waits for news, also when the task was not even written down.
+  const task = taskId ?? (await startTask({ db, owner, conversationId: row.conversation_id, subagentId: row.parent_id, replyId: null }, { kind: 'subagent', title: row.title, refId: subagentId })).id
+  await finishTask(runtime, task, { status: 'error', output: said })
+}
+
+async function runToEnd(env: Env, db: D1Database, owner: string, subagentId: string, waitUntil: (promise: Promise<unknown>) => void, controller: AbortController): Promise<void> {
   const row = await loadRow(db, owner, subagentId)
   if (!row || row.status !== 'running') {
     controllers.delete(subagentId)
@@ -716,6 +799,15 @@ export async function runSubagent(env: Env, db: D1Database, owner: string, subag
   ctx.spent = sideMeter(env, db, owner, { conversationId: row.conversation_id, kind: 'helper', refId: subagentId, title: row.title, model: model.id, effort: row.effort })
   ctx.row.approvals = isApprovalMode(row.approvals) ? row.approvals : 'ask'
   let answer = ''
+  /** It was told something since that answer. */
+  let behind = false
+  const keepAnswer = async (text: string) => {
+    answer = text
+    behind = false
+    await addMessage(db, owner, subagentId, 'assistant', text, answerMeta(ctx, model.id))
+    // It is saved, so a stop from here on has nothing left to keep.
+    ctx.partial = ''
+  }
 
   try {
     await setActivity(db, owner, subagentId, 'Thinking…')
@@ -724,7 +816,7 @@ export async function runSubagent(env: Env, db: D1Database, owner: string, subag
     ctx.pinned = helperPinned(ctx.pinned, ctx.hidden)
     // A row without text is a note for the person.
     const history = await db
-      .prepare(`SELECT id, role, content, created_at FROM subagent_messages WHERE owner_sub = ? AND subagent_id = ? AND content != '' ORDER BY created_at DESC LIMIT ?`)
+      .prepare(`SELECT id, role, content, created_at FROM subagent_messages WHERE owner_sub = ? AND subagent_id = ? AND content != '' ORDER BY created_at DESC, rowid DESC LIMIT ?`)
       .bind(owner, subagentId, CONTEXT_MESSAGES)
       .all<{ id: string; role: string; content: string; created_at: number }>()
     const recent = history.results ?? []
@@ -907,33 +999,27 @@ export async function runSubagent(env: Env, db: D1Database, owner: string, subag
         // rather than spinning the model.
         throw new Error('The model returned an empty answer.')
       }
-      answer = text
-      // A direction that arrived while the model was writing means this text
-      // was a draft of the old direction: keep it as work and answer again.
-      const late = await takeQueue(db, owner, subagentId, 'steer')
-      if (late.length) {
-        messages.push({ role: 'assistant', content: text })
-        await addMessage(db, owner, subagentId, 'assistant', text, answerMeta(ctx, model.id))
-        for (const content of late) messages.push(directionMessage(content))
-        continue
+      await keepAnswer(text)
+      messages.push({ role: 'assistant', content: text })
+      // With no round left to read it, what arrived is for the next run.
+      if (round === MAX_ROUNDS - 1) break
+      for (;;) {
+        // A direction that arrived while the model was writing means this text
+        // was a draft of the old direction: keep it as work and answer again.
+        const late = (await takeQueue(db, owner, subagentId, 'steer')).map(directionMessage)
+        // Work queued for later starts a new stretch of the same session.
+        if (!late.length) for (const content of await takeQueue(db, owner, subagentId, 'queue')) late.push({ role: 'user', content })
+        messages.push(...late)
+        behind = late.length > 0
+        if (behind) break
+        if (await rest(db, owner, subagentId, text)) return
+        // A message came just now, unless the helper is gone or was stopped.
+        await halt(db, owner, subagentId)
       }
-      // Work queued for later starts a new stretch of the same session.
-      const queued = await takeQueue(db, owner, subagentId, 'queue')
-      if (queued.length) {
-        messages.push({ role: 'assistant', content: text })
-        await addMessage(db, owner, subagentId, 'assistant', text, answerMeta(ctx, model.id))
-        for (const content of queued) messages.push({ role: 'user', content })
-        continue
-      }
-      await addMessage(db, owner, subagentId, 'assistant', text, answerMeta(ctx, model.id))
-      await setActivity(db, owner, subagentId, '')
-      await setStatus(db, owner, subagentId, 'idle', { result: text, error: '' })
-      return
     }
-    // It used every round it had. Its last answer is still worth keeping.
-    if (answer) await addMessage(db, owner, subagentId, 'assistant', answer, answerMeta(ctx, model.id))
-    await setActivity(db, owner, subagentId, '')
-    await setStatus(db, owner, subagentId, 'idle', { result: answer, error: answer ? '' : 'It ran out of rounds before answering.' })
+    // It used every round it had. Its last answer is saved already and still counts.
+    const out = 'It ran out of rounds before answering.'
+    await handOver(db, owner, subagentId, answer && behind ? `(${out} This is its answer from before the last message.)\n\n${answer}` : answer, answer ? '' : out)
   } catch (error) {
     const said = ctx.partial
     // Whatever it managed to write stays in the transcript, so the session is
@@ -954,8 +1040,9 @@ export async function runSubagent(env: Env, db: D1Database, owner: string, subag
     }
     // Whoever gave it the task gets an answer that ended at a limit as far as it goes.
     const told = error instanceof AiError ? toldAgent(error, said) : { status: 'error', output: error instanceof Error ? error.message : String(error) }
+    if (told.status === 'done') return void (await handOver(db, owner, subagentId, told.output))
     await setActivity(db, owner, subagentId, '')
-    await (told.status === 'done' ? setStatus(db, owner, subagentId, 'idle', { result: told.output, error: '' }) : setStatus(db, owner, subagentId, 'error', { error: told.output }))
+    await setStatus(db, owner, subagentId, 'error', { error: told.output })
   } finally {
     controllers.delete(subagentId)
     // Nothing can be waiting on a run that is no longer going: a request left
@@ -966,7 +1053,8 @@ export async function runSubagent(env: Env, db: D1Database, owner: string, subag
       .bind(now(), owner, subagentId)
       .run()
     const current = await loadRow(db, owner, subagentId)
-    runTasks.delete(subagentId)
+    // A message may have started the next run by now, with a task of its own.
+    if (runTasks.get(subagentId) === task.id) runTasks.delete(subagentId)
     if (current) {
       const failed = current.status === 'error'
       await finishTask(runtime, task.id, {
@@ -976,22 +1064,6 @@ export async function runSubagent(env: Env, db: D1Database, owner: string, subag
     } else {
       // Deleted while it worked: whoever deleted it knows.
       await finishTask(runtime, task.id, { status: 'stopped', output: '' }, false).catch((error) => console.error('Could not close a deleted helper', error))
-    }
-    // A message that arrived as the run ended starts it again.
-    if (current?.status === 'running') {
-      scheduleRun(env, db, owner, subagentId, waitUntil)
-    } else if (current?.status === 'idle') {
-      // A message that arrived just as the answer was finishing is in the
-      // transcript but has not been answered. Start a run for it.
-      const pending = await db
-        .prepare(`SELECT 1 FROM subagent_queue WHERE owner_sub = ? AND subagent_id = ? LIMIT 1`)
-        .bind(owner, subagentId)
-        .first()
-      if (pending) {
-        await setStatus(db, owner, subagentId, 'running', { error: '' })
-        await setActivity(db, owner, subagentId, 'Thinking…')
-        scheduleRun(env, db, owner, subagentId, waitUntil)
-      }
     }
   }
 }
@@ -1226,14 +1298,8 @@ export async function runSubagentTool(ctx: ToolContext, name: string, input: unk
       }
       if (row.status === 'running') {
         if (!task) return { output: `"${row.title}" is already working. Use send_subagent_message to steer it.` }
-        const messageId = id()
-        await ctx.db.batch([
-          ctx.db.prepare(`INSERT INTO subagent_messages (id, owner_sub, subagent_id, role, content, meta, created_at) VALUES (?, ?, ?, 'user', ?, '', ?)`).bind(messageId, ctx.owner, subagentId, task, at),
-          ctx.db
-            .prepare(`INSERT INTO subagent_queue (id, owner_sub, subagent_id, message_id, content, mode, created_at) VALUES (?, ?, ?, ?, ?, 'steer', ?)`)
-            .bind(id(), ctx.owner, subagentId, messageId, task, at),
-        ])
-        return { output: `"${row.title}" is already working; the new task went in as a direction.` }
+        if ((await sendToHelper(ctx, subagentId, task, 'steer')) === 'sent') return { output: `"${row.title}" is already working; the new task went in as a direction.` }
+        return { output: `Resumed "${row.title}" with the new task: ${task}.` }
       }
       if (!task) {
         // What the file told it is no task here, so it needs one from this chat to go on with.
@@ -1243,15 +1309,7 @@ export async function runSubagentTool(ctx: ToolContext, name: string, input: unk
       }
       // A run needs something to answer. Resuming a finished session without a
       // new task continues its work; a stopped one picks up from its transcript.
-      await ctx.db
-        .prepare(`INSERT INTO subagent_messages (id, owner_sub, subagent_id, role, content, meta, created_at) VALUES (?, ?, ?, 'user', ?, '', ?)`)
-        .bind(id(), ctx.owner, subagentId, task || 'Continue from where you stopped and finish the task.', at)
-        .run()
-      await ctx.db
-        .prepare(`UPDATE subagents SET status = 'running', error = '', activity = 'Thinking…', updated_at = ? WHERE owner_sub = ? AND id = ?`)
-        .bind(at, ctx.owner, subagentId)
-        .run()
-      schedule(subagentId)
+      await sendToHelper(ctx, subagentId, task || 'Continue from where you stopped and finish the task.', 'steer')
       return { output: `Resumed "${row.title}"${task ? ` with the new task: ${task}` : ' from where it stopped'}.` }
     }
 

@@ -90,9 +90,9 @@ export function useTurns(): Turn[] {
   )
 }
 
-/** The turn of a chat: by its conversation, or by the new chat it was sent from while it has none. */
+/** The turn of a chat: by its conversation, or by the new chat it was sent from while it has none. A replaced reply can still be ending beside the new one, so the newest counts. */
 export const turnOf = (list: Turn[], conversationId: string | undefined, draftId = conversationId): Turn | undefined =>
-  list.find((turn) => (turn.conversationId ? turn.conversationId === conversationId : turn.draftId !== null && turn.draftId === draftId))
+  list.findLast((turn) => (turn.conversationId ? turn.conversationId === conversationId : turn.draftId !== null && turn.draftId === draftId))
 
 export type TurnResult = { conversationId: string; title: string; status: 'done' | 'error' }
 const finishedListeners = new Set<(result: TurnResult) => void>()
@@ -259,6 +259,8 @@ export async function startTurn(
   }
   // The chat's name when the reply began.
   let nameBefore: string | undefined
+  /** The chat, also once the turn is gone. */
+  let namedChat = request.conversationId ?? null
   let notified = false
   const notify = (status: TurnResult['status'], conversationId: string | null) => {
     if (notified || stopped || !conversationId || controller.signal.aborted) return
@@ -296,10 +298,12 @@ export async function startTurn(
   // A stretch of thinking ends when the model calls a tool or starts answering.
   let openThought: Extract<ActivityStep, { kind: 'thought' }> | null = null
   let thoughtCount = 0
+  // Every change makes a new step: earlier states of the turn, and rows that compare steps, keep the old one.
   const endThought = () => {
-    if (!openThought) return
-    openThought.ms = Date.now() - openThought.startedAt
+    const open = openThought
+    if (!open) return
     openThought = null
+    change((turn) => ({ activity: turn.activity.map((step) => (step === open ? { ...open, ms: Date.now() - open.startedAt } : step)) }))
   }
 
   const onEvent = (event: ChatEvent) => {
@@ -308,6 +312,7 @@ export async function startTurn(
       case 'start': {
         const isNew = !request.conversationId
         nameBefore = event.conversation.title
+        namedChat = event.conversation.id
         if (clientId) settle()
         if (event.startedAt && live) change(() => ({ startedAt: event.startedAt!, replacedIds: event.replacedIds ?? [] }))
         // Only the server knows what this reply replaces; the times here may come from another clock.
@@ -392,18 +397,14 @@ export async function startTurn(
       }
       case 'reasoning': {
         // `part` says which thought this is: a new one after each tool result.
+        if ((event.part ?? 0) !== thoughtCount - 1) endThought()
         change((turn) => {
-          const steps = [...turn.activity]
-          let thought = openThought
-          if (!thought || (event.part ?? 0) !== thoughtCount - 1) {
-            endThought()
-            thought = { kind: 'thought', text: '', startedAt: Date.now(), ms: 0 }
-            openThought = thought
-            thoughtCount++
-            steps.push(thought)
-          }
+          const before = openThought
+          if (!before) thoughtCount++
+          const thought = { ...(before ?? { kind: 'thought' as const, text: '', startedAt: Date.now(), ms: 0 }) }
           thought.text += event.text
-          return { activity: [...steps], status: 'streaming' }
+          openThought = thought
+          return { activity: before ? turn.activity.map((step) => (step === before ? thought : step)) : [...turn.activity, thought], status: 'streaming' }
         })
         break
       }
@@ -522,12 +523,14 @@ export async function startTurn(
     }
   }
 
+  const tellStopped = (conversationId: string | null) => {
+    if (!replaced.delete(key)) stoppedListeners.forEach((listener) => listener({ conversationId, draftId }))
+  }
   const ended = () => {
-    const wasReplaced = replaced.delete(key)
     const id = current()?.conversationId ?? null
     finish(partial(current() ?? null))
     if (id) void client.invalidateQueries({ queryKey: ['conversation', id] })
-    if (!wasReplaced) stoppedListeners.forEach((listener) => listener({ conversationId: id, draftId }))
+    tellStopped(id)
   }
 
   /** Sends the message, again if the connection is lost before the server has said a word. */
@@ -580,8 +583,13 @@ export async function startTurn(
       markShown(current()?.assistantMessageId)
       return ended()
     }
+    // Its last words came before the stop did, and closed the turn.
+    if (stopped) return tellStopped(namedChat)
     // The stream closed without `done` or `error`: treat whatever arrived as the reply.
-    if (current()?.status !== 'error') finish(partial(current() ?? null))
+    if (current()?.status !== 'error') {
+      markShown(current()?.assistantMessageId)
+      finish(partial(current() ?? null))
+    }
   } catch (error) {
     if (controller.signal.aborted) return ended()
     if (clientId) giveUpClientId(clientId)
@@ -645,6 +653,8 @@ export async function startTurn(
     notify('error', turn?.conversationId ?? null)
     if (error instanceof ApiError) throw error
     throw new ApiError(0, 'Could not reach the server.')
+  } finally {
+    replaced.delete(key)
   }
 }
 
@@ -756,8 +766,9 @@ export function watchReplies(client: QueryClient): () => void {
         // A chat unknown to the list may have been created by an agent.
         void client.invalidateQueries({ queryKey: ['conversations'] })
         for (const reply of ended) {
-          // A reply shown in this window has already put its answer in place.
-          if ([...turns.values()].some((turn) => turn.conversationId === reply.conversationId)) continue
+          // A reply shown in this window puts its answer in place itself. One that has not
+          // begun may be this very reply; a turn that failed or shows another one is not.
+          if ([...turns.values()].some((turn) => turn.conversationId === reply.conversationId && (turn.assistantMessageId ? turn.assistantMessageId === reply.replyId : turn.status !== 'error'))) continue
           void client.invalidateQueries({ queryKey: ['conversation', reply.conversationId] })
         }
       }

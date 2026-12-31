@@ -163,8 +163,8 @@ export async function* jsonEvents<T>(response: Response, signals: Signals): Asyn
       if (signals.client?.aborted) return
       signals.timeout.throwIfAborted()
       const part = await incoming.next()
-      if (!part) break
-      buffer += part.value
+      // The last event counts too when the blank line after it is missing.
+      buffer += part ? part.value : '\n\n'
       let end: number
       while ((end = buffer.indexOf('\n\n')) !== -1) {
         const event = buffer.slice(0, end)
@@ -179,11 +179,14 @@ export async function* jsonEvents<T>(response: Response, signals: Signals): Asyn
         try {
           parsed = JSON.parse(data)
         } catch {
+          // Cut off in the middle of an event: whoever reads knows whether the reply was over.
+          if (!part) return
           throw new AiError('malformed', 'The reply was interrupted.', 502)
         }
-        signals.arrived?.(part.at, part.late)
+        if (part) signals.arrived?.(part.at, part.late)
         yield parsed
       }
+      if (!part) return
     }
   } catch (error) {
     if (error instanceof AiError) throw error

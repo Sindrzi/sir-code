@@ -262,7 +262,7 @@ function SubagentSession({ id, onClose }: { id: string; onClose: () => void }) {
   useEffect(() => {
     const node = scroller.current
     if (node) node.scrollTop = node.scrollHeight
-  }, [detail?.messages.length, detail?.subagent.status, detail?.subagent.pendingApproval?.id])
+  }, [detail?.messages.at(-1)?.id, detail?.subagent.status, detail?.subagent.pendingApproval?.id])
 
   // When the approval card disappears its button takes the focus with it, so
   // bring focus back into the dialog instead of dropping it on the chat.
@@ -378,6 +378,7 @@ function SubagentSession({ id, onClose }: { id: string; onClose: () => void }) {
               )}
 
               <div className="mt-5 space-y-4">
+                {detail.older && <p className="text-center text-[11.5px] text-faint">Only the newest {detail.messages.length} messages are shown.</p>}
                 {detail.messages.map((message) =>
                   isNotice(message) ? (
                     <TaskNoticeCard key={message.id} message={message} className="" />
