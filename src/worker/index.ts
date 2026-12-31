@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 
 import { aiConfigured } from './ai'
-import { requireUser } from './auth'
+import { proofFor, requireUser } from './auth'
 import { reviveTasks } from './backgroundTasks'
 import { sweepOnce } from './chatFiles'
 import { requireDb } from './db'
@@ -45,7 +45,13 @@ app.get('/api/auth/status', (c) => {
   c.header('Cache-Control', 'private, no-store')
   return c.json({ mode: 'local', database: Boolean(c.env.DB), ai: aiConfigured(c.env) })
 })
-app.get('/api/health', (c) => c.json({ ok: true }))
+app.get('/api/health', async (c) => {
+  // The desktop app asks for a proof that this is its own server, not another one on the port.
+  const challenge = c.req.query('challenge') ?? ''
+  const key = c.env.SIRCODE_LOCAL_KEY
+  c.header('Cache-Control', 'private, no-store')
+  return c.json({ ok: true, ...(key && /^[0-9a-f]{64}$/.test(challenge) ? { proof: await proofFor(key, challenge) } : {}) })
+})
 
 const api = new Hono<AppContext>()
 api.use('*', requireUser, requireDb)

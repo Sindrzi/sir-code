@@ -38,10 +38,12 @@ import { createPathFinder, isNetwork } from './filePaths.mjs'
 import { chatPlace } from '../src/shared/chatPlace.ts'
 import { listView, officeView, readView, saveView } from './fileView.mjs'
 import { createOpener, fileMenu } from './openWith.mjs'
+import { portTaken, serverStarted, whoHas } from './ourServer.mjs'
 import { createWindowGate, pageMenu } from './pageMenu.mjs'
 import { createPageNotices } from './pageNotices.mjs'
 import { connectChatGpt, moveChatGptHint } from './chatgpt-auth.mjs'
-import { createWebGuard, PAGE_SCRIPT } from './webGuard.mjs'
+import { isFilePage, isSystemLink, pageAddress, watchGestures } from './webAddress.mjs'
+import { createWebGuard, PAGE_SCRIPT, windowMay } from './webGuard.mjs'
 import { keyEvent, webInput, within } from './webInput.mjs'
 import { mkdir, writeFile } from './checkpoints.mjs'
 import { APP_USER_MODEL_ID, chatInUrl, createNotifier, registerWithWindows } from './notifications.mjs'
@@ -91,6 +93,7 @@ let dev = null
 let server = null
 let workspace = process.env.SIRCODE_WORKSPACE || ''
 let mainWindow = null
+let quitting = false
 let searchApis = null
 let phone = null
 const runningServers = new Map()
@@ -261,12 +264,13 @@ const watchWeb = (contents) => {
   contents.on('render-process-gone', (_event, details) => record('error', `Renderer process gone: ${details?.reason ?? 'unknown'}`))
   const openTab = (url, private_) => sendToWindow('sircode:web-new-tab', { id, url, private: private_ })
   const gate = createWindowGate()
+  const clicked = watchGestures(contents)
   contents.on('context-menu', (_event, params) => {
     if (pages.hidden(id)) return
     const items = pageMenu(params, {
       openTab,
       load: (url) => void contents.loadURL(url).catch(() => {}),
-      external: (url) => void shell.openExternal(url),
+      external: openOutside,
       copy: (text) => clipboard.writeText(text),
       copyImage: () => contents.copyImageAt(params.x, params.y),
       download: (url) => contents.downloadURL(url),
@@ -283,15 +287,20 @@ const watchWeb = (contents) => {
   })
   try {
     contents.setWindowOpenHandler(({ url }) => {
-      const way = gate(url, pages.agents(id))
+      const way = gate(url, pages.agents(id), clicked())
       if (way === 'tab') openTab(url)
       else if (way === 'here') void contents.loadURL(url).catch(() => {})
-      else if (way === 'system') void shell.openExternal(url)
+      else if (way === 'system') openOutside(url)
       return { action: 'deny' }
     })
   } catch {
     /* the page may already be gone */
   }
+}
+
+/** A link for the person's own browser or mail program, and for no other. */
+const openOutside = (url) => {
+  if (isSystemLink(url)) void shell.openExternal(url).catch(() => {})
 }
 
 const webFor = (id) => {
@@ -441,20 +450,13 @@ function onPage(tool, { acts = false, restarts = false } = {}) {
     if (!contents) throw new Error('No browser page is open. Open one with web_open or web_navigate.')
     // Never the app itself, however the page got there.
     if (isOwnAddress(contents.getURL(), { look: true })) throw new Error(OWN_ADDRESS)
+    // The person may look at any file here; the agent has tools that ask first.
+    if (isFilePage(contents.getURL())) throw new Error('This page is a file of this computer that the person opened. Read it with read_file, or open another page with web_navigate.')
     await guard.start(contents, pages.hidden(contents.id))
     if (lost && acts) return `${lost} Nothing was done in it yet: look at the page, then call again.`
     const result = await tool(contents, ...args)
     return lost ? `${lost}\n${result}` : result
   }, { restarts })
-}
-
-/** A typed address or a bare host, as something the webview can load. */
-const normalizeAddress = (raw) => {
-  const url = String(raw ?? '').trim()
-  if (!url) throw new Error('A URL or address is required.')
-  if (/^[a-z][a-z0-9+.-]*:/i.test(url) && !/^[a-z]:\\/i.test(url)) return url
-  if (/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(url)) return `http://${url}`
-  return `https://${url}`
 }
 
 /** Until a page that was just made has loaded, or gave up. False when its server did not answer. */
@@ -706,7 +708,7 @@ const openWeb = async (address, chat) => {
 const SILENT = (address) => `${address} has not answered in 15 seconds, so nothing was opened yet. It is still being tried: web_info waits for it a while longer. Check that the server runs, or open something else.`
 
 async function webOpenTool(url, chat) {
-  const address = normalizeAddress(url)
+  const address = pageAddress(url)
   const { contents, answered } = await openWeb(address, chat)
   if (!answered) return SILENT(address)
   const title = contents.getTitle()
@@ -775,7 +777,7 @@ async function webBackTool(contents) {
 }
 
 async function webNavigateTool(url, chat) {
-  const address = normalizeAddress(url)
+  const address = pageAddress(url)
   const contents = pageOfChat(chat)
   if (!contents) return await webOpenTool(address, chat)
   await guard.start(contents, pages.hidden(contents.id))
@@ -1270,6 +1272,9 @@ async function webSearchTool(input) {
       backgroundThrottling: false,
     },
   })
+  // Nobody sees this window, so nobody can be asked.
+  window.webContents.session.setPermissionRequestHandler((_contents, _permission, answer) => answer(false))
+  window.webContents.session.setPermissionCheckHandler(() => false)
   try {
     window.webContents.setUserAgent(SEARCH_UA)
     await window.webContents.session.cookies
@@ -1336,10 +1341,11 @@ async function webSearchTool(input) {
   }
 }
 
+/** Whether a Sir Code answers there, also one too old to prove itself (ourServer.mjs). */
 async function reachable(url, timeout = 800) {
   try {
     const response = await fetch(url, { signal: AbortSignal.timeout(timeout) })
-    return response.ok
+    return response.ok && (await response.json()).ok === true
   } catch {
     return false
   }
@@ -1482,18 +1488,30 @@ updateCall('sircode:updates-download', () => updates.download())
 updateCall('sircode:updates-auto', (on) => updates.setAuto(on === true))
 updateCall('sircode:updates-install', () => updates.install())
 
-/** Vite plus the Worker, unless something already answers on the port. */
-async function startApp() {
+/** Whether our own server runs already. Fails when another program has the port, before anything sends the local key there. */
+async function serverRuns() {
+  // A server that has just been started may still be building.
+  const found = await whoHas(APP_PORT, await ensureLocalKey(), { timeout: 15_000 })
+  if (found === 'other' || (PACKED && found === 'ours')) throw portTaken(APP_PORT)
+  return found === 'ours'
+}
+
+/** Vite plus the Worker, unless our own already `runs`. */
+async function startApp(runs) {
   if (PACKED) {
     server = await startServer({ dist: path.join(projectRoot, 'dist'), stateFolder, port: APP_PORT, key: await ensureLocalKey(), envFolder: userData, log: (line) => console.log(line) })
+    // It may listen in one of the places of `localhost` while another program has the other.
+    if ((await whoHas(APP_PORT, await ensureLocalKey())) !== 'ours') throw portTaken(APP_PORT)
     return
   }
-  if (await reachable(APP_URL)) {
+  if (runs) {
     console.log(`[app] using the server already running at ${APP_URL}`)
     return
   }
   console.log('[app] starting the app server…')
-  const child = spawn('bun', ['run', 'dev'], {
+  // Before the start: what goes wrong with it is told at once, to whoever listens by then.
+  const key = await ensureLocalKey()
+  const child = spawn('bun', ['run', 'dev', '--strictPort'], {
     cwd: projectRoot,
     stdio: ['ignore', 'pipe', 'pipe'],
     shell: process.platform === 'win32',
@@ -1507,12 +1525,12 @@ async function startApp() {
   child.stdout.on('data', (chunk) => process.stdout.write(chunk))
   child.stderr.on('data', (chunk) => process.stderr.write(chunk))
   child.on('exit', (code) => console.log(`[app] server exited (${code})`))
-  for (let attempt = 0; attempt < 180; attempt++) {
-    if (await reachable(APP_URL)) return
-    await new Promise((resolve) => setTimeout(resolve, 500))
+  try {
+    await serverStarted(child, APP_PORT, key)
+  } catch (error) {
+    stopApp()
+    throw error
   }
-  killTree(child)
-  throw new Error('The app server did not start in 90 seconds.')
 }
 
 function stopApp() {
@@ -1541,14 +1559,13 @@ function createWindow() {
   mainWindow = window
   followWindow(window)
   // Dictation and voice mode use the microphone: only this app's own pages get
-  // it here. Every other permission stays as Electron decides by default.
+  // it here, and only they get what a page would otherwise ask the person for.
+  const isOwn = (from) => URL.canParse(from) && APP_ORIGINS.includes(new URL(from).origin)
+  window.webContents.session.setPermissionCheckHandler((_contents, permission, origin, details) => windowMay(permission, isOwn(origin), [details.mediaType]))
   window.webContents.session.setPermissionRequestHandler((contents, permission, callback, details) => {
-    if (permission !== 'media') return callback(true)
     const from = details.securityOrigin || details.requestingUrl || contents?.getURL() || ''
-    const own = APP_ORIGINS.some((address) => URL.canParse(from) && new URL(from).origin === address)
-    const audioOnly = !details.mediaTypes?.includes('video')
-    if (!own || !audioOnly) return callback(false)
-    if (process.platform !== 'darwin') return callback(true)
+    if (!windowMay(permission, isOwn(from), details.mediaTypes)) return callback(false)
+    if (permission !== 'media' || process.platform !== 'darwin') return callback(true)
     systemPreferences.askForMediaAccess('microphone').then(callback, () => callback(false))
   })
   // From its start, so what a page logs while it loads is there too.
@@ -1562,16 +1579,17 @@ function createWindow() {
   // The page itself does not always notice: it counts as visible while its browser pages are drawn.
   for (const event of ['minimize', 'hide']) window.on(event, () => sendToWindow('sircode:window-away', {}))
   window.loadURL(APP_URL)
-  // Links go to the user's browser, not into the app's window.
+  // Links go to the user's browser, not into the app's window. A preview in it
+  // can ask for one too, so it takes a click.
+  const clicked = watchGestures(window.webContents)
   window.webContents.setWindowOpenHandler(({ url }) => {
-    void shell.openExternal(url)
+    if (clicked()) openOutside(url)
     return { action: 'deny' }
   })
   window.webContents.on('will-navigate', (event, url) => {
-    if (!APP_ORIGINS.some((origin) => url.startsWith(origin))) {
-      event.preventDefault()
-      void shell.openExternal(url)
-    }
+    if (isOwn(url)) return
+    event.preventDefault()
+    if (clicked()) openOutside(url)
   })
   return window
 }
@@ -2258,8 +2276,9 @@ if (removal) {
       if (countChats(stateFolder) === null && !existsSync(path.join(stateFolder, 'version.json'))) await offerOldChats()
       await backupBefore({ stateFolder, version: VERSION })
     }
+    const runs = await serverRuns()
     await startService()
-    await startApp()
+    await startApp(runs)
     const window = createWindow()
     Menu.setApplicationMenu(menu(window))
     window.setTitle(`Sir Code — ${path.basename(workspace)}`)
@@ -2274,9 +2293,11 @@ if (removal) {
       if (!BrowserWindow.getAllWindows().length) createWindow()
     })
   }).catch((error) => {
+    // Ending its server is what quitting does.
+    if (quitting) return
     console.error(error)
-    // Without its own terminal an installed app would only vanish.
-    if (PACKED) dialog.showErrorBox('Sir Code could not start', `${error?.code === 'EADDRINUSE' || /address already in use/i.test(String(error?.message)) ? `Another program uses port ${APP_PORT}. Close it or restart the computer.` : (error?.message ?? error)}`)
+    // Without a window the app would only vanish.
+    dialog.showErrorBox('Sir Code could not start', `${error?.code === 'EADDRINUSE' || /address already in use/i.test(String(error?.message)) ? `Another program uses port ${APP_PORT}. Close it or restart the computer.` : (error?.message ?? error)}`)
     app.quit()
   })
 }
@@ -2284,6 +2305,7 @@ if (removal) {
 app.on('window-all-closed', () => app.quit())
 app.on('will-quit', () => globalShortcut.unregisterAll())
 app.on('before-quit', (event) => {
+  quitting = true
   // The database is closed before the program ends, or an installer finds it in use.
   if (server) {
     event.preventDefault()

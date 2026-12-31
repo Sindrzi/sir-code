@@ -24,6 +24,15 @@ const FREE = new Set(['clipboard-sanitized-write', 'storage-access', 'top-level-
 /** Fine for a page the person looks at. */
 const FREE_FOR_PERSON = new Set(['fullscreen', 'pointerLock', 'keyboardLock'])
 const NAMES = { media: 'to use the camera or microphone', geolocation: 'to know your location', notifications: 'to show notifications', 'clipboard-read': 'to read the clipboard', openExternal: 'to open another program' }
+/**
+ * The app's own window. Its pages use the microphone for dictation, but no
+ * camera. A preview shown in it is a page like any other, and has nobody who
+ * could be asked for it.
+ */
+export function windowMay(permission, own, kinds = []) {
+  if (!own) return FREE.has(permission) || FREE_FOR_PERSON.has(permission)
+  return permission !== 'media' || !kinds.includes('video')
+}
 /** What the person reads when they look at the page. */
 const TOLD = { alert: 'Message closed', confirm: 'Question refused', prompt: 'Question refused', print: 'Printing refused', download: 'Download refused', file: 'File choice refused', permission: 'Permission refused' }
 /**

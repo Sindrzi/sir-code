@@ -16,9 +16,10 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash, createHmac, randomBytes } from 'node:crypto'
-import { createReadStream, rmSync } from 'node:fs'
+import { createReadStream, createWriteStream, rmSync } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import path from 'node:path'
+import { pipeline } from 'node:stream/promises'
 
 import { diffLines } from '../src/shared/tools/edits.mjs'
 import { createCommandChanges } from './commandChanges.mjs'
@@ -179,6 +180,50 @@ export async function rename(from, to) {
     const moved = before.filter(([file]) => file === source || below(source, file))
     return [...moved.map(([file]) => [file, NONE]), ...moved.map(([file, state]) => [target + file.slice(source.length), state])]
   })
+}
+
+/** `rename` onto something that is there. That is put aside first and only deleted once the move has worked; answers where it is when it could not be deleted. */
+export async function replace(from, to) {
+  const aside = `${to}.old-${randomBytes(6).toString('hex')}`
+  const act = async () => {
+    await fs.rename(to, aside)
+    try {
+      await fs.rename(from, to)
+    } catch (error) {
+      await patiently(() => fs.rename(aside, to)).catch(() => {
+        throw Object.assign(error, { aside })
+      })
+      throw error
+    }
+    return fs.rm(aside, { recursive: true, force: true }).then(() => null, () => aside)
+  }
+  if (!current.getStore()) return act()
+  const [source, target] = [await canonical(from), await canonical(to)]
+  return change([source, target], act, (before) => {
+    const of = (top) => before.filter(([file]) => file === top || below(top, file))
+    const moved = of(source).map(([file, state]) => [target + file.slice(source.length), state])
+    const now = new Set(moved.map(([file]) => file))
+    return [...of(source).map(([file]) => [file, NONE]), ...of(target).filter(([file]) => !now.has(file)).map(([file]) => [file, NONE]), ...moved]
+  })
+}
+
+/** Writes what arrives in chunks. The file is only there, or replaced, once all of it has come; answers its size. */
+export async function saveStream(file, chunks) {
+  const target = await canonical(file, true)
+  // A rename would replace even a file that nobody may write to.
+  await fs.access(target, fs.constants.W_OK).catch((error) => {
+    if (!missing(error)) throw error
+  })
+  const draft = `${target}.${randomBytes(6).toString('hex')}.part`
+  try {
+    await pipeline(chunks, createWriteStream(draft, { flags: 'wx' }))
+    const known = await fs.stat(target).catch(() => null)
+    if (known) await fs.chmod(draft, known.mode & 0o777).catch(() => {})
+    await change([target], () => patiently(() => fs.rename(draft, target)))
+    return (await fs.stat(target)).size
+  } finally {
+    await fs.rm(draft, { force: true }).catch(() => {})
+  }
 }
 
 export async function cp(from, to, options) {

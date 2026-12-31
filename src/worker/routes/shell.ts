@@ -6,6 +6,7 @@ import { Hono } from 'hono'
 
 import { privateJson } from '../auth'
 import type { AppContext } from '../env'
+import { refusePhoneFolders } from '../phoneFolders'
 import { callService } from '../service'
 import { runTool } from '../tools'
 
@@ -36,6 +37,11 @@ shell.post('/', async (c) => {
   if (!folder && projectId) {
     const project = await db.prepare(`SELECT path FROM projects WHERE owner_sub = ? AND id = ?`).bind(owner, projectId).first<{ path: string }>()
     folder = text(project?.path)
+  }
+  // A chat has the folder it was given; any other must be one the computer knows.
+  if (startedBy && !text(input.conversationId)) {
+    const refused = await refusePhoneFolders(c.env, db, owner, [folder])
+    if (refused) return c.json(refused.body, refused.status)
   }
   const result = await runTool(c.env, 'run_command', { command, timeout_seconds: 120 }, folder || undefined, owner, { fullAccess: !folder, allowOutside: true, ...(startedBy ? { startedBy } : {}) })
   // A failed command is still an answer; only its text matters here.

@@ -14,7 +14,8 @@ const owned = new Set()
 /**
  * Adds an address of the app; the answer takes it back. `source` is a port, an
  * address, or a function that gives one. `pages` is how the path of what may be
- * looked at in a browser begins: previews of files and artifacts.
+ * looked at in a browser begins, or a function that knows such a path: previews
+ * of files and artifacts.
  */
 export function ownAddress(source, { pages } = {}) {
   const entry = { source, pages }
@@ -23,7 +24,7 @@ export function ownAddress(source, { pages } = {}) {
 }
 
 const portOf = (url) => Number(url.port || (/^(?:https|wss):$/.test(url.protocol) ? 443 : 80))
-/** The app's ports, each with how the path of its pages begins, if it has any. */
+/** The app's ports, each with the `pages` it has, if any. */
 function ownPorts() {
   const ports = new Map()
   for (const { source, pages } of owned) {
@@ -35,7 +36,7 @@ function ownPorts() {
 }
 const isPage = (url) => {
   const pages = ownPorts().get(portOf(url))
-  return pages !== undefined && url.protocol === 'http:' && url.pathname.startsWith(pages)
+  return pages !== undefined && url.protocol === 'http:' && (typeof pages === 'function' ? pages(url.pathname) : url.pathname.startsWith(pages))
 }
 
 /** Whether a host, as `new URL` writes it, is this computer. */

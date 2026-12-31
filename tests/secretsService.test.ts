@@ -18,6 +18,8 @@ const root = path.join(dir, 'repo')
 const home = path.join(dir, 'home')
 const logs: string[] = []
 const seen: string[] = []
+/** In the links of older messages: it leads to every file a preview may have. */
+const OLD_KEY = 'ab'.repeat(16)
 let url = ''
 let service: { port: number; close(): Promise<void> }
 let id = ''
@@ -43,7 +45,8 @@ const command = async (input: object, more: object = {}) => {
 
 beforeAll(async () => {
   mkdirSync(root, { recursive: true })
-  service = await startAgentService({ key: TEST_KEY, root, port: 0, home, dataFolder: path.join(dir, 'app'), stateFolder: path.join(dir, 'server/.wrangler'), host: { webOpen: async (address: string) => `opened ${address}`, webNavigate: async (address: string) => `opened ${address}`, preview() {} }, log: (line: string) => logs.push(line) })
+  writeFileSync(path.join(dir, 'old-preview-key'), OLD_KEY)
+  service = await startAgentService({ key: TEST_KEY, root, port: 0, previewTokenFile: path.join(dir, 'old-preview-key'), home, dataFolder: path.join(dir, 'app'), stateFolder: path.join(dir, 'server/.wrangler'), host: { webOpen: async (address: string) => `opened ${address}`, webNavigate: async (address: string) => `opened ${address}`, preview() {} }, log: (line: string) => logs.push(line) })
   url = `http://127.0.0.1:${service.port}`
   const { item } = await post('/secrets/add', { item: { scope: 'project', scopeId: 'p1', name: 'DEMO_API_KEY', kind: 'bearer', host: 'api.example.com', value: CANARY, pin: '2468' } })
   id = item.id
@@ -472,7 +475,7 @@ test('the agent can open a preview of its work, but no private file and nothing 
   await new Promise((resolve) => near.once('listening', resolve))
   const dev = `localhost:${(near.address() as { port: number }).port}/shop`
   const private_ = path.join(home, '.sircode')
-  const token = site.slice(0, site.indexOf(root))
+  const token = `${url}/preview/${OLD_KEY}/`
   const answers: [string, string][] = [
     [site, 'opened'], [report, 'opened'], [site.replace('127.0.0.1', 'localhost'), 'opened'], [site.replace('http://', ''), 'opened'], [`${site}?x=1#top`, 'opened'], [dev, 'opened'], [`http://${dev}`, 'opened'],
     [`${token}${private_}/secrets.json`, 'private'], [`${token}${private_}/secrets-key`, 'private'], [`${token}${root}/%2e%2e%2f/../.sircode/secrets-key`, 'private|own address'],

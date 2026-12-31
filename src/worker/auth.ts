@@ -34,6 +34,14 @@ function sameKey(given: string, key: string): boolean {
   return difference === 0
 }
 
+/** Shows that this server knows the local key; electron/ourServer.mjs checks it. */
+export async function proofFor(key: string, challenge: string): Promise<string> {
+  const bytes = new TextEncoder()
+  const secret = await crypto.subtle.importKey('raw', bytes.encode(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+  const signed = await crypto.subtle.sign('HMAC', secret, bytes.encode(`sircode-app:${challenge}`))
+  return [...new Uint8Array(signed)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
+}
+
 /**
  * Lets in only Sir Code itself: a caller with the local key, or this Worker
  * waking a chat. Mutations must also come from the app's own page.
