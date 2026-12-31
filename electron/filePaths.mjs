@@ -7,6 +7,7 @@ import { readdir, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
+import { chatOfFile } from '../src/shared/chatPlace.ts'
 import { trimmed } from '../src/shared/pathText.ts'
 
 const SKIPPED = new Set(['node_modules', '.git', '.venv', 'venv', '__pycache__', '.cache'])
@@ -83,12 +84,17 @@ export function createPathFinder({ root, home = os.homedir(), platform = process
     indexes.set(folder, { at: now(), names })
     return names
   }
-  const below = async (text, folders) => {
+  const below = async (text, folders, chat) => {
     const parts = text.split(/[\\/]+/).filter((part) => part && part !== '.')
     if (!parts.length || parts.includes('..') || path.isAbsolute(text) || /^(?:[a-z]:|~)/i.test(text)) return []
     const tail = same(`/${parts.join('/')}`)
     for (const folder of folders) {
-      const hits = ((await indexOf(folder)).get(same(parts.at(-1))) ?? []).filter((each) => same(each.path.replace(/\\/g, '/')).endsWith(tail))
+      const hits = ((await indexOf(folder)).get(same(parts.at(-1))) ?? []).filter((each) => {
+        if (!same(each.path.replace(/\\/g, '/')).endsWith(tail)) return false
+        // Two chats can both have an image.png: a name alone means the one of this chat.
+        const owner = chatOfFile(path.relative(folder, each.path))
+        return !owner || !chat || owner === chat.toLowerCase()
+      })
       if (hits.length) return hits.slice(0, MOST_MATCHES)
     }
     return []
@@ -96,7 +102,7 @@ export function createPathFinder({ root, home = os.homedir(), platform = process
   const foldersFor = (base) => [...new Set([...(typeof base === 'string' && base.trim() ? [path.resolve(base.trim())] : []), root])]
 
   /** What a path names: one match, several when only a name was given, or none. */
-  const resolve = async (text, base) => {
+  const resolve = async (text, base, chat = '') => {
     const folders = foldersFor(base)
     const forms = readings(text)
     for (const { text: form, line } of forms) {
@@ -106,14 +112,14 @@ export function createPathFinder({ root, home = os.homedir(), platform = process
       }
     }
     for (const { text: form, line } of forms) {
-      const matches = await below(form, folders)
+      const matches = await below(form, folders, chat)
       if (matches.length) return { matches, line }
     }
     return { matches: [] }
   }
 
   /** How much of a text is the path it starts with. Asked for each path that is drawn, so it never leaves this computer. */
-  const find = async (run, base) => {
+  const find = async (run, base, chat = '') => {
     const text = String(run ?? '').slice(0, 1_000)
     if (isNetwork(text)) return null
     const ends = [text.length, ...[...text.matchAll(/\s+/g)].map((gap) => gap.index).reverse()].slice(0, 40)
@@ -121,7 +127,7 @@ export function createPathFinder({ root, home = os.homedir(), platform = process
       const whole = text.slice(0, end).trimEnd()
       for (const part of new Set([trimmed(whole), whole])) {
         if (!part) continue
-        const { matches } = await resolve(part, base)
+        const { matches } = await resolve(part, base, chat)
         if (matches.length) return { length: part.length, dir: matches.every((each) => each.dir) }
       }
     }

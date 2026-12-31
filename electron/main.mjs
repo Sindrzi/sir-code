@@ -35,6 +35,7 @@ import { attachPaths, copyIntoWorkspace } from './attachments.mjs'
 import { createChatPages } from './chatPages.mjs'
 import { fileKind } from '../src/shared/fileKinds.ts'
 import { createPathFinder, isNetwork } from './filePaths.mjs'
+import { chatPlace } from '../src/shared/chatPlace.ts'
 import { listView, officeView, readView, saveView } from './fileView.mjs'
 import { createOpener, fileMenu } from './openWith.mjs'
 import { createWindowGate, pageMenu } from './pageMenu.mjs'
@@ -1133,7 +1134,8 @@ async function webScreenshotTool(contents, input, chat) {
   const { width, height } = image.getSize()
   if (!width || !height) throw new Error('The page could not be captured.')
   const requested = typeof input.path === 'string' && input.path.trim() ? input.path.trim() : ''
-  const relative = requested || `.sircode/screenshots/page-${new Date().toISOString().replace(/[:.]/g, '-')}.png`
+  const place = chatPlace(chat)
+  const relative = requested || `${place ?? '.sircode'}/screenshots/page-${new Date().toISOString().replace(/[:.]/g, '-')}.png`
   const unclear = whichHome(workspace, relative, app.getPath('home'))
   if (unclear) throw new Error(unclear)
   const target = fullPath(workspace, relative, app.getPath('home'))
@@ -1143,7 +1145,8 @@ async function webScreenshotTool(contents, input, chat) {
   await mkdir(path.dirname(target), { recursive: true })
   await writeFile(target, image.toPNG())
   host.preview(target, chat)
-  return `Saved ${shownPath(rel.split(path.sep).join('/'))} (${width}×${height}) and showed it in the sidebar preview.`
+  // Whole, because the chat may work in another folder.
+  return `Saved ${requested ? shownPath(rel.split(path.sep).join('/')) : target.split(path.sep).join('/')} (${width}×${height}) and showed it in the sidebar preview.`
 }
 
 async function webForwardTool(contents) {
@@ -1482,17 +1485,17 @@ function menu(window) {
 
 // Files the composer asks for: the system picker, then either their text for
 // the message or a copy inside the workspace.
-ipcMain.handle('sircode:attach', async (event, kind) => {
+ipcMain.handle('sircode:attach', async (event, kind, chat) => {
   const parent = BrowserWindow.fromWebContents(event.sender) ?? mainWindow
   const picked = await dialog.showOpenDialog(parent, {
     title: kind === 'folder' ? 'Add a folder to the workspace' : 'Add files',
     properties: kind === 'folder' ? ['openDirectory'] : ['openFile', 'multiSelections'],
   })
   if (picked.canceled || !picked.filePaths.length) return []
-  return await attachPaths({ root: workspace, paths: picked.filePaths })
+  return await attachPaths({ root: workspace, paths: picked.filePaths, chat })
 })
 
-ipcMain.handle('sircode:copy', async (_event, paths) => copyIntoWorkspace({ root: workspace, paths: Array.isArray(paths) ? paths : [] }))
+ipcMain.handle('sircode:copy', async (_event, paths, chat) => copyIntoWorkspace({ root: workspace, paths: Array.isArray(paths) ? paths : [], chat }))
 
 ipcMain.handle('sircode:workspace', () => workspace)
 
@@ -1546,16 +1549,18 @@ const opener = createOpener({
   panel: (file, folder, line) => sendToWindow('sircode:preview', { path: file, folder, ...(line ? { line } : {}) }),
   failed: (message) => sendToWindow('sircode:files-problem', { message }),
 })
+/** The chat a path stands in, '' when the page names none. */
+const idOf = (chat) => (typeof chat === 'string' ? chat : '')
 const NOT_THERE = 'There is no such file or folder.'
 /** When only a name was written and several files have it, the person picks one. */
 const pickMatch = (matches, items) =>
   Menu.buildFromTemplate(matches.map((match) => ({ label: match.path.replace(/&/g, '&&'), ...items(match) }))).popup({ window: mainWindow ?? undefined })
 
-ipcMain.handle('sircode:files-find', (_event, text, base) => pathFinder().find(text, base))
+ipcMain.handle('sircode:files-find', (_event, text, base, chat) => pathFinder().find(text, base, idOf(chat)))
 /** The file a reply shows with @path. Asked for each one that is drawn, so never for a file on another computer. */
-ipcMain.handle('sircode:files-embed', async (_event, text, base) => {
+ipcMain.handle('sircode:files-embed', async (_event, text, base, chat) => {
   if (isNetwork(String(text))) return null
-  const { matches } = await pathFinder().resolve(text, base)
+  const { matches } = await pathFinder().resolve(text, base, idOf(chat))
   const [match] = matches
   if (matches.length !== 1 || match.dir) return null
   const info = await stat(match.path)
@@ -1578,15 +1583,15 @@ ipcMain.handle('sircode:files-embed', async (_event, text, base) => {
   }
   return { path: match.path, size: info.size, kind, url: url && `${url}?v=${Math.round(info.mtimeMs)}`, plan }
 })
-ipcMain.handle('sircode:files-open', async (_event, text, base) => {
-  const { matches, line } = await pathFinder().resolve(text, base)
+ipcMain.handle('sircode:files-open', async (_event, text, base, chat) => {
+  const { matches, line } = await pathFinder().resolve(text, base, idOf(chat))
   if (!matches.length) return { ok: false, error: NOT_THERE }
   if (matches.length > 1) pickMatch(matches, (match) => ({ click: () => opener.act.panel(match.path, match.dir, line) }))
   else opener.act.panel(matches[0].path, matches[0].dir, line)
   return { ok: true }
 })
-ipcMain.handle('sircode:files-menu', async (_event, text, base) => {
-  const [{ matches, line }, apps] = await Promise.all([pathFinder().resolve(text, base), opener.apps()])
+ipcMain.handle('sircode:files-menu', async (_event, text, base, chat) => {
+  const [{ matches, line }, apps] = await Promise.all([pathFinder().resolve(text, base, idOf(chat)), opener.apps()])
   if (!matches.length) return { ok: false, error: NOT_THERE }
   const menuOf = (match) => fileMenu({ ...match, line, apps }, opener.act)
   if (matches.length > 1) pickMatch(matches, (match) => ({ submenu: menuOf(match) }))
@@ -1637,13 +1642,13 @@ ipcMain.handle('sircode:files-menu', async (_event, text, base) => {
   })
   // A linked server entry can be started from the play button beside it.
   // Asked for each link that is drawn, so not for a file on another computer.
-  const planOf = async (file, base) => {
-    const { matches } = isNetwork(String(file)) ? { matches: [] } : await pathFinder().resolve(file, base)
+  const planOf = async (file, base, chat) => {
+    const { matches } = isNetwork(String(file)) ? { matches: [] } : await pathFinder().resolve(file, base, idOf(chat))
     return matches.length === 1 ? ((await service?.serverPlan?.(matches[0].path)) ?? null) : null
   }
-  ipcMain.handle('sircode:files-server', async (_event, file, base) => {
+  ipcMain.handle('sircode:files-server', async (_event, file, base, chat) => {
     try {
-      return await planOf(file, base)
+      return await planOf(file, base, chat)
     } catch {
       return null
     }

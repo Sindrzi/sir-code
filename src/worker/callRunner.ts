@@ -158,7 +158,7 @@ async function runCommandCall(host: CallHost, rawInput: unknown, { input, timeou
   const commands = commandsOf(input)
   const { target, folder } = host
   const { env } = target
-  const begin = (allowOutside: AllowOutside) => startCommand(env, input, folder ?? undefined, { timeoutMs, keep: background, allowOutside, full: outputFile !== null, ...(host.secretUse ? { secretUse: host.secretUse } : {}), ...(host.checkpoint ? { checkpoint: host.checkpoint, reads: commands.every(commandReads) } : {}) })
+  const begin = (allowOutside: AllowOutside) => startCommand(env, input, folder ?? undefined, { chat: target.conversationId, timeoutMs, keep: background, allowOutside, full: outputFile !== null, ...(host.secretUse ? { secretUse: host.secretUse } : {}), ...(host.checkpoint ? { checkpoint: host.checkpoint, reads: commands.every(commandReads) } : {}) })
   let allow: AllowOutside = (!folder || host.auto) && 'auto'
   let command = await begin(allow)
   while ('outside' in command) {

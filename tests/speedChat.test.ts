@@ -84,7 +84,7 @@ test('a reply carries its speed, also when read again, copied, and it goes with 
 
   const [read] = await messagesOf(message.conversationId)
   expect(read!.speed).toEqual(message.speed!)
-  const copy = await duplicateConversation(db, 'me', message.conversationId)
+  const copy = await duplicateConversation({} as never, db, 'me', message.conversationId)
   expect((await messagesOf(copy!.id))[0]!.speed).toEqual(message.speed!)
 
   await deleteConversation({ ...server.env, DB: db } as Env, db, 'me', message.conversationId)

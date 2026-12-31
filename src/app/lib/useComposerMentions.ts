@@ -28,7 +28,7 @@ import { flatMentions } from '../components/MentionMenu'
 import { api, ApiError } from './api'
 import { placeParams, type MentionPlace, type PreviewItem } from './attachmentPreview'
 import { attachmentText, desktop, type Attachment } from './desktop'
-import { inWords, replaceInWords } from './returnedWords'
+import { changeWords, inWords, replaceInWords, wordsFor } from './returnedWords'
 
 /** What a model can be shown directly; anything else is a file to read. */
 const PICTURE = /^image\/(?:png|jpe?g|gif|webp)$/
@@ -74,6 +74,7 @@ const dataUrlOf = (blob: Blob) =>
   })
 
 export function useComposerMentions({
+  chat,
   full,
   setFull,
   input,
@@ -81,6 +82,8 @@ export function useComposerMentions({
   disabled,
   onError,
 }: {
+  /** The chat whose message box this is now, by the id it began with. */
+  chat: string
   full: string
   setFull: (value: string) => void
   input: RefObject<HTMLTextAreaElement | null>
@@ -95,6 +98,8 @@ export function useComposerMentions({
     return parseMentions(full)
   }, [full])
   const value = useMemo(() => compactMentions(full), [full])
+  const chatRef = useRef(chat)
+  chatRef.current = chat
   const fullRef = useRef(full)
   fullRef.current = full
   const setFullRef = useRef(setFull)
@@ -162,6 +167,7 @@ export function useComposerMentions({
         }
         const params = placeParams(place)
         params.set('name', label)
+        params.set('chat', place.conversationId ?? chat)
         const saved = await api<{ path: string; bytes: number; mediaType: string; url: string }>(`/mentions/upload?${params}`, { method: 'POST', body })
         settle(label, local, saved.path)
         update({ ref: saved.path, path: saved.path, mediaType: saved.mediaType, url: saved.url, downloadUrl: `${saved.url}?download=1` })
@@ -177,25 +183,35 @@ export function useComposerMentions({
         onError(`${label}: ${error instanceof Error ? error.message : 'could not be added.'}`)
       }
     },
-    [onError, place, settle],
+    [chat, onError, place, settle],
   )
 
   /** Attaches files and writes their mentions at the caret. */
   const attach = useCallback(
     (added: Added[]) => {
       const el = input.current
-      if (!added.length || !el) return
-      const taken = new Set([...given.current, ...parseMentions(fullRef.current).map((mention) => mention.label)])
+      if (!added.length) return
+      // Reading a file takes a moment, and another chat may be open by now: these belong to the one they were given to.
+      const away = chatRef.current !== chat || !el
+      const taken = new Set([...(away ? [] : given.current), ...parseMentions(away ? wordsFor(chat) : fullRef.current).map((mention) => mention.label)])
       const fresh = added.map((entry): { file: ComposerFile; entry: Added } => {
         const label = uniqueLabel(entry.attachment.name, taken)
         taken.add(label)
-        given.current.add(label)
         const ref = `local-${Math.random().toString(36).slice(2, 10)}`
-        known.current.set(label, mentionToken({ kind: 'attachment', ref, label }))
+        if (!away) {
+          given.current.add(label)
+          known.current.set(label, mentionToken({ kind: 'attachment', ref, label }))
+        }
         const url = entry.attachment.dataUrl ?? (entry.body ? URL.createObjectURL(entry.body) : undefined)
         return { entry, file: { ...entry.attachment, label, ref, saving: true, url } }
       })
       change((all) => [...all, ...fresh.map(({ file }) => file)])
+      if (away) {
+        const tokens = fresh.map(({ file }) => mentionToken({ kind: 'attachment', ref: file.ref, label: file.label })).join(' ')
+        changeWords(chat, (current) => `${current}${/(?:^|\s)$/.test(current) ? '' : ' '}${tokens} `)
+        for (const { file, entry } of fresh) void keep(file.label, file.ref, entry)
+        return
+      }
       const start = el.selectionStart
       const before = el.value.slice(0, start)
       const after = el.value.slice(el.selectionEnd)
@@ -203,7 +219,7 @@ export function useComposerMentions({
       type(start, el.selectionEnd, text)
       for (const { file, entry } of fresh) void keep(file.label, file.ref, entry)
     },
-    [input, keep, type],
+    [chat, input, keep, type],
   )
 
   const addAttachments = useCallback(

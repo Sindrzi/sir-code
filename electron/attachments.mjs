@@ -3,12 +3,14 @@
 // A small text file is handed over inline: its text becomes part of the
 // message. An image travels as a data URL, so a model that can see pictures is
 // shown it. Anything else — a big file, another binary, a whole folder — is
-// copied into the workspace under `attachments/`, and the message says where,
+// copied into the chat's own folder in the workspace, and the message says where,
 // so the model reads it with its file tools. Copies are confined to the
 // workspace folder, like every other tool.
 
 import { copyFile, mkdir, readFile, readdir, stat } from 'node:fs/promises'
 import path from 'node:path'
+
+import { chatPlace } from '../src/shared/chatPlace.ts'
 
 /** Bigger than this, or not text, and it goes to the workspace instead. */
 const INLINE_MAX = 4000
@@ -34,9 +36,9 @@ async function textOf(file, info) {
   return broken > text.length * 0.02 ? null : text
 }
 
-/** A path inside `attachments/` that does not exist yet. */
-async function freePath(root, name, extension = '') {
-  const dir = path.join(root, 'attachments')
+/** A path among the chat's attachments that does not exist yet. */
+async function freePath(root, place, name, extension = '') {
+  const dir = path.join(root, place, 'attachments')
   await mkdir(dir, { recursive: true })
   const base = name.replace(/[<>:"/\\|?*]/g, '_').trim() || 'file'
   let candidate = path.join(dir, `${base}${extension}`)
@@ -50,9 +52,9 @@ async function freePath(root, name, extension = '') {
   }
 }
 
-async function copyOne(root, file, info) {
+async function copyOne(root, place, file, info) {
   const extension = info.isDirectory() ? '' : path.extname(file)
-  const target = await freePath(root, path.basename(file, extension), extension)
+  const target = await freePath(root, place, path.basename(file, extension), extension)
   if (info.isDirectory()) return copyFolder(root, file, target)
   await copyFile(file, target)
   return {
@@ -64,8 +66,7 @@ async function copyOne(root, file, info) {
   }
 }
 
-async function copyFolder(root, folder, target = null) {
-  const destination = target ?? (await freePath(root, path.basename(folder)))
+async function copyFolder(root, folder, destination) {
   let files = 0
   let bytes = 0
   let skipped = 0
@@ -113,13 +114,14 @@ async function copyFolder(root, folder, target = null) {
 }
 
 /** What the composer shows for a set of files the user picked. */
-export async function attachPaths({ root, paths }) {
+export async function attachPaths({ root, paths, chat = '' }) {
+  const place = chatPlace(chat) ?? ''
   const attached = []
   for (const item of paths) {
     const info = await stat(item).catch(() => null)
     if (!info) continue
     if (info.isDirectory()) {
-      attached.push(await copyOne(root, item, info))
+      attached.push(await copyOne(root, place, item, info))
       continue
     }
     const mediaType = IMAGE_TYPES[path.extname(item).toLowerCase()]
@@ -138,19 +140,20 @@ export async function attachPaths({ root, paths }) {
     if (text !== null) {
       attached.push({ kind: 'inline', name: path.basename(item), size: info.size, content: text, path: item })
     } else {
-      attached.push(await copyOne(root, item, info))
+      attached.push(await copyOne(root, place, item, info))
     }
   }
   return attached
 }
 
 /** Moves files that arrived inline over to the workspace, when a message would get too long. */
-export async function copyIntoWorkspace({ root, paths }) {
+export async function copyIntoWorkspace({ root, paths, chat = '' }) {
+  const place = chatPlace(chat) ?? ''
   const copied = []
   for (const item of paths) {
     const info = await stat(item).catch(() => null)
     if (!info) continue
-    copied.push(await copyOne(root, item, info))
+    copied.push(await copyOne(root, place, item, info))
   }
   return copied
 }

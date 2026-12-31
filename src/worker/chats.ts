@@ -326,7 +326,7 @@ async function duplicateChat(ctx: ChatToolContext, input: unknown): Promise<Tool
   const value = args(input)
   const conversationId = text(value.id, 100)
   if (!conversationId) return { error: 'Give the id of the chat to duplicate, from list_chats.' }
-  const copy = await duplicateConversation(ctx.db, ctx.owner, conversationId)
+  const copy = await duplicateConversation(ctx.env, ctx.db, ctx.owner, conversationId)
   if (copy && ctx.scheduleId) await ctx.db.prepare(`UPDATE conversations SET schedule_id = ? WHERE owner_sub = ? AND id = ?`).bind(ctx.scheduleId, ctx.owner, copy.id).run()
   if (!copy) return { error: 'That chat does not exist in this account.' }
   return {

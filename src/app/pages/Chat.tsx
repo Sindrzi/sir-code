@@ -12,7 +12,7 @@ import { ApprovalCard } from '../components/ApprovalCard'
 import { ChatUsage } from '../components/ChatUsage'
 import { AttachmentPreview } from '../components/AttachmentPreview'
 import { Composer } from '../components/Composer'
-import { FileBase } from '../components/FileLink'
+import { FileBase, FileChat } from '../components/FileLink'
 import { AssistantMessage, UserMessage } from '../components/Message'
 import { MessageQueue } from '../components/MessageQueue'
 import { PlanCard } from '../components/PlanCard'
@@ -1456,7 +1456,11 @@ export function Chat() {
     </div>
   )
   // Paths in the messages are read from the folder the chat works in.
-  return <FileBase.Provider value={workdir ?? project?.path ?? null}>{screen}</FileBase.Provider>
+  return (
+    <FileBase.Provider value={workdir ?? project?.path ?? null}>
+      <FileChat.Provider value={id ?? chat}>{screen}</FileChat.Provider>
+    </FileBase.Provider>
+  )
 }
 
 /** The chat's name and place in the phone's bar; a tap offers its project and what can be done about the folder. */

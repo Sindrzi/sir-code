@@ -120,7 +120,7 @@ conversations.get('/:id/usage', async (c) => {
 })
 
 conversations.post('/:id/duplicate', async (c) => {
-  const conversation = await duplicateConversation(c.get('db'), c.get('user').sub, c.req.param('id'))
+  const conversation = await duplicateConversation(c.env, c.get('db'), c.get('user').sub, c.req.param('id'))
   if (!conversation) return c.json({ error: 'Not found.' }, 404)
   return privateJson(c, { conversation })
 })

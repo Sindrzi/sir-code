@@ -180,7 +180,7 @@ export function Composer({
   const [attaching, setAttaching] = useState(false)
   const place = useMemo(() => ({ conversationId, workdir, projectId }), [conversationId, workdir, projectId])
   // `value` is the text as shown, with @[names]; `full` is what gets sent.
-  const mentions = useComposerMentions({ full, setFull, input: ref, place, disabled, onError: setError })
+  const mentions = useComposerMentions({ chat: draftOf, full, setFull, input: ref, place, disabled, onError: setError })
   const { value, onChange, files, addAttachments } = mentions
   const mode = composerMode(value)
   const dictations = useDictations(draftOf)
@@ -304,7 +304,7 @@ export function Composer({
     }
     setAttaching(true)
     try {
-      addAttachments(await bridge.attach(kind))
+      addAttachments(await bridge.attach(kind, place.conversationId ?? draftOf))
     } catch {
       setError('That selection could not be read.')
     } finally {

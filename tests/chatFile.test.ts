@@ -374,13 +374,27 @@ describe('an imported chat', () => {
     expect([shown.status, shown.headers.get('content-type'), shown.headers.get('x-content-type-options')]).toEqual([200, 'image/png', 'nosniff'])
     expect(Buffer.from(await shown.arrayBuffer()).toString('base64')).toBe(PNG)
     expect((await request(`/${conversation.id}/pictures/${pictures.results[0]!.picture_id}`, { headers: { 'x-user': 'other' } })).status).toBe(404)
-    const copy = (await duplicateConversation(db, 'me', conversation.id))!
+    const copy = (await duplicateConversation({} as never, db, 'me', conversation.id))!
     await deleteConversation(env, db, 'me', conversation.id)
     const copied = readChatFile(await exported(copy.id))
     expect(copied.messages[0]!.pictures?.[0]?.dataUrl).toBe(picture)
     expect(await repliesToday(db, 'me')).toBe(0)
     await deleteConversation(env, db, 'me', copy.id)
     expect(await count()).toEqual(before)
+  })
+
+  test('a copy names its own files, and a deleted chat takes its files along', async () => {
+    const { db } = await world()
+    const old = '11111111-1111-4111-8111-111111111111'
+    const asked: [string, unknown][] = []
+    const env = { DB: db, SERVICE: async (path: string, { json }: { json?: unknown }) => (asked.push([path, json]), Response.json({ copied: true, ok: true })) } as unknown as Parameters<typeof duplicateConversation>[0]
+    await db.prepare(`INSERT INTO conversations (id, owner_sub, title, model, created_at, updated_at) VALUES (?, 'me', 'Hat', 'm', 1, 1)`).bind(old).run()
+    await db.prepare(`INSERT INTO messages (id, owner_sub, conversation_id, role, content, created_at) VALUES ('hat-1', 'me', ?, 'user', ?, 2)`).bind(old, `see @[hat.png](attachment:/w/chats/${old}/attachments/hat.png)`).run()
+    const copy = (await duplicateConversation(env, db, 'me', old))!
+    const row = await db.prepare(`SELECT content FROM messages WHERE conversation_id = ?`).bind(copy.id).first<{ content: string }>()
+    expect(row!.content).toBe(`see @[hat.png](attachment:/w/chats/${copy.id}/attachments/hat.png)`)
+    await deleteConversation(env, db, 'me', old)
+    expect(asked.filter(([path]) => path.startsWith('/chats/'))).toEqual([['/chats/copy', { from: old, to: copy.id }], ['/chats/forget', { chats: [old] }]])
   })
 })
 

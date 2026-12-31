@@ -21,6 +21,7 @@ import { listedModels, refreshModels } from '../modelList'
 import { CATEGORIES, toolsIn } from '../toolCatalog'
 import { normalizePinned } from '../toolState'
 import { now, repliesToday, utcDay } from '../db'
+import { forgetChatFiles } from '../chatFolders'
 import { dropTasks } from '../backgroundTasks'
 import type { AppContext } from '../env'
 import { dropGoals } from '../goals'
@@ -216,6 +217,7 @@ account.delete('/account/conversations', async (c) => {
   abortAllSubagents()
   await Promise.all(replies.running().map((reply) => stopAndWait(reply.conversationId)))
   await dropTasks(c.env, db, owner, null)
+  const chats = await db.prepare(`SELECT id FROM conversations WHERE owner_sub = ?`).bind(owner).all<{ id: string }>()
   await db.batch([
     db.prepare(`DELETE FROM subagent_queue WHERE owner_sub = ?`).bind(owner),
     db.prepare(`DELETE FROM subagent_approvals WHERE owner_sub = ?`).bind(owner),
@@ -235,5 +237,6 @@ account.delete('/account/conversations', async (c) => {
     db.prepare(`DELETE FROM conversations WHERE owner_sub = ?`).bind(owner),
   ])
   await dropSecrets(c.env, 'chat')
+  await forgetChatFiles(c.env, chats.results.map((chat) => chat.id))
   return privateJson(c, { ok: true })
 })

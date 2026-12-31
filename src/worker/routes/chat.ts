@@ -48,7 +48,7 @@ import { opened, pause, replies, stopAndWait, type ReplyEntry } from '../replyRe
 import { isInternal } from '../wake'
 import { runHistoryTool } from '../history'
 import { loadFacts, loadNotes, runMemoryTool } from '../memory'
-import { imageParts } from '../mentions'
+import { imageParts, toolImageParts } from '../mentions'
 import { expandMentions } from '../mentionSources'
 import { runChatTool } from '../chats'
 import { runChatSearchTool } from '../chatSearch'
@@ -638,6 +638,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
     notes,
     maxSubagentDepth,
     maxActiveSubagents,
+    chat: conversation.id,
     workdir: chatFolder ? { path: chatFolder, source: folderSource } : null,
     think,
     catalog: catalogPrompt(toolState.order, { mcp: mcp.categories }),
@@ -1770,17 +1771,14 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
           if (call.name !== asked.name) await saveToolState(afterCall(toolState, call.name, mcp.categories))
           // Pictures made by a tool cannot ride in a tool message, so they are
           // added once after every tool result in this round has been recorded.
-          if (outcome.images?.length && modelInfo?.images !== false) roundImages.push(...outcome.images)
+          if (outcome.images?.length && modelInfo?.images !== false) roundImages.push(...outcome.images.map((image) => ({ ...image, from: call.name })))
         }
         const ended = unusable(calls)
         if (ended) throw ended
         if (roundImages.length) {
           messages.push({
             role: 'user',
-            content: [
-              { type: 'text', text: 'These pictures are the result of the tool calls above, not a new request. Inspect them and continue the task.' },
-              ...roundImages.map((image) => ({ type: 'image_url' as const, image_url: { url: image.dataUrl } })),
-            ],
+            content: toolImageParts(roundImages),
           })
         }
       }

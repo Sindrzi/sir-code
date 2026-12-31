@@ -65,6 +65,8 @@ Tools that wait in ask mode: ${DANGEROUS_TOOLS.join(', ')}. http_request waits o
 
 **The folder.** A chat works in its own folder (the button in its header), else its project's folder. In ask mode a path outside asks first, and only that call is allowed. In auto it does not ask, for replies and helpers alike, except for \`.sircode\` folders and Sir Code's own data. Block and ask rules hold outside the folder too. Undo lists such files as outside the folder and puts them back only when the person ticks them; what a command changed there is not kept, as anywhere. Without any folder, the whole computer is open, except for those places. A shell command is not sandboxed, so the folder rule is a promise the agent keeps, not a wall.
 
+**The chat's own folder.** Besides the folder it works in, each chat has \`chats/<chat id>\` in the app's workspace for what was attached to it and for pictures, audio and screenshots made without a path. Searches of other chats leave it out, and deleting the chat deletes it. Code and documents go in the project's folder, or in the workspace when no folder is chosen. To use a file of another chat, the person types @ and picks the chat, attachment or file.
+
 **Waiting.** An approval or a question waits 30 minutes, a plan 60, in a scheduled run 12 hours. A helper's approval waits 10 minutes, then counts as refused. A refused call is final for that reply.
 
 A command the person types with "!" runs without an approval: typing it was the approval.`,
@@ -147,7 +149,7 @@ Needs something first:
     title: 'Writing a message',
     about: 'attachments, screenshots, queue, steering, ! commands, # facts',
     content: () => `- **@** opens a menu of files, attachments, artifacts and other chats. A mentioned text file is read into the message, a mentioned chat can be opened with read_chat.
-- **Attach** with the plus button, by dropping or pasting. The file is kept in \`.sircode/attachments\` in the chat's folder and appears in the text as a mention; removing one removes the other. Pictures go to models that see images. A click shows a large preview.
+- **Attach** with the plus button, by dropping or pasting. The file is kept in the chat's own folder and appears in the text as a mention; removing one removes the other. Pictures go to models that see images. A click shows a large preview.
 - **Dictate** with the microphone: the words appear at the cursor while the person speaks (grey while they may still change) and are checked once more at the end. The square or Enter keeps them, the arrow sends the message at once, the x or Esc drops them.
 - **Voice mode**, the sound waves button: the person talks, the chat's own model answers and its reply is read aloud. They can interrupt it, or ask for another volume, speed, voice, language, accent or tone (voice_settings). Settings → Voice chooses for speaking and for listening apart: this computer (free; listening downloads Whisper once, 250 or 760 MB) or an API model.
 - **While a reply runs**: Enter puts the message in the queue, sent after the reply. Ctrl + Enter steers: the running reply gets it at once. The queue sits above the message box and can be edited; a stop or an error pauses it.
@@ -332,7 +334,7 @@ When a server shows **Error**, its reason is on the page: usually a missing prog
     id: 'privacy',
     title: 'Privacy and where data lives',
     about: 'what is stored where, what leaves the computer',
-    content: () => `**On this computer**: chats, memory, settings and connected keys are in the app's local database. Search keys are in the desktop app's own data folder. The agent's files (artifacts, screenshots, task logs, the small search model) are under \`.sircode\` in the folder it works in. No account is needed.
+    content: () => `**On this computer**: chats, memory, settings and connected keys are in the app's local database. Search keys are in the desktop app's own data folder. The agent's files (artifacts, task logs, the small search model) are under \`.sircode\` in the folder it works in; attachments and generated pictures are in the chat's own folder in the workspace, and go with the chat. No account is needed.
 
 **Leaves the computer**:
 - To the provider of the chosen model, with every reply: the message, the recent chat, the instructions, facts, and whatever files or pages the agent read for it.
