@@ -11,7 +11,7 @@ import type { ChatState } from '../lib/chatState'
 import { cx } from '../lib/cx'
 import { useNewChatReplaces } from '../lib/newChats'
 import { isPhone } from '../lib/platform'
-import { closedProjects, projectChats, projectsByActivity, setProjectClosed, sidebarChats } from '../lib/projects'
+import { chatCount, closedProjects, projectChats, projectsByActivity, setProjectClosed, sidebarChats } from '../lib/projects'
 import { ConversationRow } from './ConversationRow'
 import { useProjectDialogs } from './ProjectDialogs'
 import { Button, Menu, useToast } from './ui'
@@ -55,6 +55,8 @@ function ProjectGroup({ project, chats, openId, stateOf, closed, onClosed }: { p
   // Pinned chats are listed at the top of the sidebar.
   const rest = chats.filter((chat) => !chat.pinned)
   const shown = sidebarChats(rest, openId)
+  // Some may be too old for the chat list; the project's page has them all.
+  const total = chatCount(project, chats)
   // A folded group must not hide that a chat in it waits for the person.
   const states = closed ? rest.map(stateOf) : []
   const state = states.includes('approval') ? 'approval' : states.includes('working') ? 'working' : null
@@ -93,9 +95,9 @@ function ProjectGroup({ project, chats, openId, stateOf, closed, onClosed }: { p
               <ConversationRow key={chat.id} conversation={chat} state={stateOf(chat)} />
             ))}
           </ul>
-          {shown.length < rest.length ? (
-            <Link to={`/projects/${project.id}`} className={more} aria-label={`Show all ${chats.length} chats in ${project.name}`}>
-              Show all {chats.length}
+          {shown.length < rest.length || chats.length < total ? (
+            <Link to={`/projects/${project.id}`} className={more} aria-label={`Show all ${total} chats in ${project.name}`}>
+              Show all {total}
             </Link>
           ) : (
             !rest.length && <p className="px-3 py-1.5 text-[12.5px] text-faint">{chats.length ? 'Its chats are pinned.' : 'No chats yet'}</p>

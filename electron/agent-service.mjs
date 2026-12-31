@@ -1738,7 +1738,7 @@ async function artifactCreate(root, input, host) {
   if (!body.trim()) throw new ToolError('Nothing to put in the artifact: send html.')
   const folder = inside(root, ARTIFACT_DIR, { folder: true })
   await mkdir(folder, { recursive: true })
-  const slug = title.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'artifact'
+  const slug = artifactSlug(title)
   let target = path.join(folder, `${slug}.html`)
   for (let n = 2; await artifactExists(target); n++) target = path.join(folder, `${slug}-${n}.html`)
   await writeFile(target, input.full_page === true ? body : artifactPage(title, body, typeof input.description === 'string' ? input.description : ''), 'utf8')
@@ -1966,7 +1966,9 @@ const artifactSlug = (value) =>
     .normalize('NFKD')
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
-    .slice(0, 60) || 'artifact'
+    .slice(0, 60)
+    // Windows reads these as devices, also with an ending.
+    .replace(/^(con|prn|aux|nul|com\d|lpt\d)$/, '$1-artifact') || 'artifact'
 
 const artifactKindOf = (file) => {
   const ext = path.extname(file).toLowerCase()

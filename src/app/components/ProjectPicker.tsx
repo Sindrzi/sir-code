@@ -2,7 +2,7 @@ import { Check, ChevronDown, Folder, Plus } from 'lucide-react'
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 
-import { useConversations, useProjects } from '../lib/api'
+import { useConversations, useProject, useProjects } from '../lib/api'
 import { cx } from '../lib/cx'
 import { isTouch } from '../lib/phoneLayout'
 import { projectsByActivity } from '../lib/projects'
@@ -36,8 +36,7 @@ export function ProjectPicker({ value }: { value: string | null }) {
       document.removeEventListener('keydown', onKey)
     }
   }, [open])
-  const current = data?.items.find((project) => project.id === value)
-  const gone = Boolean(value && data && !current)
+  const { project: current, gone } = useProject(value)
   const label = current?.name ?? (gone ? 'Deleted project' : value ? 'Project' : 'No project')
   const choose = (id: string | null, created = false) => {
     setOpen(false)

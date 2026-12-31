@@ -13,12 +13,16 @@ export function timeOfDay(ts: number): string {
 
 /** Which sidebar group a conversation belongs to, by its last activity. */
 export function dayGroup(ts: number, now = Date.now()): 'Today' | 'Yesterday' | 'Previous 7 days' | 'Older' {
-  const start = new Date(now)
-  start.setHours(0, 0, 0, 0)
-  const today = start.getTime()
-  if (ts >= today) return 'Today'
-  if (ts >= today - 86_400_000) return 'Yesterday'
-  if (ts >= today - 7 * 86_400_000) return 'Previous 7 days'
+  // By the calendar: a day with a clock change is 23 or 25 hours long.
+  const midnight = (daysAgo: number) => {
+    const day = new Date(now)
+    day.setHours(0, 0, 0, 0)
+    day.setDate(day.getDate() - daysAgo)
+    return day.getTime()
+  }
+  if (ts >= midnight(0)) return 'Today'
+  if (ts >= midnight(1)) return 'Yesterday'
+  if (ts >= midnight(7)) return 'Previous 7 days'
   return 'Older'
 }
 

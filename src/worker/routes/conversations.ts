@@ -23,6 +23,9 @@ const sizeOf = (texts: string[]) => Math.ceil(texts.reduce((total, text) => tota
 const short = (tokens: number) => (tokens >= 1_000 ? `${(tokens / 1_000).toFixed(tokens >= 10_000 ? 0 : 1)}k` : String(tokens))
 
 
+/** The chats of the general list: the newest, and every pinned one however old. `?1` is the owner. */
+export const LISTED_CHATS = `owner_sub = ?1 AND (pinned = 1 OR id IN (SELECT id FROM conversations WHERE owner_sub = ?1 ORDER BY updated_at DESC LIMIT 200))`
+
 export const conversations = new Hono<AppContext>()
 
 conversations.get('/', async (c) => {
@@ -31,7 +34,7 @@ conversations.get('/', async (c) => {
   const projectId = c.req.query('projectId')
   const found = projectId
     ? c.get('db').prepare(`SELECT * FROM conversations WHERE owner_sub = ? AND project_id = ? ORDER BY updated_at DESC LIMIT 1000`).bind(owner, projectId)
-    : c.get('db').prepare(`SELECT * FROM conversations WHERE owner_sub = ? ORDER BY updated_at DESC LIMIT 200`).bind(owner)
+    : c.get('db').prepare(`SELECT * FROM conversations WHERE ${LISTED_CHATS} ORDER BY updated_at DESC`).bind(owner)
   const rows = await found.all()
   const items = (rows.results as Record<string, unknown>[]).map(mapConversation).map((item) => {
     const reply = replies.current(item.id)

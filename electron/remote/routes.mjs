@@ -42,6 +42,7 @@ export const ROUTES = {
   'GET /chat/live/:conversationId': 'yes',
 
   'GET /projects': 'yes',
+  'GET /projects/:id': 'yes',
   'POST /projects': 'yes',
   'PATCH /projects/:id': 'yes',
   // Its chats would lose their folder and with it their limits.

@@ -40,7 +40,8 @@ account.get('/me', async (c) => {
   const known = await db.prepare(`SELECT 1 FROM users WHERE owner_sub = ?`).bind(user.sub).first()
   if (!known) {
     const statements = [
-      db.prepare(`INSERT INTO users (owner_sub, created_at) VALUES (?, ?)`).bind(user.sub, now()),
+      // Two windows opened at once both get here, so nothing may be written twice.
+      db.prepare(`INSERT OR IGNORE INTO users (owner_sub, created_at) VALUES (?, ?)`).bind(user.sub, now()),
       // The local single-user profile starts with a sample conversation.
       ...seedStatements(db, user.sub),
     ]
@@ -181,33 +182,41 @@ account.put('/settings', async (c) => {
   }
   // '' is the model of the chat.
   if (input.goalModel !== undefined && input.goalModel !== '' && !(await resolveModel(c.env, c.get('user').sub, input.goalModel))) return c.json({ error: 'Unknown model.' }, 400)
+  // Only what was sent is written over, so two saves at once keep both.
+  const changes = Object.entries({
+    instructions,
+    compact_tokens: compactTokens,
+    subagent_depth: subagentDepth,
+    subagent_limit: subagentLimit,
+    pinned_tools: pinnedTools && JSON.stringify(pinnedTools),
+    smart_tool_search: input.smartToolSearch === undefined ? undefined : Number(input.smartToolSearch),
+    goal_model: typeof input.goalModel === 'string' ? input.goalModel : undefined,
+    share_location: input.shareLocation === undefined ? undefined : Number(input.shareLocation),
+  }).filter((entry): entry is [string, string | number] => entry[1] !== undefined)
+  const first = settingsOf(null)
+  const row: Record<string, string | number> = {
+    instructions: first.instructions,
+    compact_tokens: first.compactTokens,
+    subagent_depth: first.subagentDepth,
+    subagent_limit: first.subagentLimit,
+    pinned_tools: JSON.stringify(first.pinnedTools),
+    smart_tool_search: Number(first.smartToolSearch),
+    goal_model: first.goalModel,
+    share_location: Number(first.shareLocation),
+    ...Object.fromEntries(changes),
+    updated_at: now(),
+  }
   const db = c.get('db')
   const owner = c.get('user').sub
-  const existing = await db
-    .prepare(`SELECT ${SETTINGS_COLUMNS} FROM user_settings WHERE owner_sub = ?`)
-    .bind(owner)
-    .first<SettingsRow>()
-  const next = settingsOf(existing)
-  const saved = {
-    instructions: instructions ?? next.instructions,
-    compactTokens: compactTokens ?? next.compactTokens,
-    subagentDepth: subagentDepth ?? next.subagentDepth,
-    subagentLimit: subagentLimit ?? next.subagentLimit,
-    pinnedTools: pinnedTools ?? next.pinnedTools,
-    smartToolSearch: typeof input.smartToolSearch === 'boolean' ? input.smartToolSearch : next.smartToolSearch,
-    goalModel: typeof input.goalModel === 'string' ? input.goalModel : next.goalModel,
-    shareLocation: typeof input.shareLocation === 'boolean' ? input.shareLocation : next.shareLocation,
-  }
   await db
     .prepare(
-      `INSERT INTO user_settings (owner_sub, instructions, compact_tokens, subagent_depth, subagent_limit, pinned_tools, smart_tool_search, goal_model, share_location, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(owner_sub) DO UPDATE SET instructions = excluded.instructions, compact_tokens = excluded.compact_tokens,
-         subagent_depth = excluded.subagent_depth, subagent_limit = excluded.subagent_limit, pinned_tools = excluded.pinned_tools, smart_tool_search = excluded.smart_tool_search, goal_model = excluded.goal_model, share_location = excluded.share_location,
-         updated_at = excluded.updated_at`,
+      `INSERT INTO user_settings (owner_sub, ${Object.keys(row).join(', ')}) VALUES (?${', ?'.repeat(Object.keys(row).length)})
+       ON CONFLICT(owner_sub) DO UPDATE SET ${[...changes.map(([column]) => column), 'updated_at'].map((column) => `${column} = excluded.${column}`).join(', ')}`,
     )
-    .bind(owner, saved.instructions, saved.compactTokens, saved.subagentDepth, saved.subagentLimit, JSON.stringify(saved.pinnedTools), saved.smartToolSearch ? 1 : 0, saved.goalModel, saved.shareLocation ? 1 : 0, now())
+    .bind(owner, ...Object.values(row))
     .run()
-  return privateJson(c, { ...saved, limit: MAX_INSTRUCTIONS_CHARS })
+  const saved = await db.prepare(`SELECT ${SETTINGS_COLUMNS} FROM user_settings WHERE owner_sub = ?`).bind(owner).first<SettingsRow>()
+  return privateJson(c, settingsOf(saved))
 })
 
 // The tool categories, for the pinning list in Settings.

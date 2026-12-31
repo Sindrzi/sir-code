@@ -19,7 +19,7 @@ export const sidebarChats = (chats: Conversation[], openId: string | undefined):
 
 /** The project something happened in last comes first. */
 export function projectsByActivity(projects: Project[], chats: Conversation[]): Project[] {
-  const last = new Map(projects.map((project) => [project.id, project.updatedAt]))
+  const last = new Map(projects.map((project) => [project.id, Math.max(project.updatedAt, project.lastChatAt ?? 0)]))
   for (const { projectId, updatedAt } of chats) if (projectId && last.has(projectId)) last.set(projectId, Math.max(last.get(projectId)!, updatedAt))
   return [...projects].sort((a, b) => last.get(b.id)! - last.get(a.id)!)
 }
@@ -27,6 +27,9 @@ export function projectsByActivity(projects: Project[], chats: Conversation[]): 
 /** In no project, or in one that is gone. Until the projects are known, only the first counts. */
 export const isLoose = (chat: Conversation, projects: Project[] | undefined): boolean =>
   !chat.projectId || Boolean(projects && !projects.some((project) => project.id === chat.projectId))
+
+/** How many chats a project has: the server counts them all, the list may hold one it has not counted yet. */
+export const chatCount = (project: Project, listed: Conversation[]): number => Math.max(project.chats ?? 0, listed.length)
 
 export const countOf = (count: number, one: string): string => `${count} ${one}${count === 1 ? '' : 's'}`
 
@@ -76,6 +79,10 @@ const UNSAVED = 'sircode.project.instructions.'
 
 /** Instructions typed but not saved, and the saved text they were typed over. */
 export type Draft = { text: string; from: string }
+
+/** The draft after typing. While a save is under way the saved text is about to change, so typing it again counts too. */
+export const typedDraft = (draft: Draft | null, text: string | null, saved: string, saving: boolean): Draft | null =>
+  text === null || (text === saved && !saving) ? null : { text, from: draft?.from ?? saved }
 
 /** Closing the window does not lose them. */
 export function unsavedInstructions(id: string): Draft | null {
