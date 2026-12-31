@@ -4,6 +4,8 @@
 // bigger as a copy inside the agent's workspace. In a browser there is no
 // bridge: a plain file input can only hand over the text of small files.
 
+import type { FileKind } from '../../shared/fileKinds'
+
 /** A card from a page of the built-in browser. */
 export type PageNotice =
   | { kind: 'ask'; key: number; page: number; text: string }
@@ -32,6 +34,9 @@ export type Attachment = {
 }
 
 /** A file as the side panel shows it. `locked` says why it cannot be edited. */
+/** `url` is null for a page outside the app's folders: it is shown after a click. */
+export type EmbeddedFile = { path: string; size: number; kind: FileKind; url: string | null; plan: ServerPlan | null }
+
 export type FileView =
   | { binary: true; hex: string; size: number; truncated: boolean }
   | { binary?: undefined; text: string; size: number; truncated: boolean; locked?: string; version?: string; bom: boolean; crlf: boolean }
@@ -220,6 +225,8 @@ type DesktopBridge = {
     /** How much of a text is a path, and whether it is a folder; null when nothing is there. `base` is the chat's folder. */
     find: (text: string, base: string | null) => Promise<{ length: number; dir: boolean } | null>
     preview: (file: string) => Promise<string>
+    /** The file a reply shows with @path; null when there is no one such file. */
+    embed: (text: string, base: string | null) => Promise<EmbeddedFile | null>
     open: (text: string, base: string | null) => Promise<{ ok: boolean; error?: string }>
     /** The right-click menu of a file, drawn by the system. */
     menu: (text: string, base: string | null) => Promise<{ ok: boolean; error?: string }>
@@ -310,7 +317,12 @@ type DesktopBridge = {
     setShell: (id: string, shell: string) => Promise<{ shell: string }>
     close: (id: string) => Promise<{ ok: boolean }>
     /** Calls `listener` for every chunk a terminal prints; returns an unsubscribe. */
-    onData: (listener: (event: { id: string; text: string }) => void) => () => void
+    onData: (listener: (event: { id: string; text: string; /** What ran there is over. */ ended?: { code: number | null } | null }) => void) => () => void
+    /** Runs one command, which ends the terminal when it ends. */
+    run: (cwd: string, command: string, file: string) => Promise<{ id: string }>
+    /** The runs of files that are there already. */
+    runs: () => Promise<{ id: string; file: string; output: string; ended: { code: number | null } | null }[]>
+    stop: (id: string) => Promise<boolean>
   }
 }
 

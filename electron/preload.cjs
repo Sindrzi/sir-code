@@ -65,6 +65,7 @@ contextBridge.exposeInMainWorld('sircodeDesktop', {
     office: (file) => ipcRenderer.invoke('sircode:files-office', file),
     save: (file, change) => ipcRenderer.invoke('sircode:files-save', file, change),
     find: (text, base) => ipcRenderer.invoke('sircode:files-find', text, base),
+    embed: (text, base) => ipcRenderer.invoke('sircode:files-embed', text, base),
     open: (text, base) => ipcRenderer.invoke('sircode:files-open', text, base),
     menu: (text, base) => ipcRenderer.invoke('sircode:files-menu', text, base),
     onProblem: (listener) => {
@@ -179,6 +180,9 @@ contextBridge.exposeInMainWorld('sircodeDesktop', {
     write: (id, input) => ipcRenderer.invoke('sircode:terminal-write', id, input),
     snapshot: (id) => ipcRenderer.invoke('sircode:terminal-snapshot', id),
     setShell: (id, shell) => ipcRenderer.invoke('sircode:terminal-shell', id, shell),
+    run: (cwd, command, file) => ipcRenderer.invoke('sircode:terminal-run', cwd, command, file),
+    runs: () => ipcRenderer.invoke('sircode:terminal-runs'),
+    stop: (id) => ipcRenderer.invoke('sircode:terminal-stop', id),
     close: (id) => ipcRenderer.invoke('sircode:terminal-close', id),
     /** Calls `listener` for every chunk a terminal prints; returns an unsubscribe. */
     onData: (listener) => {

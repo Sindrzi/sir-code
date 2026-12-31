@@ -8,6 +8,7 @@ import { drawnNow, inTurn, type Place } from '../lib/shownFormat'
 import { standing } from '../lib/standing'
 import { formatted, stood, useFormat } from '../lib/useFormat'
 import { Chart, parseChart } from './Chart'
+import { Embeds, FileEmbed } from './FileEmbed'
 import { FileLink, filePathFromHref, PathText } from './FileLink'
 import { isMentionLink, mentionFromLink, MentionChip } from './MentionChip'
 
@@ -86,6 +87,16 @@ function foundPath(href: string | undefined) {
   }
 }
 
+/** An @path: the file, and what was written in its place when nothing is there. */
+function shownFile(href: string | undefined) {
+  const [, file, written] = /^sircode-file:embed:([^:]*):([^:]*)$/.exec(href ?? '') ?? []
+  try {
+    return file ? { file: decodeURIComponent(file), written: decodeURIComponent(written) } : null
+  } catch {
+    return null
+  }
+}
+
 const components: Components = {
   pre: CodeBlock as Components['pre'],
   // Tables scroll on their own instead of stretching the message.
@@ -98,6 +109,8 @@ const components: Components = {
   a: ({ href, children }: { href?: string; children?: ReactNode }) => {
     const mention = isMentionLink(href) ? mentionFromLink(href) : null
     if (mention) return <MentionChip kind={mention.kind} target={mention.ref} label={typeof children === 'string' ? children : String(children)} />
+    const shown = shownFile(href)
+    if (shown) return <FileEmbed {...shown} />
     const found = foundPath(href)
     if (found) return <PathText text={found.text} sure={found.sure} code={found.code} whole={found.code} plain={found.sure ? undefined : children} />
     // A linked file opens in the sidebar; a web address opens in a new tab.
@@ -191,6 +204,7 @@ export const Markdown = memo(function Markdown({
   streaming,
   breaks,
   quoteSource,
+  embeds,
 }: {
   children: string
   className?: string
@@ -200,12 +214,15 @@ export const Markdown = memo(function Markdown({
   breaks?: boolean
   /** Marks this text as quotable with the selection toolbar. */
   quoteSource?: 'user' | 'assistant'
+  /** An @path shows its file, as it does in every reply. */
+  embeds?: boolean
 }) {
   const { outcome, notice, place } = useFormat(children, { breaks: Boolean(breaks), colours: !streaming }, Boolean(streaming))
   return (
     <div ref={(element) => {
         if (element) place.element = element
       }} className={className} style={children.includes(BACKSLASHES) ? { fontKerning: 'none' } : undefined} aria-busy={streaming || undefined} data-quote-message={quoteSource}>
+      <Embeds.Provider value={embeds ?? quoteSource === 'assistant'}>
       <Still place={place}>
         {outcome ? (
           <Guard resetKey={children} fallback={<AsText text={children} notice />}>
@@ -215,6 +232,7 @@ export const Markdown = memo(function Markdown({
           <AsText text={children} notice={notice} />
         )}
       </Still>
+      </Embeds.Provider>
     </div>
   )
 })

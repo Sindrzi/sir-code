@@ -106,7 +106,7 @@ const NO_FILES = [
   'web_snapshot', 'web_find', 'web_text', 'web_html', 'web_get', 'web_wait', 'web_press', 'web_hover', 'web_scroll', 'web_select', 'web_eval',
   'web_console', 'web_forward', 'web_reload', 'terminal_read', 'terminal_list', 'process_list', 'notify',
   // Handled in the Worker, on the chat's own data.
-  'list_own_tools', 'ask_questions', 'request_secret', 'list_secrets', 'present_plan', 'todo_write', 'read_skill', 'list_skills', 'attach_file', 'transcribe_audio', 'decide', 'voice_settings', 'read_history',
+  'list_own_tools', 'ask_questions', 'request_secret', 'list_secrets', 'present_plan', 'todo_write', 'read_skill', 'list_skills', 'transcribe_audio', 'decide', 'voice_settings', 'read_history',
   'search_chats', 'read_chat', 'chat_usage', 'save_fact', 'delete_fact', 'list_notes', 'read_note', 'save_note', 'append_note', 'delete_note',
   'spawn_subagent', 'spawn_history_researcher', 'list_subagents', 'send_subagent_message', 'stop_subagent', 'resume_subagent', 'delete_subagent',
   'wait_subagent', 'create_chats', 'list_chats', 'list_projects', 'list_models', 'open_chat', 'start_chat', 'update_chat', 'duplicate_chat', 'delete_chat',

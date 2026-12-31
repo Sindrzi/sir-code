@@ -5,7 +5,7 @@ import { ALL_TOOLS } from '../src/worker/tools'
 
 const SPEC_CORE = [
   'ask_questions', 'request_secret', 'list_secrets', 'present_plan', 'todo_write', 'read_skill', 'list_files', 'find_files', 'read_file', 'read_many', 'write_file',
-  'edit_file', 'edit_many', 'grep', 'run_command', 'web_search', 'fetch_url', 'attach_file', 'send_message', 'list_agents', 'open_tools', 'search_tools',
+  'edit_file', 'edit_many', 'grep', 'run_command', 'web_search', 'fetch_url', 'send_message', 'list_agents', 'open_tools', 'search_tools',
 ]
 const names = ALL_TOOLS.map((tool) => tool.function.name)
 

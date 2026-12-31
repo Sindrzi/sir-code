@@ -157,7 +157,7 @@ Needs something first:
 - **/goal** sets a condition. After each reply a judge reads the conversation, and the work goes on until the condition is met, cannot be met, or something pauses it: Stop, a usage limit, three failed replies or three replies without a tool in a row. The person's next message goes on with a paused goal. A bar above the message box shows it and ends it. You cannot set one yourself.
 - **Quote**: select text in an answer to ask about it. In the Browser panel, Ctrl + Shift + C picks an element to comment on.
 - A message is at most ${MAX_MESSAGE_CHARS.toLocaleString('en-US')} characters. Longer text belongs in an attached file.
-- \`@path\` also works inside SIR.md files.`,
+- \`@path\` also works inside SIR.md files. In your own replies it shows the file: picture, player, small page, or a card that runs it.`,
   },
   {
     id: 'panels',

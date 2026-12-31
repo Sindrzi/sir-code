@@ -83,3 +83,83 @@ export function wholePath(value: string): 'sure' | 'maybe' | null {
   if (/[\\/]/.test(text)) return 'maybe'
   return worthAsking(text) || /^\.[\w.-]+$/.test(text) ? 'maybe' : null
 }
+
+// --- @path, which shows the file itself ---------------------------------------
+
+/** @"a b.png", @`a.png`, @<a.png>, @[label](a.png) and @a.png; code in backticks is stepped over. */
+const EMBED = new RegExp(
+  '`+[^`\\n]*`+' +
+    '|(?<![\\p{L}\\p{N}_@/\\\\.:\\[-])@(?:"([^"\\n]{1,1000})"|`([^`\\n]{1,1000})`|<([^<>\\n]{1,1000})>|\\[[^\\]\\n]{0,300}\\]\\(<?([^<>\\n]{1,1000}?)>?\\)|([^\\s"\'`<>|?*@][^\\n"`<>|?*]{0,399}))',
+  'gu',
+)
+const ROOTED_AT = /^(?:[A-Za-z]:[\\/]|~[\\/]|\/|\.{1,2}[\\/]|file:\/\/)/
+export const lastName = (path: string) => path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1)
+
+/** The path a text after an @ starts with. One with spaces ends at the first ending of a file. */
+function embedPath(run: string, alone: boolean): string | null {
+  const word = trimmed(/^\S+/.exec(run)![0]).replace(/[*_]+$/, '')
+  const rooted = ROOTED_AT.test(run)
+  const text = rooted || alone ? run.split(/\s@/)[0] : word
+  for (const ending of text.matchAll(/\.[\p{L}\p{N}]{1,12}(?=$|[\s,;:!?)\]}'”»*_]|\.(?:\s|$))/gu)) {
+    const path = text.slice(0, ending.index + ending[0].length)
+    if (looksLikeFile(lastName(path))) return path
+  }
+  return word && (rooted || looksLikeFile(lastName(word))) ? word : null
+}
+
+export type EmbedPiece = { text: string; /** The file to show in place of the text. */ file?: string }
+
+/** Cuts one line at each @path. Whether the file is there is for the disk to say. */
+export function embedPieces(line: string): EmbedPiece[] {
+  if (!line.includes('@')) return [{ text: line }]
+  const start = /^\s*(?:(?:[-*+>]|\d+[.)])\s+)*/.exec(line)![0].length
+  // A line that is only `@path` shows it too; models like to put paths in backticks.
+  const quoted = /^`@([^`]+)`$/.exec(line.slice(start).trim())
+  if (quoted) {
+    const file = embedPath(quoted[1].trim(), true)
+    if (file && file.length === quoted[1].trim().length) return [{ text: line.slice(0, start) }, { text: line.slice(start).trim(), file }]
+  }
+  const pieces: EmbedPiece[] = []
+  const pattern = new RegExp(EMBED)
+  let at = 0
+  for (let match = pattern.exec(line); match; match = pattern.exec(line)) {
+    const [whole, , , , linked, run] = match
+    if (whole.startsWith('`')) continue
+    let end = match.index + whole.length
+    let file: string | null = (match[1] ?? match[2] ?? match[3])?.trim() ?? null
+    if (linked) file = /^(?:chat|folder):/.test(linked) ? null : linked.replace(/^(?:file|attachment|artifact):(?!\/\/)/, '')
+    if (run) {
+      file = embedPath(run, match.index === start)
+      end = match.index + 1 + (file?.length ?? 0)
+    }
+    pattern.lastIndex = Math.max(end, match.index + 1)
+    if (!file) continue
+    pieces.push({ text: line.slice(at, match.index) }, { text: line.slice(match.index, end), file })
+    at = end
+  }
+  return [...pieces, { text: line.slice(at) }].filter((piece) => piece.text)
+}
+
+/** The text with something else in place of each @path, except in blocks of code. */
+export function replaceEmbeds(text: string, change: (file: string, written: string) => string): string {
+  if (!text.includes('@')) return text
+  let fence: string | null = null
+  return text
+    .split('\n')
+    .map((line) => {
+      const mark = /^\s*(?:(?:[-*+>]|\d+[.)])\s+)*(```|~~~)/.exec(line)?.[1]
+      if (mark && (fence === null || fence === mark)) {
+        fence = fence === null ? mark : null
+        return line
+      }
+      return fence ? line : embedPieces(line).map((piece) => (piece.file ? change(piece.file, piece.text) : piece.text)).join('')
+    })
+    .join('\n')
+}
+
+/** The files a reply shows with @path, as they are written. */
+export function embeddedFiles(text: string): string[] {
+  const files: string[] = []
+  replaceEmbeds(text, (file, written) => (files.push(file), written))
+  return files
+}

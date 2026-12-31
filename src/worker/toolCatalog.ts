@@ -36,7 +36,6 @@ export const CORE_TOOLS: readonly string[] = [
   'run_command',
   'web_search',
   'fetch_url',
-  'attach_file',
   'send_message',
   'list_agents',
   'open_tools',

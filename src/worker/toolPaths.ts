@@ -27,7 +27,6 @@ export const TOOL_PATHS: Readonly<Record<string, ToolPaths>> = {
   git: { reads: ['cwd'] },
   terminal_start: { reads: ['cwd'] },
   open_path: { reads: ['path'] },
-  attach_file: { reads: ['path'] },
   image_info: { reads: ['path'] },
   transcribe_audio: { reads: ['path'] },
   decide: { reads: ['files[]', 'images[]', 'items_file'] },
