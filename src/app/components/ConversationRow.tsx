@@ -268,7 +268,7 @@ function SavedRow({ conversation, state, archived = false, note }: { conversatio
         open={confirm}
         onClose={() => setConfirm(false)}
         title="Delete this chat?"
-        description="Its messages are removed for good."
+        description="Its messages, attachments and the pictures made in it are removed for good. Files in your project stay."
         loading={remove.isPending}
         onConfirm={() =>
           // The row is gone from the list, and from the page, before the callbacks of `mutate` would run.

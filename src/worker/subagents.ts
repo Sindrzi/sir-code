@@ -50,6 +50,7 @@ import { loadSkills, runSkillTool, skillDocs, type SkillContext } from './skills
 import { buildSubagentPrompt, importedPrompt, importedTask } from './prompt'
 import { planAllows, planRefusal, planTools, withoutPlanTool } from './planMode'
 import { isScheduleTool } from './scheduleTools'
+import { toolImageParts } from './mentions'
 import { ALL_TOOLS, runTool, type ToolImage, type ToolOutcome } from './tools'
 import { parseToolQuery, toolSearchSemantic } from './toolSearch'
 import { catalogPrompt, META_TOOLS, openToolsResult, searchToolsResult } from './catalogPrompt'
@@ -644,6 +645,7 @@ async function systemPrompt(env: Env, db: D1Database, owner: string, row: Subage
     instructions: settings?.instructions ?? '',
     project: project ? { name: project.name, path: project.path, instructions: project.instructions } : null,
     projectMemory: projectMemoryPrompt(memory),
+    chat: row.conversation_id,
     workdir: folder ? { path: folder, source: own ? 'chat' : 'project' } : null,
     catalog: catalogPrompt(order, { hidden: hiddenFor(Number(row.depth) || 1, max), mcp: mcp.categories }),
     skills: skills.skills,
@@ -884,7 +886,7 @@ export async function runSubagent(env: Env, db: D1Database, owner: string, subag
           await saveToolState(ctx, helperAfterCall(ctx.toolState, call.name, ctx.hidden, ctx.mcp.categories))
           ctx.toolsUsed.push({ name: call.name, status: outcome.error ? 'error' : 'completed', ...(outcome.error ? { error: outcome.error } : {}) })
           messages.push({ role: 'tool', tool_call_id: call.id, content: outcome.error ? `Error: ${outcome.error}` : (outcome.output ?? 'Done.'), ...(outcome.error ? { failed: true as const } : {}) })
-          if (seesImages && outcome.images?.length) roundImages.push(...outcome.images)
+          if (seesImages && outcome.images?.length) roundImages.push(...outcome.images.map((image) => ({ ...image, from: call.name })))
           await setActivity(db, owner, subagentId, 'Thinking…')
         }
         const ended = unusable(calls)
@@ -892,10 +894,7 @@ export async function runSubagent(env: Env, db: D1Database, owner: string, subag
         if (roundImages.length) {
           messages.push({
             role: 'user',
-            content: [
-              { type: 'text', text: 'These pictures are the result of the tool calls above, not a new request. Inspect them and continue the task.' },
-              ...roundImages.map((image) => ({ type: 'image_url' as const, image_url: { url: image.dataUrl } })),
-            ],
+            content: toolImageParts(roundImages),
           })
         }
         continue

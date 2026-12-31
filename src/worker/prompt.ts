@@ -10,6 +10,7 @@
 // Tool *descriptions* sent to the model are not part of this text at all: they
 // travel in the `tools` field of the request (tools.ts).
 
+import { chatPlace } from '../shared/chatPlace'
 import { SYSTEM_PROMPT, THINK_PROMPT } from '../shared/config'
 import type { NoteSummary, UserFact } from './memory'
 import { situationPrompt } from './situation'
@@ -71,13 +72,17 @@ export function projectMemoryLayer(text: string | undefined): PromptLayer | null
  * The folder a chat may work in. Without one the whole computer is open, and
  * the model is told so plainly instead of assuming a project root.
  */
-export function workdirLayer(workdir: { path: string; source: 'chat' | 'project' } | null): PromptLayer {
+export function workdirLayer(workdir: { path: string; source: 'chat' | 'project' } | null, chat?: string): PromptLayer {
+  const place = chatPlace(chat)
+  const own = place
+    ? `\nThis chat also has a folder of its own, ${place}/, which every tool takes by that name from anywhere. The app keeps there what the person attached to this chat and the pictures, audio and screenshots your tools make without a path. It is deleted with the chat, so never write code or documents there: those go in the working folder, and so does a copy of any made file the work needs. Every other chat has such a folder too. Searches leave those out, and what is in them is not from this conversation: open one only when the person points to it with @ or asks for it. A picture belongs to whoever this chat says made or sent it; when you cannot tell, ask.`
+    : ''
   if (!workdir) {
     return {
       id: 'workdir',
       source: 'context',
       content:
-        '# Working folder\nNo folder is set for this chat, so you may read and change files anywhere on this computer. Use absolute paths for anything outside the desktop workspace; relative paths resolve against that workspace. Deleting or overwriting things the person did not ask about still needs their permission.',
+        '# Working folder\nNo folder is set for this chat, so you may read and change files anywhere on this computer. Use absolute paths for anything outside the desktop workspace; relative paths resolve against that workspace. Deleting or overwriting things the person did not ask about still needs their permission.' + own,
     }
   }
   return {
@@ -87,7 +92,7 @@ export function workdirLayer(workdir: { path: string; source: 'chat' | 'project'
       '# Working folder',
       `This chat works inside ${workdir.path}${workdir.source === 'project' ? " (its project's folder)" : ''}. Treat it as the project root: a relative path resolves there.`,
       'If a file or a command needs a path outside it, the app asks the person before anything runs. Say what you need and why, in one line. If they refuse, do not retry that path or work around it: finish what you can inside the folder and say what is left.',
-    ].join('\n'),
+    ].join('\n') + own,
   }
 }
 
@@ -139,6 +144,8 @@ export type ChatPromptInput = {
   maxActiveSubagents: number
   /** SIR.md and AGENTS.md of the chat's folder (projectMemoryPrompt). */
   projectMemory?: string
+  /** The chat, for its own folder. */
+  chat?: string
   /** Where the chat may work, or null for the whole computer. */
   workdir?: { path: string; source: 'chat' | 'project' } | null
   /** /think: verify the draft before it is shown. */
@@ -167,7 +174,7 @@ export function chatPromptLayers(input: ChatPromptInput): PromptLayer[] {
     settingsLayer(input.instructions),
     projectLayer(input.project),
     projectMemoryLayer(input.projectMemory),
-    workdirLayer(input.workdir ?? null),
+    workdirLayer(input.workdir ?? null, input.chat),
     factsLayer(input.facts),
     notesLayer(input.notes),
     { id: 'skills', source: 'built-in', content: skillsGuide(input.skills) },
@@ -197,6 +204,8 @@ export type SubagentPromptInput = {
   project: ProjectInfo
   /** SIR.md and AGENTS.md of the chat's folder (projectMemoryPrompt). */
   projectMemory?: string
+  /** The chat it works for, whose own folder it shares. */
+  chat?: string
   /** The chat's folder, or null when it may use the whole computer. */
   workdir?: { path: string; source: 'chat' | 'project' } | null
   /** The tool category list, without what a helper cannot open. */
@@ -218,7 +227,7 @@ export function buildSubagentPrompt(input: SubagentPromptInput): string {
     settingsLayer(input.instructions),
     projectLayer(input.project),
     projectMemoryLayer(input.projectMemory),
-    workdirLayer(input.workdir ?? null),
+    workdirLayer(input.workdir ?? null, input.chat),
     { id: 'skills', source: 'built-in', content: skillsGuide(input.skills) },
     {
       id: 'tools',

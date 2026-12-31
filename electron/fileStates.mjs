@@ -13,7 +13,7 @@ export const GENERATED = new Set(['node_modules', '.cache', '.next', '__pycache_
 export const MADE_AGAIN = new Set([...[...GENERATED].filter((name) => name !== '.wrangler'), 'dist', 'build', 'out', 'target', 'coverage', '.nuxt', '.svelte-kit', '.turbo', '.parcel-cache', '.vite', '.pytest_cache', '.mypy_cache', '.ruff_cache', '.gradle', '.tox', '.terraform', '.dart_tool', 'Pods'])
 const MADE_AGAIN_FILE = /\.(?:tsbuildinfo|pyc|log)$|^(?:package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|deno\.lock|Podfile\.lock|Cargo\.lock|Gemfile\.lock|composer\.lock|go\.sum|pubspec\.lock|packages\.lock\.json|\.terraform\.lock\.hcl|uv\.lock|poetry\.lock|pdm\.lock|Pipfile\.lock|gradle\.lockfile|flake\.lock)$/
 /** The app's own working files. Making one is not a change to the person's files. */
-export const SCRATCH = /[\\/]\.sircode(?:[\\/](?:outputs|analysis|think|tasks|models|screenshots)(?:[\\/].*)?)?$/
+export const SCRATCH = /[\\/]\.sircode(?:[\\/](?:outputs|analysis|think|tasks|models|screenshots)(?:[\\/].*)?)?$|[\\/]chats[\\/][0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?:[\\/](?:analysis|screenshots)(?:[\\/].*)?)?$/
 
 const anyCase = process.platform === 'win32' || process.platform === 'darwin'
 export const keyOf = (file) => (anyCase ? file.toLowerCase() : file)

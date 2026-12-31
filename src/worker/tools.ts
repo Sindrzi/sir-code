@@ -878,10 +878,10 @@ export const ALL_TOOLS: ToolDef[] = [
     type: 'function',
     function: {
       name: 'web_screenshot',
-      description: 'Captures the browser page as a PNG, saves it in the workspace (default .sircode/screenshots) and shows it in the sidebar preview. Use it when the look of the page matters.',
+      description: 'Captures the browser page as a PNG, saves it in the workspace (by default in this chat\'s own folder) and shows it in the sidebar preview. Use it when the look of the page matters.',
       parameters: {
         type: 'object',
-        properties: { path: { ...pathProp, description: 'Where to save the PNG, e.g. ".sircode/screenshots/home.png". Omit for a timestamped name.' } },
+        properties: { path: { ...pathProp, description: 'Where to save the PNG, e.g. "docs/home.png". Omit it unless the person wants the file somewhere: it then stays in this chat\'s own folder.' } },
         required: [],
       },
     },
@@ -1177,7 +1177,7 @@ export const ALL_TOOLS: ToolDef[] = [
     function: {
       name: 'image_crop',
       description:
-        'Crops a rectangle out of an image and can enlarge it up to 4x in the same step, which is how to zoom into a small detail. Coordinates are source pixels unless normalized is true (0-1 fractions, as returned by image_bbox). The result is saved under .sircode/analysis and attached to the conversation when the model can see images, so look at it before describing what is there. Refuses a rectangle outside the image.',
+        'Crops a rectangle out of an image and can enlarge it up to 4x in the same step, which is how to zoom into a small detail. Coordinates are source pixels unless normalized is true (0-1 fractions, as returned by image_bbox). The result is saved in this chat\'s own folder and attached to the conversation when the model can see images, so look at it before describing what is there. Refuses a rectangle outside the image.',
       parameters: {
         type: 'object',
         properties: {
@@ -1188,7 +1188,7 @@ export const ALL_TOOLS: ToolDef[] = [
           height: { type: 'integer', minimum: 1, description: 'Crop height.' },
           normalized: { type: 'boolean', description: 'Read x, y, width and height as 0-1 fractions of the image instead of pixels. Default false.' },
           scale: { type: 'number', minimum: 1, maximum: 4, description: 'Enlarge the crop by this factor after cutting it. Default 1; use 2-4 to zoom.' },
-          output: { type: 'string', description: 'Where to save the result, e.g. ".sircode/analysis/detail.webp". Default is an automatic name under .sircode/analysis.' },
+          output: { type: 'string', description: 'Where to save the result, e.g. "detail.webp". Default is an automatic name in this chat\'s own folder.' },
         },
         required: ['path', 'x', 'y', 'width', 'height'],
       },
@@ -1213,7 +1213,7 @@ export const ALL_TOOLS: ToolDef[] = [
           width: { type: 'integer', minimum: 1, description: 'Optional region width.' },
           height: { type: 'integer', minimum: 1, description: 'Optional region height.' },
           normalized: { type: 'boolean', description: 'Read region coordinates as 0-1 fractions. Default false.' },
-          output: { type: 'string', description: 'Where to save the overlay. Default is an automatic name under .sircode/analysis.' },
+          output: { type: 'string', description: 'Where to save the overlay. Default is an automatic name in this chat\'s own folder.' },
         },
         required: ['path'],
       },
@@ -1232,7 +1232,7 @@ export const ALL_TOOLS: ToolDef[] = [
           labels: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 12, description: 'What to look for, one phrase per item.' },
           threshold: { type: 'number', minimum: 0.01, maximum: 0.9, description: 'Minimum confidence. Default 0.05.' },
           max: { type: 'integer', minimum: 1, maximum: 100, description: 'Keep at most this many boxes. Default 30.' },
-          output: { type: 'string', description: 'Where to save the annotated copy. Default is an automatic name under .sircode/analysis.' },
+          output: { type: 'string', description: 'Where to save the annotated copy. Default is an automatic name in this chat\'s own folder.' },
         },
         required: ['path', 'labels'],
       },
@@ -1259,7 +1259,7 @@ export const ALL_TOOLS: ToolDef[] = [
           reference_images: { type: 'array', items: { type: 'string' }, maxItems: 4, description: 'Images in the workspace to start from or edit. Name them in the prompt as image 0, image 1.' },
           strength: { type: 'number', minimum: 0, maximum: 1, description: 'For image-to-image models: how far from the reference.' },
           extra: { type: 'object', description: 'Further settings of the model, sent as they are, e.g. {"quality": "high"}.' },
-          path: { ...pathProp, description: 'Where to save it, e.g. "images/cover.png". Default is an automatic name under .sircode/images.' },
+          path: { ...pathProp, description: 'Where to save it, e.g. "images/cover.png". Default is an automatic name in this chat\'s own folder; give a path when the project uses the picture.' },
         },
         required: ['prompt'],
       },
@@ -1295,7 +1295,7 @@ export const ALL_TOOLS: ToolDef[] = [
           text: { type: 'string', description: 'What to say, up to 4,000 characters.' },
           voice: { type: 'string', enum: ['alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer'], description: 'Voice to use. Default alloy.' },
           model: { type: 'string', description: 'A speech model from the connection, e.g. tts-1. Default is chosen for you.' },
-          path: { ...pathProp, description: 'Where to save the mp3. Default is an automatic name under .sircode/audio.' },
+          path: { ...pathProp, description: 'Where to save the mp3. Default is an automatic name in this chat\'s own folder.' },
         },
         required: ['text'],
       },
@@ -1875,7 +1875,8 @@ export const ALL_TOOLS: ToolDef[] = [
 /** Every tool, for code that still sends them all; the catalog decides what a reply gets. */
 export const TOOLS = ALL_TOOLS
 
-export type ToolImage = { name: string; dataUrl: string }
+/** `from` is the tool that gave it. */
+export type ToolImage = { name: string; dataUrl: string; from?: string }
 
 /** Paths outside the chat's folder: true once the person said yes or without a folder, 'auto' for all but those where the app's own keys could be. */
 export type AllowOutside = boolean | 'auto'
@@ -1936,7 +1937,7 @@ export async function runTool(
   // in the Worker and only the finished file goes to the desktop service.
   if (name === 'generate_image' || name === 'transcribe_audio' || name === 'speak' || name === 'decide' || (name === 'image_ocr' && sentAway(input))) {
     if (!owner) return { error: 'Sign in to use this tool: its API connection belongs to an account.' }
-    const result = await runApiTool(env, owner, name, input, root, allowOutside, access.checkpoint, access.allowOutside === 'auto' ? 'auto' : access.allowOutside === true && Boolean(access.auto))
+    const result = await runApiTool(env, owner, name, input, { ...(root ? { root } : {}), ...(access.chat ? { chat: access.chat } : {}) }, allowOutside, access.checkpoint, access.allowOutside === 'auto' ? 'auto' : access.allowOutside === true && Boolean(access.auto))
     if (result) return result
   }
   // A command or a slow site may take its full deadline plus the time to start;

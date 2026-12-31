@@ -73,6 +73,15 @@ export function mentionNote(mentions: ResolvedMention[], { maxChars = NOTE_CHARS
   ].join('\n\n')
 }
 
+/** Pictures that tools gave, after all results of the round. Each is named, or the model has to guess which call it came from. */
+export const toolImageParts = (images: { name: string; dataUrl: string; from?: string }[]): ContentPart[] => [
+  { type: 'text', text: 'These pictures are the result of the tool calls above, in this chat, not a new request and not sent by the person. Inspect them and continue the task.' },
+  ...images.flatMap((image, index): ContentPart[] => [
+    { type: 'text', text: `[Picture ${index + 1} of ${images.length}: ${image.name}${image.from ? `, from your ${image.from} call` : ''}]` },
+    { type: 'image_url', image_url: { url: image.dataUrl } },
+  ]),
+]
+
 /** Pictures as message parts, each introduced by the name its mention uses. */
 export const imageParts = (images: InputImage[]): ContentPart[] =>
   images.flatMap((image): ContentPart[] => [

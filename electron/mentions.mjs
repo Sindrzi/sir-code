@@ -13,6 +13,7 @@ import { pipeline } from 'node:stream/promises'
 
 import { fuzzyScore, holdsPrivateKey, ignoreRules, isIgnored, isSecret } from './mention-rules.mjs'
 import { fullPath, shownPath } from './resolvePaths.mjs'
+import { chatOfFile, chatPlace } from '../src/shared/chatPlace.ts'
 
 /** Folders that only hold downloaded or generated files. */
 const SKIPPED = new Set([
@@ -51,7 +52,7 @@ export function safeName(name) {
  * The files of a folder, nearest first, kept for a few seconds so typing does
  * not walk the disk again. A huge folder is cut by count and by time.
  */
-export function createIndex({ maxEntries = 20_000, maxMs = 1_200, keepMs = 8_000 } = {}) {
+export function createIndex({ maxEntries = 20_000, maxMs = 1_200, keepMs = 8_000, without = () => false } = {}) {
   const kept = new Map()
 
   const build = async (root) => {
@@ -90,7 +91,7 @@ export function createIndex({ maxEntries = 20_000, maxMs = 1_200, keepMs = 8_000
         const folder = child.isDirectory()
         // Links are left out: they may lead anywhere.
         if (!folder && !child.isFile()) continue
-        if (folder && SKIPPED.has(child.name.toLowerCase())) continue
+        if (folder && (SKIPPED.has(child.name.toLowerCase()) || without(path.join(dir, child.name)))) continue
         const at = rel ? `${rel}/${child.name}` : child.name
         if (isSecret(at) || isIgnored(rules, prefix ? `${prefix}/${at}` : at, folder)) continue
         if (entries.length >= maxEntries) {
@@ -124,7 +125,8 @@ const NOT_OPEN = 'That folder is not open in the desktop app.'
  * the service's live set of folders, `previewUrl` its link for a file.
  */
 export function createMentionRoutes({ defaultRoot, home, allowed, listArtifacts, previewUrl, mimeFor, respond, hide = (text) => text }) {
-  const index = createIndex()
+  // What chats were given and made is offered with the attachments, by the chat it is from.
+  const index = createIndex({ without: (folder) => folder === path.join(defaultRoot, 'chats') || chatOfFile(folder) !== null })
   const rootOf = (value) => {
     const root = typeof value === 'string' && value.trim() ? path.resolve(value.trim()) : defaultRoot
     return allowed.has(root) ? root : null
@@ -140,6 +142,27 @@ export function createMentionRoutes({ defaultRoot, home, allowed, listArtifacts,
       .sort((a, b) => b.score - a.score || a.entry.path.localeCompare(b.entry.path))
       .slice(0, count)
       .map(({ entry }) => ({ path: shownPath(entry.path), dir: entry.dir }))
+    // Files of the other folders open in the app, by their whole path: for a name, or for a path typed from its start.
+    const typed = query.replace(/\\/g, '/').replace(/^~(?=\/|$)/, slashes(home))
+    const whole = path.isAbsolute(typed)
+    if (whole || query.trim().length > 1) {
+      for (const folder of allowed) {
+        if (files.length >= count) break
+        const at = slashes(folder)
+        const under = typed.toLowerCase().startsWith(`${at.toLowerCase()}/`)
+        if (whole ? !under : folder === root) continue
+        const wanted = whole ? typed.slice(at.length + 1) : query
+        const more = (await index.entries(folder)).entries
+          .map((entry) => ({ entry, score: wanted ? fuzzyScore(wanted, entry.name, entry.path) : 1 }))
+          .filter((item) => item.score > 0)
+          .sort((a, b) => b.score - a.score || a.entry.path.localeCompare(b.entry.path))
+        for (const { entry } of more) {
+          if (files.length >= count) break
+          const full = `${at}/${entry.path}`
+          if (!files.some((file) => file.path === full)) files.push({ path: full, dir: entry.dir })
+        }
+      }
+    }
     const roots = root === defaultRoot ? [defaultRoot] : [root, defaultRoot]
     const artifacts = []
     for (const folder of roots) {
@@ -153,14 +176,15 @@ export function createMentionRoutes({ defaultRoot, home, allowed, listArtifacts,
   }
 
   /** The file a mention means, after every check; or why it cannot be used. */
-  const locate = async ({ root, kind, path: wanted }) => {
+  const locate = async ({ root, kind, path: wanted, everywhere }) => {
     if (typeof wanted !== 'string' || !wanted) return { error: 'There is nothing to open.' }
     let base = root
     let target
     if (kind === 'attachment') {
       // Kept files are named by their full path, so any chat can use them.
       target = path.resolve(defaultRoot, wanted)
-      base = [...allowed].flatMap((folder) => [path.join(folder, UPLOADS), path.join(folder, 'attachments')]).find((folder) => insideRoot(folder, target)) ?? ''
+      const kept = path.join(defaultRoot, 'chats')
+      base = chatOfFile(slashes(path.relative(defaultRoot, target))) && insideRoot(kept, target) ? kept : [...allowed].flatMap((folder) => [path.join(folder, UPLOADS), path.join(folder, 'attachments')]).find((folder) => insideRoot(folder, target)) ?? ''
       if (!base) return { error: 'That attachment is not in an open folder.' }
     } else if (kind === 'artifact') {
       const id = wanted.replace(/^chat\//, '')
@@ -168,7 +192,13 @@ export function createMentionRoutes({ defaultRoot, home, allowed, listArtifacts,
       if (!item) return { error: 'That artifact no longer exists.' }
       base = wanted.startsWith('chat/') ? root : defaultRoot
       target = item.entry
-    } else target = insideRoot(root, fullPath(root, wanted, home))
+    } else {
+      const full = fullPath(root, wanted, home)
+      // The person may name a file of any folder that is open in the app.
+      const other = everywhere === true && !insideRoot(root, full) ? [...allowed].find((folder) => insideRoot(folder, full)) : undefined
+      if (other) base = other
+      target = insideRoot(base, full)
+    }
     if (!target) return { error: "That path is outside this chat's folder." }
     const real = await realpath(target).catch(() => null)
     if (!real) return { error: 'It no longer exists.' }
@@ -225,10 +255,11 @@ export function createMentionRoutes({ defaultRoot, home, allowed, listArtifacts,
   }
 
   /** Saves an uploaded body under a free name in the chat's folder. */
-  const upload = async (req, root, rawName) => {
+  const upload = async (req, root, rawName, chat) => {
     const name = safeName(rawName)
     if (isSecret(name)) return { error: REFUSED }
-    const folder = path.join(root, UPLOADS)
+    const place = chatPlace(chat)
+    const folder = place ? path.join(defaultRoot, place, 'attachments') : path.join(root, UPLOADS)
     await mkdir(folder, { recursive: true })
     const partial = path.join(folder, `.${randomBytes(8).toString('hex')}.part`)
     let bytes = 0
@@ -266,7 +297,7 @@ export function createMentionRoutes({ defaultRoot, home, allowed, listArtifacts,
     if (address.pathname === '/mentions/upload') {
       // A folder the app has not opened is not written to; the workspace is.
       const root = rootOf(address.searchParams.get('root')) ?? defaultRoot
-      return respond(res, 200, await upload(req, root, address.searchParams.get('name')))
+      return respond(res, 200, await upload(req, root, address.searchParams.get('name'), address.searchParams.get('chat')))
     }
     if (address.pathname !== '/mentions') return respond(res, 404, { error: 'Not found.' })
     let raw = ''

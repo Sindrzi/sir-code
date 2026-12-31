@@ -112,6 +112,7 @@ context.get('/:id/context', async (c) => {
         notes,
         maxSubagentDepth: Math.max(0, Math.min(MAX_SUBAGENT_DEPTH, Number(settings?.subagent_depth ?? DEFAULT_SUBAGENT_DEPTH) || 0)),
         maxActiveSubagents: isSubagentLimit(settings?.subagent_limit) ? settings.subagent_limit : DEFAULT_SUBAGENT_LIMIT,
+        chat: conversationId,
         workdir: folder ? { path: folder, source: own ? 'chat' : 'project' } : null,
         catalog: catalogPrompt(order, { mcp: mcp.categories }),
         skills,

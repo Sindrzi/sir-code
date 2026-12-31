@@ -2,6 +2,7 @@
 // here, in the Worker (keyStore.ts says where they are kept); only the resulting
 // file goes to the desktop service, which reads and writes the workspace.
 
+import { chatPlace } from '../shared/chatPlace'
 import type { MessageAttachment } from '../shared/types'
 import type { Env } from './env'
 import { CF_EYES, CF_PICTURE, CF_PICTURE_FROM, pictureRequest, type PictureAsk } from './cloudflareAi'
@@ -104,6 +105,11 @@ export async function providerError(response: Response): Promise<string> {
   return detail || `The provider answered HTTP ${response.status}.`
 }
 
+/** Where a call works: the chat's folder, and the chat whose own folder is always open to it. */
+type Place = { root?: string; chat?: string }
+/** What gets no path goes to the chat's own folder, so chats never mix up what they made. */
+const ownFolder = ({ chat }: Place) => chatPlace(chat) ?? '.sircode'
+
 type LocalRead = { dataUrl?: string; name?: string; mediaType?: string; error?: string; path?: string; bytes?: number }
 
 async function localBinary(env: Env, action: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -131,8 +137,8 @@ const slug = (value: string, fallback: string) =>
  * service turns a workspace path into the tokenised preview and download
  * links the message renders.
  */
-async function attachSaved(env: Env, root: string | undefined, path: string, caption: string): Promise<MessageAttachment | undefined> {
-  const body = await localBinary(env, 'attach', { path, ...(root ? { root } : {}) })
+async function attachSaved(env: Env, place: Place, path: string, caption: string): Promise<MessageAttachment | undefined> {
+  const body = await localBinary(env, 'attach', { path, ...place })
   if (typeof body.error === 'string' || typeof body.url !== 'string' || typeof body.downloadUrl !== 'string' || typeof body.name !== 'string') return undefined
   const kinds = ['image', 'video', 'audio', 'pdf', 'file']
   return {
@@ -172,16 +178,16 @@ function pathForType(path: string, mediaType: string): string {
 }
 
 /** Saves a data URL in the workspace, returning the path or a short reason. */
-async function saveFile(env: Env, root: string | undefined, path: string, dataUrl: string, checkpoint?: CheckpointRef, allowOutside: AllowOutside = false): Promise<{ path?: string; note?: string }> {
-  const saved = await localBinary(env, 'write', { path, dataUrl, allowOutside, ...(root ? { root } : {}), ...(checkpoint ? { checkpoint } : {}) })
+async function saveFile(env: Env, place: Place, path: string, dataUrl: string, checkpoint?: CheckpointRef, allowOutside: AllowOutside = false): Promise<{ path?: string; note?: string }> {
+  const saved = await localBinary(env, 'write', { path, dataUrl, allowOutside, ...place, ...(checkpoint ? { checkpoint } : {}) })
   if (typeof saved.error === 'string') return { note: saved.error }
   return { path: typeof saved.path === 'string' ? saved.path : path }
 }
 
 /** Why a file cannot go to that place, asked before anything is made and paid for. */
-async function noPlace(env: Env, root: string | undefined, path: string, allowOutside: AllowOutside): Promise<ToolOutcome | null> {
+async function noPlace(env: Env, place: Place, path: string, allowOutside: AllowOutside): Promise<ToolOutcome | null> {
   if (!path) return null
-  const { refused } = await localBinary(env, 'place', { path, allowOutside, ...(root ? { root } : {}) })
+  const { refused } = await localBinary(env, 'place', { path, allowOutside, ...place })
   return typeof refused === 'string' ? { error: `Nothing was made. ${refused} Choose another path, or leave it out.` } : null
 }
 
@@ -190,7 +196,7 @@ async function noPlace(env: Env, root: string | undefined, path: string, allowOu
  * public text-to-image endpoint that needs no key, so the tool works out of
  * the box; a connected API takes precedence because it offers other models.
  */
-async function defaultImage(env: Env, input: ToolInput, root: string | undefined, checkpoint: CheckpointRef | undefined, allowOutside: AllowOutside): Promise<ToolOutcome> {
+async function defaultImage(env: Env, input: ToolInput, place: Place, checkpoint: CheckpointRef | undefined, allowOutside: AllowOutside): Promise<ToolOutcome> {
   const prompt = text(input.prompt, 4_000)
   if (!prompt) return { error: 'Describe the picture to make.' }
   const asked = ['1024x1024', '1536x1024', '1024x1536'].includes(String(input.size)) ? String(input.size) : '1024x1024'
@@ -222,9 +228,9 @@ async function defaultImage(env: Env, input: ToolInput, root: string | undefined
   if (!bytes.length) return { error: 'The default image service returned an empty file.' }
   const dataUrl = `data:${type};base64,${toBase64(bytes)}`
   const extension = type === 'image/png' ? 'png' : type === 'image/webp' ? 'webp' : 'jpg'
-  const requested = text(input.path, 300) || `.sircode/images/${slug(prompt, 'image')}-${Date.now()}.${extension}`
-  const saved = await saveFile(env, root, pathForType(requested, type), dataUrl, checkpoint, allowOutside)
-  const attachment = saved.path ? await attachSaved(env, root, saved.path, prompt) : undefined
+  const requested = text(input.path, 300) || `${ownFolder(place)}/images/${slug(prompt, 'image')}-${Date.now()}.${extension}`
+  const saved = await saveFile(env, place, pathForType(requested, type), dataUrl, checkpoint, allowOutside)
+  const attachment = saved.path ? await attachSaved(env, place, saved.path, prompt) : undefined
   const output = [
     `Generated a ${width}×${height} picture with ${model} (default image service, no API key).`,
     saved.path ? `Saved to ${saved.path}${attachment ? ' and attached it to the reply' : '; open it with open_path to show it'}.` : `It could not be saved: ${saved.note}`,
@@ -240,11 +246,11 @@ async function defaultImage(env: Env, input: ToolInput, root: string | undefined
 type Picture = { dataUrl: string; note: string; name: string }
 
 /** Saves a picture that an API made, attaches it and shows it to the model. */
-async function finishImage(env: Env, input: ToolInput, root: string | undefined, checkpoint: CheckpointRef | undefined, allowOutside: AllowOutside, { dataUrl, note, name }: Picture): Promise<ToolOutcome> {
+async function finishImage(env: Env, input: ToolInput, place: Place, checkpoint: CheckpointRef | undefined, allowOutside: AllowOutside, { dataUrl, note, name }: Picture): Promise<ToolOutcome> {
   const prompt = text(input.prompt, 4_000)
-  const requested = text(input.path, 300) || `.sircode/images/${slug(prompt, 'image')}-${Date.now()}.png`
-  const saved = await saveFile(env, root, pathForType(requested, dataUrl.slice(5, dataUrl.indexOf(';'))), dataUrl, checkpoint, allowOutside)
-  const attachment = saved.path ? await attachSaved(env, root, saved.path, prompt) : undefined
+  const requested = text(input.path, 300) || `${ownFolder(place)}/images/${slug(prompt, 'image')}-${Date.now()}.png`
+  const saved = await saveFile(env, place, pathForType(requested, dataUrl.slice(5, dataUrl.indexOf(';'))), dataUrl, checkpoint, allowOutside)
+  const attachment = saved.path ? await attachSaved(env, place, saved.path, prompt) : undefined
   const output = [
     note,
     saved.path ? `Saved to ${saved.path}${attachment ? ' and attached it to the reply' : '; open it with open_path to show it'}.` : `It could not be saved: ${saved.note}`,
@@ -268,8 +274,8 @@ const extraFields = (value: unknown): Record<string, string | number | boolean> 
     : {}
 
 /** A workspace picture, upright and made to fit what is asked. */
-async function sentPicture(env: Env, root: string | undefined, path: string, allowOutside: AllowOutside, limit: { side: number; bytes?: number; region?: Record<string, unknown> }): Promise<{ dataUrl: string } | { error: string }> {
-  const body = (await localBinary(env, 'picture', { path, allowOutside, ...limit, ...(root ? { root } : {}) })) as LocalRead
+async function sentPicture(env: Env, place: Place, path: string, allowOutside: AllowOutside, limit: { side: number; bytes?: number; region?: Record<string, unknown> }): Promise<{ dataUrl: string } | { error: string }> {
+  const body = (await localBinary(env, 'picture', { path, allowOutside, ...limit, ...place })) as LocalRead
   if (typeof body.dataUrl === 'string') return { dataUrl: body.dataUrl }
   return { error: body.error ?? `${path} could not be read.` }
 }
@@ -281,10 +287,10 @@ async function cloudflareFor(env: Env, owner: string): Promise<Connection | null
   return (await connectionsOf(env, owner, 'cloudflare'))[0] ?? null
 }
 
-async function generateImage(env: Env, owner: string, input: ToolInput, root: string | undefined, checkpoint: CheckpointRef | undefined, allowOutside: AllowOutside): Promise<ToolOutcome> {
+async function generateImage(env: Env, owner: string, input: ToolInput, place: Place, checkpoint: CheckpointRef | undefined, allowOutside: AllowOutside): Promise<ToolOutcome> {
   const prompt = text(input.prompt, 4_000)
   if (!prompt) return { error: 'Describe the picture to make.' }
-  const refused = await noPlace(env, root, text(input.path, 300), allowOutside)
+  const refused = await noPlace(env, place, text(input.path, 300), allowOutside)
   if (refused) return refused
   const asked = text(input.model, 200)
   const references = (Array.isArray(input.reference_images) ? input.reference_images : []).map((path) => text(path, 300)).filter(Boolean).slice(0, 4)
@@ -294,7 +300,7 @@ async function generateImage(env: Env, owner: string, input: ToolInput, root: st
   const connection = asked.startsWith('@cf/') || !own ? cloudflare : own
   if (!connection) {
     if (references.length) return { error: 'The free default service takes no reference pictures. Connect Cloudflare Workers AI or an image API in Settings → AI providers.' }
-    return defaultImage(env, input, root, checkpoint, allowOutside)
+    return defaultImage(env, input, place, checkpoint, allowOutside)
   }
 
   const viaCloudflare = connection === cloudflare
@@ -302,7 +308,7 @@ async function generateImage(env: Env, owner: string, input: ToolInput, root: st
   const sent: Uint8Array<ArrayBuffer>[] = []
   for (const path of references) {
     // FLUX.2 wants each of them under 512 pixels a side.
-    const read = await sentPicture(env, root, path, allowOutside, { side: viaCloudflare ? 511 : 2048 })
+    const read = await sentPicture(env, place, path, allowOutside, { side: viaCloudflare ? 511 : 2048 })
     if ('error' in read) return { error: read.error }
     sent.push(bytesOf(read.dataUrl))
   }
@@ -373,16 +379,16 @@ async function generateImage(env: Env, owner: string, input: ToolInput, root: st
   }
   if (!dataUrl) return { error: 'The image API returned no picture.' }
   const what = viaCloudflare ? (ask.width && ask.height ? `${ask.width}x${ask.height} ` : '') : `${size} `
-  return finishImage(env, input, root, checkpoint, allowOutside, { dataUrl, name: 'image.png', note: `Generated a ${what}picture with ${model} (${connection.name}).` })
+  return finishImage(env, input, place, checkpoint, allowOutside, { dataUrl, name: 'image.png', note: `Generated a ${what}picture with ${model} (${connection.name}).` })
 }
 
 /** Bytes for an audio file, from the workspace or a URL. */
-async function audioBytes(env: Env, input: ToolInput, root: string | undefined, allowOutside: AllowOutside): Promise<{ bytes: Uint8Array; name: string; type: string } | { error: string }> {
+async function audioBytes(env: Env, input: ToolInput, place: Place, allowOutside: AllowOutside): Promise<{ bytes: Uint8Array; name: string; type: string } | { error: string }> {
   const path = text(input.path, 300)
   const url = text(input.url, 2_000)
   if (!path && !url) return { error: 'Give an audio file path or an http(s) URL.' }
   if (path) {
-    const read = (await localBinary(env, 'read', { path, allowOutside, ...(root ? { root } : {}) })) as LocalRead
+    const read = (await localBinary(env, 'read', { path, allowOutside, ...place })) as LocalRead
     if (read.error) return { error: read.error }
     if (typeof read.dataUrl !== 'string') return { error: 'That file could not be read.' }
     const comma = read.dataUrl.indexOf(',')
@@ -405,13 +411,13 @@ async function audioBytes(env: Env, input: ToolInput, root: string | undefined, 
   return { bytes, name: /\.(mp3|mp4|m4a|wav|webm|ogg|oga|flac)$/i.test(name) ? name : `${name}.mp3`, type }
 }
 
-async function transcribeAudio(env: Env, owner: string, input: ToolInput, root: string | undefined, allowOutside: AllowOutside): Promise<ToolOutcome> {
+async function transcribeAudio(env: Env, owner: string, input: ToolInput, place: Place, allowOutside: AllowOutside): Promise<ToolOutcome> {
   const [connection] = await audioConnections(env, owner)
   if (!connection) {
     return { error: 'No audio API is connected. Add one in Settings → AI providers and mark it "Used for: Audio".' }
   }
   const model = text(input.model, 200) || connection.models.find((entry) => /whisper|transcribe/i.test(entry)) || connection.models[0] || 'whisper-1'
-  const audio = await audioBytes(env, input, root, allowOutside)
+  const audio = await audioBytes(env, input, place, allowOutside)
   if ('error' in audio) return { error: audio.error }
 
   const form = new FormData()
@@ -440,14 +446,14 @@ async function transcribeAudio(env: Env, owner: string, input: ToolInput, root: 
 
 const KOKORO_NAMES: Record<string, string> = { alloy: 'af_alloy', echo: 'am_echo', fable: 'bm_fable', onyx: 'am_onyx', nova: 'af_nova' }
 
-async function speak(env: Env, owner: string, input: ToolInput, root: string | undefined, checkpoint: CheckpointRef | undefined, allowOutside: AllowOutside): Promise<ToolOutcome> {
+async function speak(env: Env, owner: string, input: ToolInput, place: Place, checkpoint: CheckpointRef | undefined, allowOutside: AllowOutside): Promise<ToolOutcome> {
   const [connection] = await audioConnections(env, owner)
   if (!connection) {
     return { error: 'No audio API is connected. Add one in Settings → AI providers and mark it "Used for: Audio".' }
   }
   const content = text(input.text, 4_000)
   if (!content) return { error: 'Give the text to read aloud.' }
-  const refused = await noPlace(env, root, text(input.path, 300), allowOutside)
+  const refused = await noPlace(env, place, text(input.path, 300), allowOutside)
   if (refused) return refused
   const model = text(input.model, 200) || connection.models.find((entry) => /tts|speech|kokoro/i.test(entry)) || 'tts-1'
   const voice = ['alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer'].includes(String(input.voice)) ? String(input.voice) : 'alloy'
@@ -469,11 +475,11 @@ async function speak(env: Env, owner: string, input: ToolInput, root: string | u
   if (!response.ok) return { error: await providerError(response) }
   const bytes = new Uint8Array(await response.arrayBuffer())
   if (!bytes.length) return { error: 'The audio API returned no sound.' }
-  const requested = text(input.path, 300) || `.sircode/audio/${slug(content, 'speech')}-${Date.now()}.${wav ? 'wav' : 'mp3'}`
+  const requested = text(input.path, 300) || `${ownFolder(place)}/audio/${slug(content, 'speech')}-${Date.now()}.${wav ? 'wav' : 'mp3'}`
   const type = wav ? 'audio/wav' : 'audio/mpeg'
-  const saved = await saveFile(env, root, pathForType(requested, type), `data:${type};base64,${toBase64(bytes)}`, checkpoint, allowOutside)
+  const saved = await saveFile(env, place, pathForType(requested, type), `data:${type};base64,${toBase64(bytes)}`, checkpoint, allowOutside)
   if (!saved.path) return { error: `The audio was made but could not be saved: ${saved.note}` }
-  const attachment = await attachSaved(env, root, saved.path, content.slice(0, 120))
+  const attachment = await attachSaved(env, place, saved.path, content.slice(0, 120))
   return {
     output: [
       `Spoke ${content.length} characters with ${model} (${spoken.voice ?? 'default voice'}, ${connection.name}).`,
@@ -489,7 +495,7 @@ const OCR_LANGUAGES: Record<string, string> = { deu: 'ger', fra: 'fre', ces: 'cz
 const OCR_ENGINES = ['ocrspace', 'cloudflare', 'mistral'] as const
 
 /** Reads the text of a picture or PDF with one of the person's APIs. */
-async function ocrApi(env: Env, owner: string, input: ToolInput, root: string | undefined, allowOutside: AllowOutside): Promise<ToolOutcome> {
+async function ocrApi(env: Env, owner: string, input: ToolInput, place: Place, allowOutside: AllowOutside): Promise<ToolOutcome> {
   const path = text(input.path, 300)
   if (!path) return { error: 'Give the picture or PDF to read.' }
   const engine = OCR_ENGINES.find((each) => each === input.engine)
@@ -509,12 +515,12 @@ async function ocrApi(env: Env, owner: string, input: ToolInput, root: string | 
   if (pdf) {
     if (Object.keys(region).length) return { error: 'A region can only be read from a picture, not from a PDF.' }
     if (engine === 'cloudflare') return { error: 'The Cloudflare vision model reads pictures, not PDF files. Use OCR.space or Mistral for a PDF.' }
-    const read = (await localBinary(env, 'read', { path, allowOutside, ...(root ? { root } : {}) })) as LocalRead
+    const read = (await localBinary(env, 'read', { path, allowOutside, ...place })) as LocalRead
     if (typeof read.dataUrl !== 'string') return { error: read.error ?? `${path} could not be read.` }
     dataUrl = `data:application/pdf;base64,${read.dataUrl.slice(read.dataUrl.indexOf(',') + 1)}`
     if (engine === 'ocrspace' && bytesOf(dataUrl).length > 1_000_000) return { error: 'OCR.space’s free plan takes files up to 1 MB. Use engine mistral, or split the PDF.' }
   } else {
-    const read = await sentPicture(env, root, path, allowOutside, { region, ...(engine === 'ocrspace' ? { side: 2600, bytes: 1_000_000 } : { side: 2000, bytes: 2_800_000 }) })
+    const read = await sentPicture(env, place, path, allowOutside, { region, ...(engine === 'ocrspace' ? { side: 2600, bytes: 1_000_000 } : { side: 2000, bytes: 2_800_000 }) })
     if ('error' in read) return { error: read.error }
     dataUrl = read.dataUrl
   }
@@ -569,12 +575,12 @@ async function ocrApi(env: Env, owner: string, input: ToolInput, root: string | 
 }
 
 /** Typed questions to a decision model, with files and pictures from the workspace. */
-async function runDecision(env: Env, owner: string, input: ToolInput, root: string | undefined, allowOutside: AllowOutside): Promise<ToolOutcome> {
+async function runDecision(env: Env, owner: string, input: ToolInput, place: Place, allowOutside: AllowOutside): Promise<ToolOutcome> {
   // A path outside the folder stops the call: the reply asks the person, then runs it again.
   let outside = ''
   let keys = false
   const read = async (action: string, path: string) => {
-    const body = await localBinary(env, action, { path, allowOutside, ...(root ? { root } : {}) })
+    const body = await localBinary(env, action, { path, allowOutside, ...place })
     if (typeof body.outside === 'string') {
       outside ||= body.outside
       keys ||= body.keys === true
@@ -599,14 +605,14 @@ async function runDecision(env: Env, owner: string, input: ToolInput, root: stri
 }
 
 /** Runs one API-backed tool; null when the name belongs to another runner. */
-export async function runApiTool(env: Env, owner: string, name: string, input: unknown, root?: string, allowOutside: AllowOutside = false, checkpoint?: CheckpointRef, inAuto: AllowOutside = false): Promise<ToolOutcome | null> {
+export async function runApiTool(env: Env, owner: string, name: string, input: unknown, place: Place, allowOutside: AllowOutside = false, checkpoint?: CheckpointRef, inAuto: AllowOutside = false): Promise<ToolOutcome | null> {
   // These have no question of their own for a path outside: only a mode that works alone goes there.
   const auto = inAuto
   const value = input && typeof input === 'object' && !Array.isArray(input) ? (input as ToolInput) : {}
-  if (name === 'generate_image') return generateImage(env, owner, value, root, checkpoint, auto)
-  if (name === 'image_ocr') return ocrApi(env, owner, value, root, auto)
-  if (name === 'decide') return runDecision(env, owner, value, root, allowOutside)
-  if (name === 'transcribe_audio') return transcribeAudio(env, owner, value, root, auto)
-  if (name === 'speak') return speak(env, owner, value, root, checkpoint, auto)
+  if (name === 'generate_image') return generateImage(env, owner, value, place, checkpoint, auto)
+  if (name === 'image_ocr') return ocrApi(env, owner, value, place, auto)
+  if (name === 'decide') return runDecision(env, owner, value, place, allowOutside)
+  if (name === 'transcribe_audio') return transcribeAudio(env, owner, value, place, auto)
+  if (name === 'speak') return speak(env, owner, value, place, checkpoint, auto)
   return null
 }

@@ -180,8 +180,8 @@ export type PhoneStatus = {
 type DesktopBridge = {
   /** The system's name in Node: win32, darwin or linux. */
   platform?: string
-  attach: (kind: 'files' | 'folder') => Promise<Attachment[]>
-  copyToWorkspace: (paths: string[]) => Promise<Attachment[]>
+  attach: (kind: 'files' | 'folder', chat?: string) => Promise<Attachment[]>
+  copyToWorkspace: (paths: string[], chat?: string) => Promise<Attachment[]>
   workspace: () => Promise<string>
   /** Opens a project's folder to the tools for this run of the app. */
   allowWorkspace: (folder: string) => Promise<boolean>
@@ -223,15 +223,15 @@ type DesktopBridge = {
     /** `conflict` when the file changed since `version` was read; it is left alone then. */
     save: (file: string, change: { text: string; version?: string; bom?: boolean; crlf?: boolean; force?: boolean }) => Promise<{ version: string; size: number; conflict?: undefined } | { conflict: true }>
     /** How much of a text is a path, and whether it is a folder; null when nothing is there. `base` is the chat's folder. */
-    find: (text: string, base: string | null) => Promise<{ length: number; dir: boolean } | null>
+    find: (text: string, base: string | null, chat?: string) => Promise<{ length: number; dir: boolean } | null>
     preview: (file: string) => Promise<string>
     /** The file a reply shows with @path; null when there is no one such file. */
-    embed: (text: string, base: string | null) => Promise<EmbeddedFile | null>
-    open: (text: string, base: string | null) => Promise<{ ok: boolean; error?: string }>
+    embed: (text: string, base: string | null, chat?: string) => Promise<EmbeddedFile | null>
+    open: (text: string, base: string | null, chat?: string) => Promise<{ ok: boolean; error?: string }>
     /** The right-click menu of a file, drawn by the system. */
-    menu: (text: string, base: string | null) => Promise<{ ok: boolean; error?: string }>
+    menu: (text: string, base: string | null, chat?: string) => Promise<{ ok: boolean; error?: string }>
     onProblem: (listener: (message: string) => void) => () => void
-    server: (file: string, base: string | null) => Promise<ServerPlan | null>
+    server: (file: string, base: string | null, chat?: string) => Promise<ServerPlan | null>
     /** `chat` is where its page opens, also when another chat is on screen by then. */
     startServer: (file: string, chat: string | null, base: string | null) => Promise<ServerStart>
   }

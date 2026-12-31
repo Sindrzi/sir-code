@@ -137,7 +137,7 @@ mentions.get('/open', async (c) => {
 mentions.post('/upload', async (c) => {
   const name = c.req.query('name') ?? ''
   const body = c.req.raw.body
-  const params = new URLSearchParams({ name, root: (await folderFor(c)) ?? '' })
+  const params = new URLSearchParams({ name, root: (await folderFor(c)) ?? '', chat: c.req.query('chat') ?? '' })
   try {
     const response = await callService(c.env, `/mentions/upload?${params}`, { method: 'POST', body: body ?? '' })
     const saved = (await response.json()) as { error?: string }

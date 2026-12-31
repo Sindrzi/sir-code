@@ -125,7 +125,7 @@ export async function openMention(
 ): Promise<ServiceFile> {
   const read = (body: Record<string, unknown>) => askService<ServiceFile>(env, { action: 'read', ...want, ...body })
   if (mention.kind === 'artifact') return read({ kind: 'artifact', path: mention.ref, root: context.folder })
-  if (mention.kind !== 'attachment') return read({ kind: 'file', path: mention.ref, root: context.folder })
+  if (mention.kind !== 'attachment') return read({ kind: 'file', path: mention.ref, root: context.folder, everywhere: true })
   if (/[\\/]/.test(mention.ref)) return read({ kind: 'attachment', path: mention.ref })
   const [, messageId, n] = /^([\w-]+)\.(\d+)$/.exec(mention.ref) ?? []
   if (!messageId) return { error: 'its file was not kept.' }

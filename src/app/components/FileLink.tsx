@@ -10,6 +10,8 @@ import { useToast } from './ui'
 
 /** The folder that paths of this chat are read from. Null for a chat without one. */
 export const FileBase = createContext<string | null>(null)
+/** The chat they stand in: of two chats' files with one name, a name alone means its own. */
+export const FileChat = createContext('')
 
 /** A path the model linked to, as opposed to a web address. */
 export function filePathFromHref(href?: string): string | null {
@@ -28,14 +30,14 @@ export function filePathFromHref(href?: string): string | null {
 type Found = { length: number; dir: boolean } | null
 const KEPT = 15_000
 const asked = new Map<string, { at: number; answer: Promise<Found> }>()
-function findPath(text: string, base: string | null): Promise<Found> {
+function findPath(text: string, base: string | null, chat: string): Promise<Found> {
   const files = desktop()?.files
   if (!files?.find) return Promise.resolve(null)
-  const key = `${base ?? ''}\n${text}`
+  const key = `${chat}\n${base ?? ''}\n${text}`
   const known = asked.get(key)
   if (known && Date.now() - known.at < KEPT) return known.answer
   if (asked.size > 2_000) asked.clear()
-  const answer = files.find(text, base).catch(() => null)
+  const answer = files.find(text, base, chat).catch(() => null)
   asked.set(key, { at: Date.now(), answer })
   return answer
 }
@@ -43,16 +45,17 @@ function findPath(text: string, base: string | null): Promise<Found> {
 /** `sure` is a link at once, `maybe` when the disk has it. The text behind a path, as in "C:\My files\a.txt is ready", stays text. */
 export function PathText({ text, sure = false, code = false, whole = false, plain }: { text: string; sure?: boolean; code?: boolean; /** All of the text is the path. */ whole?: boolean; /** How it looks when it is no link. */ plain?: ReactNode }) {
   const base = useContext(FileBase)
+  const chat = useContext(FileChat)
   const [found, setFound] = useState<{ text: string; answer: Found } | null>(null)
   const needed = !whole || !sure
   useEffect(() => {
     if (!needed) return
     let live = true
-    void findPath(text, base).then((answer) => live && setFound({ text, answer }))
+    void findPath(text, base, chat).then((answer) => live && setFound({ text, answer }))
     return () => {
       live = false
     }
-  }, [text, base, needed])
+  }, [text, base, chat, needed])
 
   const answer = found?.text === text ? found.answer : null
   const other = plain ?? (code ? <code>{text}</code> : text)
@@ -88,12 +91,13 @@ function Pieces({ text }: { text: string }) {
 /** Opens a path in the side panel, or the menu of it. */
 export function useOpenPath() {
   const base = useContext(FileBase)
+  const chat = useContext(FileChat)
   const toast = useToast()
   return async (path: string, how: 'open' | 'menu' = 'open') => {
     const files = desktop()?.files
     if (!files) return toast('Open this file in the desktop app.', 'danger')
     try {
-      const result = await files[how](path, base)
+      const result = await files[how](path, base, chat)
       if (!result.ok) toast(result.error ?? 'Could not open this file.', 'danger')
     } catch {
       toast('Could not open this file.', 'danger')
@@ -105,6 +109,7 @@ export function useOpenPath() {
 export function FileLink({ path, children }: { path: string; children: ReactNode }) {
   const api = desktop()?.files
   const base = useContext(FileBase)
+  const chat = useContext(FileChat)
   const openPath = useOpenPath()
   const toast = useToast()
   const [plan, setPlan] = useState<ServerPlan | null>(null)
@@ -115,13 +120,13 @@ export function FileLink({ path, children }: { path: string; children: ReactNode
     if (!api?.server) return
     let live = true
     api
-      .server(path, base)
+      .server(path, base, chat)
       .then((found) => live && setPlan(found))
       .catch(() => live && setPlan(null))
     return () => {
       live = false
     }
-  }, [api, path, base])
+  }, [api, path, base, chat])
 
   const on = (how: 'open' | 'menu') => (event: MouseEvent) => {
     event.preventDefault()

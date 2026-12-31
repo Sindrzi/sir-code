@@ -51,6 +51,7 @@ import { fullPath, resolvePaths, shownPath, whichHome } from './resolvePaths.mjs
 import { createSkillFiles } from './skillFiles.mjs'
 import { createSkillPackages } from './skillPackages.mjs'
 import { commandEnds, commandText, readCommands } from '../src/shared/commandList.ts'
+import { chatPlace, isChatPlace, isOthers } from '../src/shared/chatPlace.ts'
 import { belowKeys, judgeKeys } from '../src/shared/keysFolder.ts'
 import { diffLines, editLines, lineRange, numbered, replaceOnce } from '../src/shared/tools/edits.mjs'
 import { formatFetchedPage, htmlToText } from '../src/shared/tools/pages.mjs'
@@ -187,6 +188,21 @@ const namesSecrets = (text) => /\.sircode["']?[\\/]+["']?(?:secrets(?:\.json|-ke
 
 const escapes = (root, target) => !within(root, target)
 
+/** The app's workspace, where the folder of each chat is; the service sets it when it starts. */
+let sharedRoot = ''
+/** The chat that a tool call works for, '' when none is named. */
+const callingChat = () => pathPolicy.getStore()?.chat ?? ''
+/** The calling chat's own folder (chatPlace.ts). No question there, whatever folder the chat works in. */
+const isOwnPlace = (target) => {
+  const place = chatPlace(callingChat())
+  if (!place || !sharedRoot) return false
+  const folder = path.join(sharedRoot, place)
+  if (!within(folder, target)) return false
+  // A link in it can lead anywhere.
+  const real = realOf(target)
+  return real !== null && within(path.join(realOf(sharedRoot) ?? sharedRoot, place), real)
+}
+
 /** Resolves a path against the chat's folder, refusing an escape unless allowed; `writes` when the call changes what is there. */
 function inside(root, relative, { folder = false, writes = false } = {}) {
   if (typeof relative !== 'string') throw new ToolError('A file path is required.')
@@ -198,7 +214,8 @@ function inside(root, relative, { folder = false, writes = false } = {}) {
   if (raw.includes('\0')) throw new ToolError('That path is not valid.')
   const unclear = whichHome(root, raw, homeFolder)
   if (unclear) throw new ToolError(unclear)
-  const target = fullPath(root, raw, homeFolder)
+  const target = sharedRoot && isChatPlace(raw) ? path.resolve(sharedRoot, raw) : fullPath(root, raw, homeFolder)
+  if (isOwnPlace(target)) return target
   const kind = places.judge(root, target)
   if (kind === 'refused') throw new ToolError(PRIVATE)
   const steers = writes && places.steers(target)
@@ -247,6 +264,11 @@ const cut = (raw, most = MAX_ANSWER, limit = roomFor(most), text = hide(raw)) =>
 async function walk(root, start, { depth = Infinity, limit = 400 } = {}) {
   const entries = []
   let truncated = false
+  // What other chats were given and made is theirs: it is only found by a path that leads there.
+  const chat = callingChat()
+  const sorted = chat && !isOthers(start, chat)
+  let others = false
+  const isTheirs = (absolute) => sorted && (isOthers(absolute, chat) || absolute === path.join(sharedRoot, 'attachments'))
   // From above, the places of the app are left out; one the person let the call into is shown.
   const judge = escapes(root, start) || places.judge(root, start) !== 'free' ? places.judgeBelow(start, start, { own: false }) : places.judgeBelow(root, start, { own: true })
   const visit = async (dir, level, prefix) => {
@@ -265,6 +287,10 @@ async function walk(root, start, { depth = Infinity, limit = 400 } = {}) {
       }
       const rel = prefix ? `${prefix}/${child.name}` : child.name
       const absolute = path.join(dir, child.name)
+      if (isTheirs(absolute)) {
+        others = true
+        continue
+      }
       if (judge(absolute, child.isSymbolicLink()) !== 'free') continue
       if (child.isDirectory()) {
         entries.push({ rel, dir: true, absolute })
@@ -281,7 +307,7 @@ async function walk(root, start, { depth = Infinity, limit = 400 } = {}) {
     }
   }
   await visit(start, 1, '')
-  return { entries, truncated }
+  return { entries, truncated, others }
 }
 
 let decoder1250
@@ -319,6 +345,8 @@ async function readText(file, root) {
   return buffer.toString('utf8')
 }
 
+const OTHERS = 'Folders with the attachments and pictures of other chats are left out.'
+
 async function listFiles(root, input) {
   const start = inside(root, input.path ?? '.', { folder: true })
   const info = await stat(start).catch(() => null)
@@ -327,7 +355,7 @@ async function listFiles(root, input) {
   const depth = Number.isInteger(input.depth) ? Math.min(5, Math.max(1, input.depth)) : 1
   const limit = Number.isInteger(input.limit) ? Math.min(1000, Math.max(1, input.limit)) : 200
   const matches = typeof input.pattern === 'string' && input.pattern ? globToRegExp(input.pattern) : null
-  const { entries, truncated } = await walk(root, start, { depth, limit: matches ? limit * 10 : limit })
+  const { entries, truncated, others } = await walk(root, start, { depth, limit: matches ? limit * 10 : limit })
   const shown = matches ? entries.filter((entry) => matches.test(entry.rel)) : entries
   const cutList = shown.slice(0, limit)
   const isEmpty = !shown.length
@@ -338,7 +366,8 @@ async function listFiles(root, input) {
   const notes = []
   if (truncated || shown.length > cutList.length) notes.push(`Showing ${cutList.length} of more; narrow the path or pass a pattern.`)
   if (depth < 5 && cutList.some((entry) => entry.dir)) notes.push('Folders are listed one level deep; pass depth to go deeper.')
-  if (isEmpty) return `${where(root)}\n\n${header}\n(empty)`
+  if (others) notes.push(OTHERS)
+  if (isEmpty) return `${where(root)}\n\n${header}\n(empty)${others ? `\n\n${OTHERS}` : ''}`
   return [where(root), '', header, ...lines, ...(notes.length ? ['', ...notes] : [])].join('\n')
 }
 
@@ -353,7 +382,7 @@ async function findFiles(root, input) {
   const matches = globToRegExp(pattern)
   // Search the whole workspace, not only the first `limit` entries: a name
   // search that stops before src/ because public/ is large is useless.
-  const { entries, truncated } = await walk(root, start, { depth: 12, limit: 12_000 })
+  const { entries, truncated, others } = await walk(root, start, { depth: 12, limit: 12_000 })
   const found = entries.filter((entry) => !entry.dir && matches.test(entry.rel))
   const shown = found.slice(0, limit)
   const header = `${display(root, start)} — ${shown.length} ${shown.length === 1 ? 'file' : 'files'} matching "${pattern}"`
@@ -361,6 +390,7 @@ async function findFiles(root, input) {
   const notes = []
   if (found.length > shown.length) notes.push(`Showing ${shown.length} of at least ${found.length}; narrow the folder or pattern.`)
   if (truncated) notes.push('The search stopped after 12,000 entries; narrow the folder or pattern.')
+  if (others) notes.push(OTHERS)
   return [where(root), '', header, ...(lines.length ? lines : ['(none)']), ...(notes.length ? ['', ...notes] : [])].join('\n')
 }
 
@@ -2330,7 +2360,8 @@ async function savePicture(sharp, root, output, prefix, raw, format) {
     target = inside(root, output, { writes: true })
     if (!IMAGE_FORMATS[path.extname(target).toLowerCase()]) target += extension
   } else {
-    target = inside(root, `${IMAGE_DIR}/${prefix}-${Date.now().toString(36)}${extension}`)
+    const place = chatPlace(callingChat())
+    target = inside(root, `${place ? `${place}/analysis` : IMAGE_DIR}/${prefix}-${Date.now().toString(36)}-${randomBytes(2).toString('hex')}${extension}`)
   }
   await mkdir(path.dirname(target), { recursive: true })
   await writeFile(target, encoded)
@@ -3159,6 +3190,7 @@ function answer(res, status, body) {
 export async function startAgentService({ root, port = PORT, log: print = () => {}, host = {}, previewTokenFile, dataFolder, stateFolder, onYield, home, githubFetch, key, appUrl } = {}) {
   if (!isKey(key)) throw new Error('The file service needs the local key; see local-key.mjs.')
   const defaultRoot = path.resolve(root)
+  sharedRoot = defaultRoot
   const log = (line) => print(hide(String(line)))
   homeFolder = home ?? os.homedir()
   places = createPlaces({ keys: path.join(home ?? os.homedir(), '.sircode'), data: dataFolder ? path.resolve(dataFolder) : null, state: stateFolder ? path.resolve(stateFolder) : null })
@@ -3573,6 +3605,34 @@ export async function startAgentService({ root, port = PORT, log: print = () => 
           endServing(chat)
           return respond(res, 200, { ok: true })
         }
+        if (req.method === 'POST' && (address.pathname === '/chats/forget' || address.pathname === '/chats/copy')) {
+          let raw = ''
+          for await (const chunk of req) {
+            raw += chunk
+            if (raw.length > 5_000_000) return respond(res, 413, { error: 'Too large.' })
+          }
+          let ids
+          try {
+            ids = JSON.parse(raw)
+          } catch {
+            return respond(res, 400, { error: 'Invalid JSON.' })
+          }
+          const folderOf = (chat) => (chatPlace(chat) ? path.join(defaultRoot, chatPlace(chat)) : null)
+          // A link in its place is not followed: only a folder the app made goes or is copied.
+          const isFolder = async (at) => (await lstat(at).catch(() => null))?.isDirectory() ?? false
+          const isMade = async (folder) => folder !== null && (await isFolder(path.dirname(folder))) && (await isFolder(folder))
+          if (address.pathname === '/chats/forget') {
+            for (const chat of Array.isArray(ids?.chats) ? ids.chats : []) {
+              const folder = folderOf(chat)
+              if (await isMade(folder)) await rm(folder, { recursive: true, force: true })
+            }
+            return respond(res, 200, { ok: true })
+          }
+          const [from, to] = [folderOf(ids?.from), folderOf(ids?.to)]
+          if (!to || !(await isMade(from)) || (await isFolder(to))) return respond(res, 200, { copied: false })
+          await cp(from, to, { recursive: true })
+          return respond(res, 200, { copied: true })
+        }
         if (address.pathname.startsWith('/checkpoints/')) return await checkpointRoutes(req, res, address)
         if (/^\/mcp(\/|$)/.test(address.pathname)) return await mcpRoutes(req, res, address)
         if (address.pathname.startsWith('/own-tools/')) return await ownToolRoutes(req, res, address)
@@ -3600,7 +3660,7 @@ export async function startAgentService({ root, port = PORT, log: print = () => 
             await migrateOnce(requested)
             let file
             try {
-              file = pathPolicy.run({ allowOutside: outsideOf(payload) }, () => inside(requested, payload?.path, { writes: ['place', 'write'].includes(payload?.action) }))
+              file = pathPolicy.run({ allowOutside: outsideOf(payload), chat: payload?.chat }, () => inside(requested, payload?.path, { writes: ['place', 'write'].includes(payload?.action) }))
             } catch (error) {
               if (payload?.action === 'place' && error instanceof ToolError) return respond(res, 200, { refused: error.message })
               throw error
@@ -3693,7 +3753,7 @@ export async function startAgentService({ root, port = PORT, log: print = () => 
               return respond(res, 200, { error: 'That project folder is not open in the desktop app. Reopen the project to give the tools access.' })
             }
             await migrateOnce(requested)
-            const file = inside(requested, payload?.path)
+            const file = pathPolicy.run({ chat: payload?.chat }, () => inside(requested, payload?.path))
             const info = await stat(file).catch(() => null)
             if (!info?.isFile()) return respond(res, 200, { error: `There is no file at ${display(requested, file)}.` })
             const mediaType = mimeFor(file)
@@ -3828,7 +3888,7 @@ export async function startAgentService({ root, port = PORT, log: print = () => 
                 return respond(res, 200, { error: 'That project folder is not open in the desktop app. Reopen the project to give the tools access.' })
               }
               if (allowed.has(requested)) await migrateOnce(requested)
-              const started = await pathPolicy.run({ allowOutside, secretUse: payload?.secretUse }, () =>
+              const started = await pathPolicy.run({ allowOutside, secretUse: payload?.secretUse, chat: payload?.chat }, () =>
                 recording(checkpoints.recorder(payload?.checkpoint, requested), () =>
                   startCommand(requested, payload?.input ?? {}, { timeoutMs: deadline, keep: payload?.keep === true, full: payload?.full === true, reads: payload?.reads === true }),
                 ),

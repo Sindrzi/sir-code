@@ -268,7 +268,7 @@ export async function startCommand(
   env: Env,
   input: unknown,
   root: string | undefined,
-  opts: { timeoutMs: number; keep: boolean; allowOutside: AllowOutside; full?: boolean; secretUse?: SecretUse; checkpoint?: CheckpointRef; reads?: boolean },
+  opts: { timeoutMs: number; keep: boolean; allowOutside: AllowOutside; full?: boolean; secretUse?: SecretUse; checkpoint?: CheckpointRef; reads?: boolean; chat?: string },
 ): Promise<StartedCommand> {
   return (await service<StartedCommand>(env, 'start', { input, ...(root ? { root } : {}), ...opts })) ?? { error: OFFLINE }
 }

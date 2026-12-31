@@ -4,6 +4,8 @@
 import type { Conversation } from '../shared/types'
 import { id, mapConversation, now } from './db'
 import { dropTasks } from './backgroundTasks'
+import { chatPlace } from '../shared/chatPlace'
+import { copyChatFiles, forgetChatFiles } from './chatFolders'
 import { askCheckpoints } from './checkpoints'
 import type { Env } from './env'
 import { dropGoals } from './goals'
@@ -16,7 +18,7 @@ import { abortSubagentRun } from './subagents'
  * steering directions stay with the original; a copy is a fresh chat with the
  * same messages, marks and per-message usage, not a second running session.
  */
-export async function duplicateConversation(db: D1Database, owner: string, conversationId: string): Promise<Conversation | null> {
+export async function duplicateConversation(env: Env, db: D1Database, owner: string, conversationId: string): Promise<Conversation | null> {
   const row = await db
     .prepare(`SELECT * FROM conversations WHERE owner_sub = ? AND id = ?`)
     .bind(owner, conversationId)
@@ -47,6 +49,10 @@ export async function duplicateConversation(db: D1Database, owner: string, conve
   const ids = new Map(oldIds.map((oldId) => [oldId, id()]))
   const at = now()
   const nextId = id()
+  // Its messages name the files by their path, which is another one in the copy.
+  const [from, to] = [chatPlace(conversationId), chatPlace(nextId)]
+  const copied = from && to && (await copyChatFiles(env, conversationId, nextId))
+  const moved = (text: string) => (copied && text ? text.replaceAll(from, to) : text)
   const title = `${String(row.title).replace(/\s+$/, '').slice(0, 72)} (copy)`
   const statements = [
     db
@@ -63,7 +69,7 @@ export async function duplicateConversation(db: D1Database, owner: string, conve
         at,
         row.project_id ?? null,
         typeof row.workdir === 'string' && row.workdir.trim() ? row.workdir.trim() : null,
-        row.summary ?? '',
+        moved(String(row.summary ?? '')),
         Number(row.summary_up_to ?? 0),
         // Copying an imported chat makes nothing in it more trusted.
         Number(row.imported_at ?? 0),
@@ -79,7 +85,7 @@ export async function duplicateConversation(db: D1Database, owner: string, conve
           `INSERT INTO messages (id, owner_sub, conversation_id, role, content, model, interrupted, created_at, aside, kind, meta, files_changed)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
-        .bind(ids.get(message.id), owner, nextId, message.role, message.content, message.model, message.interrupted, message.created_at, message.aside, message.kind, message.meta, message.files_changed),
+        .bind(ids.get(message.id), owner, nextId, message.role, moved(message.content), message.model, message.interrupted, message.created_at, message.aside, message.kind, message.meta, message.files_changed),
     ),
   ]
   if (oldIds.length) {
@@ -123,14 +129,14 @@ export async function duplicateConversation(db: D1Database, owner: string, conve
       statements.push(
         db
           .prepare(`INSERT INTO message_meta (message_id, owner_sub, reasoning, tools) VALUES (?, ?, ?, ?)`)
-          .bind(ids.get(item.message_id), owner, item.reasoning, item.tools),
+          .bind(ids.get(item.message_id), owner, item.reasoning, moved(item.tools)),
       )
     }
     for (const item of activity.results ?? []) {
       statements.push(
         db
           .prepare(`INSERT INTO message_activity (message_id, owner_sub, steps, duration_ms) VALUES (?, ?, ?, ?)`)
-          .bind(ids.get(item.message_id), owner, item.steps, item.duration_ms),
+          .bind(ids.get(item.message_id), owner, moved(item.steps), item.duration_ms),
       )
     }
     for (const item of usage.results ?? []) {
@@ -211,4 +217,5 @@ export async function deleteConversation(env: Env, db: D1Database, owner: string
   for (const helper of helpers.results ?? []) abortSubagentRun(helper.id)
   await db.batch(chatRows(db, owner, conversationId))
   await dropSecrets(env, 'chat', conversationId)
+  await forgetChatFiles(env, [conversationId])
 }

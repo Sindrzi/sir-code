@@ -5,10 +5,10 @@ const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('sircodeDesktop', {
   /** Opens the system picker and returns what the user chose, already prepared. */
-  attach: (kind) => ipcRenderer.invoke('sircode:attach', kind === 'folder' ? 'folder' : 'files'),
+  attach: (kind, chat) => ipcRenderer.invoke('sircode:attach', kind === 'folder' ? 'folder' : 'files', typeof chat === 'string' ? chat : ''),
   platform: process.platform,
   /** Copies files into the workspace, for when a message would get too long. */
-  copyToWorkspace: (paths) => ipcRenderer.invoke('sircode:copy', paths),
+  copyToWorkspace: (paths, chat) => ipcRenderer.invoke('sircode:copy', paths, chat),
   workspace: () => ipcRenderer.invoke('sircode:workspace'),
   /** Lets the tools work in a project's folder as well as the workspace. */
   allowWorkspace: (folder) => ipcRenderer.invoke('sircode:allow-workspace', folder),
@@ -64,16 +64,16 @@ contextBridge.exposeInMainWorld('sircodeDesktop', {
     preview: (file) => ipcRenderer.invoke('sircode:files-preview', file),
     office: (file) => ipcRenderer.invoke('sircode:files-office', file),
     save: (file, change) => ipcRenderer.invoke('sircode:files-save', file, change),
-    find: (text, base) => ipcRenderer.invoke('sircode:files-find', text, base),
-    embed: (text, base) => ipcRenderer.invoke('sircode:files-embed', text, base),
-    open: (text, base) => ipcRenderer.invoke('sircode:files-open', text, base),
-    menu: (text, base) => ipcRenderer.invoke('sircode:files-menu', text, base),
+    find: (text, base, chat) => ipcRenderer.invoke('sircode:files-find', text, base, chat),
+    embed: (text, base, chat) => ipcRenderer.invoke('sircode:files-embed', text, base, chat),
+    open: (text, base, chat) => ipcRenderer.invoke('sircode:files-open', text, base, chat),
+    menu: (text, base, chat) => ipcRenderer.invoke('sircode:files-menu', text, base, chat),
     onProblem: (listener) => {
       const handler = (_event, payload) => listener(payload.message)
       ipcRenderer.on('sircode:files-problem', handler)
       return () => ipcRenderer.removeListener('sircode:files-problem', handler)
     },
-    server: (file, base) => ipcRenderer.invoke('sircode:files-server', file, base),
+    server: (file, base, chat) => ipcRenderer.invoke('sircode:files-server', file, base, chat),
     startServer: (file, chat, base) => ipcRenderer.invoke('sircode:files-start-server', file, chat, base),
   },
   /** The sidebar's Artifacts panel: pages, decks, documents and files. */

@@ -6,7 +6,7 @@ import { openAttachmentPreview } from '../lib/attachmentPreview'
 import { cx } from '../lib/cx'
 import { desktop, type EmbeddedFile } from '../lib/desktop'
 import { answerRun, commandOf, plainOutput, startRun, stopRun, useRun } from '../lib/fileRuns'
-import { FileBase, useOpenPath } from './FileLink'
+import { FileBase, FileChat, useOpenPath } from './FileLink'
 import { useToast } from './ui'
 
 // A reply shows a file with @path: a picture, a player, a small page, or a card
@@ -24,17 +24,18 @@ const box = 'my-2.5 block max-w-[540px] overflow-hidden rounded-tile border bord
 export function FileEmbed({ file, written }: { file: string; written: string }) {
   const shows = useContext(Embeds)
   const base = useContext(FileBase)
+  const chat = useContext(FileChat)
   const [found, setFound] = useState<{ file: string; embed: EmbeddedFile | null } | null>(null)
   useEffect(() => {
     if (!shows) return
     let live = true
-    void Promise.resolve(desktop()?.files?.embed?.(file, base) ?? null)
+    void Promise.resolve(desktop()?.files?.embed?.(file, base, chat) ?? null)
       .catch(() => null)
       .then((embed) => live && setFound({ file, embed }))
     return () => {
       live = false
     }
-  }, [shows, file, base])
+  }, [shows, file, base, chat])
   const embed = found?.file === file ? found.embed : null
   if (!embed) return <>{written}</>
   return <Embed key={embed.path} embed={embed} />
