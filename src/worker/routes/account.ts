@@ -257,6 +257,7 @@ account.delete('/account/conversations', async (c) => {
     db.prepare(`DELETE FROM chat_imports WHERE owner_sub = ?`).bind(owner),
     db.prepare(`DELETE FROM prompt_queue WHERE owner_sub = ?`).bind(owner),
     db.prepare(`DELETE FROM question_answers WHERE owner_sub = ?`).bind(owner),
+    db.prepare(`DELETE FROM permission_rules WHERE owner_sub = ? AND scope = 'chat'`).bind(owner),
     db.prepare(`DELETE FROM conversations WHERE owner_sub = ?`).bind(owner),
   ])
   await dropSecrets(c.env, 'chat')

@@ -69,7 +69,7 @@ test('what replaced replies spent stays in the total', () => {
   expect(total.replaced?.cost).toBeCloseTo(0.04)
   // Adding fractions of a cent must not invent a replaced reply.
   expect(summarizeUsage([row({ cost: 0.1 }), row({ cost: 0.2 })], { tokens: 2_400, cost: 0.30000000000000004 }).replaced).toBeNull()
-  // A duplicated chat starts its own counter at zero but keeps its replies.
+  // Older replies can hold more than the chat's own counter, which began later.
   expect(summarizeUsage([row()], none)).toMatchObject({ tokens: 1_200, cost: 0.01, replaced: null })
 })
 

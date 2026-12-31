@@ -452,7 +452,21 @@ const SCHEMA = [
     ended_at INTEGER,
     PRIMARY KEY (owner_sub, conversation_id)
   )`,
+  // The replies generated here, for the daily count: id is the reply's. Apart
+  // from the messages, which are copied, imported, replaced and deleted.
+  `CREATE TABLE IF NOT EXISTS generations (
+    id TEXT PRIMARY KEY,
+    owner_sub TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    scheduled INTEGER NOT NULL DEFAULT 0
+  )`,
+  `CREATE INDEX IF NOT EXISTS generations_owner ON generations(owner_sub, created_at)`,
 ]
+
+// Midnight UTC, in SQL.
+const TODAY = `CAST(strftime('%s', 'now', 'start of day') AS INTEGER) * 1000`
+/** When the chat of a row began here: what is older came with a copy or an import. */
+const chatBegan = (conversation: string) => `COALESCE((SELECT MAX(c.created_at, c.imported_at) FROM conversations c WHERE c.id = ${conversation}), 0)`
 
 // Columns added after their table was first deployed. SQLite has no
 // "ADD COLUMN IF NOT EXISTS", so each runs once and a repeat is ignored.
@@ -595,6 +609,19 @@ const MIGRATIONS = [
   // unless the person chose something later.
   `ALTER TABLE prompt_queue ADD COLUMN set_at INTEGER NOT NULL DEFAULT 0`,
   `ALTER TABLE conversations ADD COLUMN model_at INTEGER NOT NULL DEFAULT 0`,
+  // The replies of the day this database began to keep generations: those still
+  // in a chat, those thrown away and those replaced. Once only, which the row
+  // with no id notes.
+  `INSERT OR IGNORE INTO generations (id, owner_sub, created_at, scheduled)
+   SELECT id, owner_sub, at, scheduled FROM (
+     SELECT m.id, m.owner_sub, m.created_at AS at, m.scheduled FROM messages m
+       WHERE m.role = 'assistant' AND m.created_at >= ${TODAY} AND m.created_at >= ${chatBegan('m.conversation_id')}
+     UNION ALL SELECT s.id, s.owner_sub, s.created_at, 0 FROM side_usage s
+       WHERE s.kind = 'discarded' AND s.created_at >= ${TODAY} AND s.created_at >= ${chatBegan('s.conversation_id')}
+     UNION ALL SELECT u.message_id, u.owner_sub, u.spent_at, 0 FROM message_usage u
+       WHERE u.spent_at >= ${TODAY} AND u.spent_at >= ${chatBegan('u.conversation_id')}
+   ) WHERE NOT EXISTS (SELECT 1 FROM generations WHERE id = '')`,
+  `INSERT OR IGNORE INTO generations (id, owner_sub, created_at) VALUES ('', '', 0)`,
 ]
 
 const ready = new WeakMap<D1Database, Promise<void>>()
@@ -741,6 +768,9 @@ export function mapMessage(r: Row): Message {
   return message
 }
 
+/** Lets a row of a reply in only while its message is there: the chat may have been deleted before the reply ended. */
+const WHILE_KEPT = `WHERE EXISTS (SELECT 1 FROM messages WHERE id = ? AND owner_sub = ?)`
+
 /**
  * Records the reply's working timeline: what the model thought, which tools it
  * used and how long it all took. A reply that answered straight away has no
@@ -753,16 +783,16 @@ export async function saveActivity(db: D1Database, owner: string, messageId: str
   await db.batch([
     db
       .prepare(
-        `INSERT INTO message_meta (message_id, owner_sub, reasoning, tools) VALUES (?, ?, ?, ?)
+        `INSERT INTO message_meta (message_id, owner_sub, reasoning, tools) SELECT ?, ?, ?, ? ${WHILE_KEPT}
          ON CONFLICT(message_id) DO UPDATE SET reasoning = excluded.reasoning, tools = excluded.tools`,
       )
-      .bind(messageId, owner, JSON.stringify(reasoning), JSON.stringify(tools)),
+      .bind(messageId, owner, JSON.stringify(reasoning), JSON.stringify(tools), messageId, owner),
     db
       .prepare(
-        `INSERT INTO message_activity (message_id, owner_sub, steps, duration_ms) VALUES (?, ?, ?, ?)
+        `INSERT INTO message_activity (message_id, owner_sub, steps, duration_ms) SELECT ?, ?, ?, ? ${WHILE_KEPT}
          ON CONFLICT(message_id) DO UPDATE SET steps = excluded.steps, duration_ms = excluded.duration_ms`,
       )
-      .bind(messageId, owner, JSON.stringify(steps), durationMs),
+      .bind(messageId, owner, JSON.stringify(steps), durationMs, messageId, owner),
   ])
 }
 
@@ -806,14 +836,14 @@ export async function saveUsage(
       .prepare(
         `INSERT INTO message_usage (message_id, owner_sub, model, prompt_tokens, completion_tokens, cached_tokens, cache_write_tokens, reasoning_tokens, tool_calls, tool_tokens, cost,
            requests, first_prompt, first_cached, peak_prompt, effort, source, speed)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? ${WHILE_KEPT}
          ON CONFLICT(message_id) DO UPDATE SET prompt_tokens = excluded.prompt_tokens, completion_tokens = excluded.completion_tokens,
            cached_tokens = excluded.cached_tokens, cache_write_tokens = excluded.cache_write_tokens,
            reasoning_tokens = excluded.reasoning_tokens, tool_calls = excluded.tool_calls,
            tool_tokens = excluded.tool_tokens, cost = excluded.cost, requests = excluded.requests, first_prompt = excluded.first_prompt,
            first_cached = excluded.first_cached, peak_prompt = excluded.peak_prompt, effort = excluded.effort, source = excluded.source, speed = excluded.speed`,
       )
-      .bind(messageId, owner, model, usage.prompt, usage.completion, cached, cacheWrite, reasoning, work.calls, work.tokens, cost, requests.length + (work.unknown ?? 0), requests[0]?.prompt ?? 0, requests[0]?.cached ?? 0, peak, work.effort ?? '', work.source ?? '', work.speed?.requests ? JSON.stringify(work.speed) : ''),
+      .bind(messageId, owner, model, usage.prompt, usage.completion, cached, cacheWrite, reasoning, work.calls, work.tokens, cost, requests.length + (work.unknown ?? 0), requests[0]?.prompt ?? 0, requests[0]?.cached ?? 0, peak, work.effort ?? '', work.source ?? '', work.speed?.requests ? JSON.stringify(work.speed) : '', messageId, owner),
   ])
 }
 
@@ -824,32 +854,23 @@ export function utcDay(at = now()): { start: number; end: number } {
   return { start: start.getTime(), end: start.getTime() + 86_400_000 }
 }
 
-/** Whether a message was written here, and did not come with an imported chat. */
-const WRITTEN_HERE = `NOT EXISTS (SELECT 1 FROM conversations c WHERE c.id = messages.conversation_id AND messages.created_at < c.imported_at)`
+/** Counts a reply toward its day; goes in with the reply's row. */
+export const countReply = (db: D1Database, owner: string, replyId: string, at: number, scheduled: boolean) =>
+  db.prepare(`INSERT INTO generations (id, owner_sub, created_at, scheduled) VALUES (?, ?, ?, ?)`).bind(replyId, owner, at, scheduled ? 1 : 0)
+
+/** Takes a reply back out of the count: nothing was generated. */
+export const uncountReply = (db: D1Database, owner: string, replyId: string) => db.prepare(`DELETE FROM generations WHERE owner_sub = ? AND id = ?`).bind(owner, replyId)
+
+const generatedToday = async (db: D1Database, owner: string, only = '') =>
+  Number((await db.prepare(`SELECT COUNT(*) AS n FROM generations WHERE owner_sub = ? AND created_at >= ?${only}`).bind(owner, utcDay().start).first<{ n: number }>())?.n ?? 0)
 
 /**
  * Replies generated today, including ones still streaming and ones the user
  * stopped: each one spent API credits, also one that left nothing to keep in
- * the chat. Regenerating counts; a request the API refused does not.
+ * the chat. Regenerating counts; a request the API refused does not. Copying,
+ * importing and deleting chats change nothing.
  */
-export async function repliesToday(db: D1Database, owner: string): Promise<number> {
-  const { start } = utcDay()
-  const row = await db
-    .prepare(
-      `SELECT (SELECT COUNT(*) FROM messages WHERE owner_sub = ?1 AND role = 'assistant' AND created_at >= ?2 AND ${WRITTEN_HERE})
-            + (SELECT COUNT(*) FROM side_usage s WHERE s.owner_sub = ?1 AND s.kind = 'discarded' AND s.created_at >= ?2
-                 AND NOT EXISTS (SELECT 1 FROM conversations c WHERE c.id = s.conversation_id AND s.created_at < c.imported_at)) AS n`,
-    )
-    .bind(owner, start)
-    .first<{ n: number }>()
-  return Number(row?.n ?? 0)
-}
+export const repliesToday = (db: D1Database, owner: string): Promise<number> => generatedToday(db, owner)
 
 /** Today's replies that scheduled tasks started, directly or through a chat of theirs. */
-export async function scheduledRepliesToday(db: D1Database, owner: string): Promise<number> {
-  const row = await db
-    .prepare(`SELECT COUNT(*) AS n FROM messages WHERE owner_sub = ? AND role = 'assistant' AND scheduled = 1 AND created_at >= ?`)
-    .bind(owner, utcDay().start)
-    .first<{ n: number }>()
-  return Number(row?.n ?? 0)
-}
+export const scheduledRepliesToday = (db: D1Database, owner: string): Promise<number> => generatedToday(db, owner, ' AND scheduled = 1')
