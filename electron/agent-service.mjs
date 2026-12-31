@@ -3335,6 +3335,7 @@ export async function startAgentService({ root, port = PORT, log: print = () => 
   const mentionRoutes = createMentionRoutes({ defaultRoot, home: homeFolder, allowed, listArtifacts, previewUrl, mimeFor, respond, hide: mask.ending })
   const mcp = createMcp({ file: path.join(home ?? os.homedir(), '.sircode', 'mcp.json'), log })
   const mcpRoutes = createMcpRoutes({ mcp, allowed, respond })
+  void mcp.connectAll().catch((error) => log(`MCP servers were not started: ${error?.message ?? error}`))
   const ownTools = createOwnTools({ ...(home ? { home } : {}), secrets, tasks: commandTasks, showFolder: host.showFolder })
   const ownToolRoutes = createOwnToolRoutes({ ownTools, allowed, defaultRoot, respond })
   const keyRoutes = createKeyRoutes({ keys: host.keys ?? null, stateFolder: stateFolder ? path.resolve(stateFolder) : null, answer, log })

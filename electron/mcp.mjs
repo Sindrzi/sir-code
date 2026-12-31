@@ -494,6 +494,11 @@ export function createMcp({ file, log = () => {}, connect = connectServer, times
       }
     },
 
+    /** Starts the person's servers, so what was connected is connected again after a restart or an update. */
+    async connectAll() {
+      for (const server of (await all()).servers) if (usable(server) && !closed) void start(server, sessionFor(server))
+    },
+
     async close() {
       closed = true
       await Promise.all([...sessions.keys()].map(drop))

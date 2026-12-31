@@ -453,3 +453,17 @@ test('the command "sircode:api-gen" starts the Perchance server that is part of 
   expect([result.state, result.error ?? '', result.tools]).toEqual(['ready', '', 5])
   expect(JSON.stringify(await one())).not.toContain('abcdefgh')
 }, 20_000)
+
+test('after a restart the servers that were connected are connected again, and a switched off one is not', async () => {
+  const { mcp, file } = setUp()
+  await mcp.save({ name: 'test', settings: stdio() })
+  await mcp.save({ name: 'other', settings: stdio() })
+  await mcp.setEnabled('user:other', false)
+  await mcp.close()
+  // The same file, as the next run of the app, also after an update, finds it.
+  const next = createMcp({ file })
+  cleanups.push(() => next.close())
+  await next.connectAll()
+  await until(async () => ((await next.list()) as McpList).servers.find((server) => server.id === ID)?.state === 'ready')
+  expect(((await next.list()) as McpList).servers.find((server) => server.id === 'user:other')?.state).toBe('off')
+})
