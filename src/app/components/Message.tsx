@@ -2,6 +2,7 @@ import { Brain, Check, CheckCircle2, ChevronDown, Copy, Download, FileText, Info
 import { useEffect, useState, type ReactNode, useRef } from 'react'
 import { useParams } from 'react-router'
 
+import { embeddedFiles } from '../../shared/pathText'
 import { compactMentions, expandLabels, tokensByLabel } from '../../shared/mentions'
 import type { ActivityStep, MessageAttachment, ReplySpeed as Speed, TokenUsage, ToolCall } from '../../shared/types'
 import { openAttachmentPreview, type PreviewItem } from '../lib/attachmentPreview'
@@ -331,7 +332,10 @@ export function AssistantMessage({
   const stopped = Boolean(interrupted) || (!streaming && !error && !content && steps.length === 0)
   const sourceTools = [...(tools ?? []), ...steps.flatMap((step) => (step.kind === 'tool' ? [step.tool] : []))]
   const sources = !streaming && content ? webSources(sourceTools) : []
-  const attachments = [...new Map(sourceTools.flatMap((tool) => tool.attachments ?? []).map((item) => [item.url, item])).values()]
+  const made = [...new Map(sourceTools.flatMap((tool) => tool.attachments ?? []).map((item) => [item.url, item])).values()]
+  // A picture that a tool made and the text shows with @path stands there once.
+  const inText = made.length ? embeddedFiles(content).map((file) => file.replace(/\\/g, '/')) : []
+  const attachments = made.filter((item) => !inText.some((file) => `/${file}`.endsWith(`/${item.path.replace(/\\/g, '/').replace(/^\.\//, '')}`)))
 
   return (
     <div className={cx('group flex gap-3.5', dim && 'opacity-55')}>

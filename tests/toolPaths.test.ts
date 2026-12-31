@@ -20,7 +20,7 @@ const NO_PATH = new Set([
   // Always in the folder's own .sircode/artifacts.
   'artifact_create.files', 'artifact_create.files[].path', 'artifact_create.files[].content', 'artifact_create.entry', 'artifact_update.path', 'artifact_read.path', 'artifact_delete.path',
   // About a file that another field names.
-  'find_files.pattern', 'edit_lines.edits[].after_line', 'read_skill.section', 'write_file.overwrite', 'download_file.overwrite', 'delete_file.recursive', 'attach_file.caption', 'present_plan.plan',
+  'find_files.pattern', 'edit_lines.edits[].after_line', 'read_skill.section', 'write_file.overwrite', 'download_file.overwrite', 'delete_file.recursive', 'present_plan.plan',
 ])
 
 test('every field of a tool that is a path is in the table', () => {

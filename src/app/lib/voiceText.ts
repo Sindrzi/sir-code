@@ -2,6 +2,8 @@
 // are spoken, sentence by sentence, and small rules about what was heard.
 // Pure, so every rule is tested without sound.
 
+import { embedPieces, lastName } from '../../shared/pathText'
+
 const NOTICES: Record<string, { code: string; table: string; formula: string }> = {
   en: { code: 'The code is in the chat.', table: 'The table is in the chat.', formula: 'The formula is in the chat.' },
   pl: { code: 'Kod jest na czacie.', table: 'Tabela jest na czacie.', formula: 'Wzór jest na czacie.' },
@@ -38,7 +40,9 @@ export function guessLanguage(text: string, fallback: string): string {
 
 /** One piece of Markdown as it should be said: no marks, no addresses. */
 export function cleanSpeech(markdown: string): string {
-  const text = markdown
+  const text = embedPieces(markdown)
+    .map((piece) => (piece.file ? lastName(piece.file) : piece.text))
+    .join('')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
     .replace(/\[\^[^\]]*\]/g, '')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')

@@ -393,7 +393,7 @@ function SubagentSession({ id, onClose }: { id: string; onClose: () => void }) {
                     </p>
                   ) : (
                     <div key={message.id} className="text-[13.5px] leading-relaxed">
-                      <Markdown className="prose-chat">{message.content}</Markdown>
+                      <Markdown className="prose-chat" embeds>{message.content}</Markdown>
                       <Tools message={message} />
                       {message.speed && (
                         <div className="relative mt-1.5 text-[11.5px] tabular-nums text-faint">

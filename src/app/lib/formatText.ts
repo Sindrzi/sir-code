@@ -10,7 +10,7 @@ import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import type { PluggableList } from 'unified'
 
-import { pathPieces, wholePath } from '../../shared/pathText'
+import { pathPieces, replaceEmbeds, wholePath } from '../../shared/pathText'
 
 /** Text and elements of a page, as `hast` names them. */
 export type Node = { type?: string; value?: string; url?: string; tagName?: string; properties?: Record<string, unknown>; children?: Node[]; position?: unknown; align?: unknown }
@@ -29,6 +29,13 @@ const cutPaths = (value: string, make: (text: string, kind: 'sure' | 'maybe') =>
 }
 
 const LEFT_ALONE = ['link', 'linkReference', 'image', 'imageReference', 'code', 'inlineCode', 'html', 'math', 'inlineMath', 'definition']
+/** Each @path as a link that Markdown.tsx draws as the file. What was written goes along, for when nothing is there. */
+const markEmbeds = (text: string) =>
+  replaceEmbeds(text, (file, written) => {
+    const part = (value: string) => encodeURIComponent(value.replace(/[\uD800-\uDFFF]/gu, '\uFFFD')).replace(/[()'*!~_]/g, (char) => `%${char.charCodeAt(0).toString(16)}`)
+    return `[&#64;](${FILE_LINK}embed:${part(file)}:${part(written)})`
+  })
+
 /** Turns the paths in a text into file links. */
 function remarkFilePaths() {
   return (tree: Node) => {
@@ -223,6 +230,6 @@ export function formatText(text: string, { breaks, colours }: How, most: number)
   const remark = [remarkFilePaths, remarkGfm, remarkMath, ...(breaks ? [remarkBreaks] : []), countCells(most)] as PluggableList
   const rehype = [rehypeFilePaths, katex, ...(colours ? [[rehypeHighlight, { detect: false, ignoreMissing: true }]] : []), take] as PluggableList
   // The component is a plain function. Its last plugin hands the tree over, so nothing is left for it to draw.
-  ReactMarkdown({ children: keepPaths(normalizeMath(text)), remarkPlugins: remark, rehypePlugins: rehype })
+  ReactMarkdown({ children: keepPaths(markEmbeds(normalizeMath(text))), remarkPlugins: remark, rehypePlugins: rehype })
   return slim(tree, most)
 }

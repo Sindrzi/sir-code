@@ -1147,16 +1147,19 @@ function pushOutput(session, text) {
   for (const wake of session.waiters.splice(0)) wake()
   for (const listener of TERMINAL_LISTENERS) {
     try {
-      listener(session.id, text)
+      listener(session.id, text, session.exited ? { code: session.code } : null)
     } catch {
       /* one broken listener must not stop the terminal */
     }
   }
 }
 
-/** Runs `shell` in a session, replacing whatever ran before it. */
-function attachShell(session, shell) {
-  const child = spawn(shell, [], { cwd: session.cwd, windowsHide: true, env: { ...process.env, ...session.env } })
+/** Runs `shell` in a session, replacing whatever ran before it. With `command` the session is that one command, and ends with it. */
+function attachShell(session, shell, command) {
+  const options = { cwd: session.cwd, windowsHide: true, env: { ...process.env, ...session.env } }
+  // A group of its own, so that stopping it also stops what it started.
+  session.group = Boolean(command) && process.platform !== 'win32'
+  const child = command ? spawn(command, { ...options, shell: true, detached: session.group }) : spawn(shell, [], options)
   session.child = child
   session.shell = shell
   session.exited = false
@@ -1181,13 +1184,19 @@ function attachShell(session, shell) {
     if (session.child !== child) return
     session.exited = true
     session.code = code
-    pushOutput(session, `\n[process exited with code ${code ?? 'unknown'}]`)
+    if (command) pushOutput(session, '')
+    else pushOutput(session, `\n[process exited with code ${code ?? 'unknown'}]`)
   })
 }
 
 function stopChild(session) {
   if (!session.child || session.exited) return
-  session.child.kill('SIGTERM')
+  try {
+    if (session.group && session.child.pid) process.kill(-session.child.pid, 'SIGTERM')
+    else session.child.kill('SIGTERM')
+  } catch {
+    /* it has just ended */
+  }
   if (process.platform === 'win32' && session.child.pid) spawn('taskkill', ['/pid', String(session.child.pid), '/T', '/F'], { stdio: 'ignore' })
 }
 
@@ -1230,7 +1239,7 @@ function noteLine(session, text, submit = true) {
 }
 
 /** `secrets` are those it was started with, as `{ id, name }`, for the chat `chat`. */
-function createSession(cwd, shellName, env = {}, { secrets = [], chat = '' } = {}) {
+function createSession(cwd, shellName, env = {}, { secrets = [], chat = '', command = '' } = {}) {
   const session = {
     env,
     secrets,
@@ -1248,7 +1257,7 @@ function createSession(cwd, shellName, env = {}, { secrets = [], chat = '' } = {
     waiters: [],
   }
   session.keys = keysStart(session)
-  attachShell(session, resolveShell(shellName))
+  attachShell(session, command || resolveShell(shellName), command)
   SESSIONS.set(session.id, session)
   return session
 }
@@ -1294,6 +1303,29 @@ async function terminalShell(root, input) {
 export function openUserTerminal({ cwd, shell } = {}) {
   const session = createSession(path.resolve(cwd || defaultWorkspace()), shell)
   return { id: session.id, shell: session.shell, cwd: session.cwd }
+}
+
+/** One command that the person started, such as a backend. The agent can read it like any terminal. */
+export function startUserRun({ cwd, command, file = null }) {
+  const session = createSession(path.resolve(cwd), undefined, { BROWSER: 'none' }, { command: String(command) })
+  session.file = file
+  return { id: session.id }
+}
+
+/** The runs of files, for a window that was loaded again. */
+export const userRuns = () =>
+  [...SESSIONS.values()].filter((session) => session.file).map(({ id, file, buffer, exited, code }) => ({ id, file, output: buffer, ended: exited ? { code } : null }))
+
+/** Ends what runs in a terminal; what it printed stays. */
+export function stopUserRun(id) {
+  const session = SESSIONS.get(String(id))
+  if (session) stopChild(session)
+  return Boolean(session)
+}
+
+/** Nothing the person started outlives the app. */
+export function stopAllRuns() {
+  for (const session of SESSIONS.values()) stopChild(session)
 }
 
 export function terminalSnapshot(id) {
@@ -1385,10 +1417,7 @@ async function terminalList(root, input) {
 async function terminalClose(root, input) {
   const session = toolSession(input.session)
   SESSIONS.delete(session.id)
-  if (!session.exited) {
-    session.child.kill('SIGTERM')
-    if (process.platform === 'win32' && session.child.pid) spawn('taskkill', ['/pid', String(session.child.pid), '/T', '/F'], { stdio: 'ignore' })
-  }
+  stopChild(session)
   return `Closed ${session.id}.`
 }
 

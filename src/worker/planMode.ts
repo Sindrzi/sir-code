@@ -174,7 +174,7 @@ const ALWAYS = [
   // Talking to the person (also how the app's voice sounds), and finding tools
   'present_plan', 'ask_questions', 'list_secrets', 'list_own_tools', 'todo_write', 'open_tools', 'search_tools', 'read_skill', 'list_skills', 'notify', 'voice_settings',
   // Files
-  'list_files', 'find_files', 'read_file', 'read_many', 'file_info', 'code_outline', 'diff_files', 'json_query', 'grep', 'attach_file', 'open_path', 'image_info',
+  'list_files', 'find_files', 'read_file', 'read_many', 'file_info', 'code_outline', 'diff_files', 'json_query', 'grep', 'open_path', 'image_info',
   'artifact_read', 'artifact_list',
   // The web
   'web_search', 'fetch_url', 'port_check', 'wait_for_http',

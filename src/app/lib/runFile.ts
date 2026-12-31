@@ -10,6 +10,7 @@ const RUNNERS: [RegExp, Runner][] = [
   [/\.zsh$/i, { program: 'zsh' }],
   [/\.ps1$/i, { program: 'pwsh', windows: 'powershell', args: '-ExecutionPolicy Bypass -File' }],
   [/\.(?:bat|cmd)$/i, { program: '', windows: 'cmd', args: '/c' }],
+  [/\.exe$/i, { program: '', windows: '&' }],
   [/\.rb$/i, { program: 'ruby' }],
   [/\.php$/i, { program: 'php' }],
   [/\.go$/i, { program: 'go', args: 'run' }],
@@ -28,6 +29,7 @@ export function runCommand(file: string, shell: string, windows: boolean): strin
   const runner = RUNNERS.find(([ending]) => ending.test(name))?.[1]
   const program = windows ? (runner?.windows ?? runner?.program) : runner?.program
   if (!runner || !program || /[\r\n]/.test(name)) return null
+  if (program === '&') return /powershell|pwsh/i.test(shell) ? `& './${name.replace(/'/g, "''")}'` : `"${name}"`
   const given = name.startsWith('-') ? `./${name}` : name
   const quoted = /powershell|pwsh/i.test(shell) ? `'${given.replace(/'/g, "''")}'` : /cmd/i.test(shell) ? `"${given}"` : `'${given.replace(/'/g, `'\\''`)}'`
   return [program, runner.args, quoted].filter(Boolean).join(' ')

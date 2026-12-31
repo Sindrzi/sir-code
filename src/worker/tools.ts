@@ -1166,22 +1166,6 @@ export const ALL_TOOLS: ToolDef[] = [
   {
     type: 'function',
     function: {
-      name: 'attach_file',
-      description:
-        'Attaches a workspace file to the reply so the person sees it in the chat: images show as a picture, video and audio with a player, PDFs and other files as a card with a Download button. Give a path relative to the workspace and an optional caption. Use it when the person should see or download a result; open_path only opens the sidebar preview and leaves nothing in the chat.',
-      parameters: {
-        type: 'object',
-        properties: {
-          path: { ...pathProp, description: 'The file to attach, relative to the workspace.' },
-          caption: { type: 'string', description: 'A short line shown under the file.' },
-        },
-        required: ['path'],
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
       name: 'image_info',
       description:
         "Reads an image's properties without changing it: pixel size, format, channels, alpha, orientation, density and file size. Use it before cropping so the coordinates are in the right range.",
@@ -1924,48 +1908,6 @@ export type ToolOutcome = {
 
 const OFFLINE = 'The local file service is not running, so the user\'s files cannot be reached. Open the Sir Code desktop app and try again.'
 
-const ATTACHMENTS = ['image', 'video', 'audio', 'pdf', 'file'] as const
-const byteLabel = (bytes: number) =>
-  bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`
-
-/** Asks the desktop service for a tokenised preview link to a workspace file. */
-async function attachFile(env: Env, input: unknown, root?: string): Promise<ToolOutcome> {
-  const value = input && typeof input === 'object' && !Array.isArray(input) ? (input as Record<string, unknown>) : {}
-  const path = typeof value.path === 'string' ? value.path.trim() : ''
-  if (!path) return { error: 'Give a path to the file to attach.' }
-  const caption = typeof value.caption === 'string' ? value.caption.trim().slice(0, 300) : ''
-  let response: Response
-  try {
-    response = await callService(env, '/attach', {
-      json: { path, ...(root ? { root } : {}) },
-      signal: AbortSignal.timeout(20_000),
-    })
-  } catch {
-    return { error: OFFLINE }
-  }
-  if (!response.ok) return { error: 'The local file service could not attach that file.' }
-  const body = (await response.json().catch(() => ({}))) as Record<string, unknown>
-  if (typeof body.error === 'string') return { error: body.error }
-  const kind = typeof body.kind === 'string' && (ATTACHMENTS as readonly string[]).includes(body.kind) ? (body.kind as MessageAttachment['kind']) : 'file'
-  if (typeof body.url !== 'string' || typeof body.downloadUrl !== 'string' || typeof body.name !== 'string') {
-    return { error: 'The local file service returned no preview link for that file.' }
-  }
-  const attachment: MessageAttachment = {
-    name: body.name,
-    path: typeof body.path === 'string' ? body.path : path,
-    kind,
-    bytes: typeof body.bytes === 'number' ? body.bytes : 0,
-    mediaType: typeof body.mediaType === 'string' ? body.mediaType : 'application/octet-stream',
-    url: body.url,
-    downloadUrl: body.downloadUrl,
-    ...(caption ? { caption } : {}),
-  }
-  return {
-    output: `Attached ${attachment.name} (${byteLabel(attachment.bytes)}) to the reply; the person can see it and download it there.`,
-    attachments: [attachment],
-  }
-}
-
 /**
  * Runs one tool call and returns what it produced, or why it did not. `root`
  * is the folder of the chat's project; without one the desktop app's own
@@ -1989,7 +1931,6 @@ export async function runTool(
   if (!TOOLS.some((tool) => tool.function.name === name)) return { error: `There is no tool called ${name}.` }
   // A chat with no folder has the whole computer, but the places of the app only with a yes.
   const allowOutside: AllowOutside = access.allowOutside === true || ((access.fullAccess || access.allowOutside === 'auto') && 'auto')
-  if (name === 'attach_file') return attachFile(env, input, root)
   if (name === 'voice_settings') return runVoiceSettings(env, owner, input)
   // These call a person's connected image or audio API or OpenCode, so the key stays
   // in the Worker and only the finished file goes to the desktop service.

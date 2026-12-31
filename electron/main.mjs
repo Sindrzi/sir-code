@@ -9,6 +9,7 @@
 import { app, BrowserWindow, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, nativeImage, Notification, safeStorage, screen, session, shell, systemPreferences, webContents } from 'electron'
 import { spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
+import { stat } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -20,14 +21,19 @@ import {
   hide,
   onTerminalOutput,
   openUserTerminal,
+  startUserRun,
+  stopAllRuns,
+  stopUserRun,
   switchUserTerminalShell,
   isProtected,
   terminalSnapshot,
+  userRuns,
   writeUserTerminal,
 } from './agent-service.mjs'
 import { READ_ANNOTATION, START_ANNOTATION, STOP_ANNOTATION, installAnnotation } from './annotation.mjs'
 import { attachPaths, copyIntoWorkspace } from './attachments.mjs'
 import { createChatPages } from './chatPages.mjs'
+import { fileKind } from '../src/shared/fileKinds.ts'
 import { createPathFinder, isNetwork } from './filePaths.mjs'
 import { listView, officeView, readView, saveView } from './fileView.mjs'
 import { createOpener, fileMenu } from './openWith.mjs'
@@ -1506,14 +1512,18 @@ ipcMain.handle('sircode:allow-workspace', (_event, folder) => {
 
 // The app's own terminal panel: the same shell sessions the agent's tools use.
 // Its output is pushed to the window as it arrives.
-onTerminalOutput((id, text) => {
-  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('sircode:terminal-data', { id, text })
+onTerminalOutput((id, text, ended) => {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('sircode:terminal-data', { id, text, ended })
 })
 
 ipcMain.handle('sircode:terminal-open', (_event, shell, cwd) => openUserTerminal({ cwd: typeof cwd === 'string' && path.isAbsolute(cwd) && existsSync(cwd) ? cwd : workspace, shell }))
 ipcMain.handle('sircode:terminal-write', (_event, id, input) => writeUserTerminal(id, input))
 ipcMain.handle('sircode:terminal-snapshot', (_event, id) => terminalSnapshot(id))
 ipcMain.handle('sircode:terminal-shell', (_event, id, shell) => switchUserTerminalShell(id, shell))
+// The play button of a file in a chat. Only a click of the person gets here.
+ipcMain.handle('sircode:terminal-run', (_event, cwd, command, file) => startUserRun({ cwd, command, file }))
+ipcMain.handle('sircode:terminal-runs', () => userRuns())
+ipcMain.handle('sircode:terminal-stop', (_event, id) => stopUserRun(id))
 ipcMain.handle('sircode:terminal-close', (_event, id) => closeUserTerminal(id))
 
 // The Files app in the right sidebar: listings, text, and streamable preview URLs.
@@ -1542,6 +1552,32 @@ const pickMatch = (matches, items) =>
   Menu.buildFromTemplate(matches.map((match) => ({ label: match.path.replace(/&/g, '&&'), ...items(match) }))).popup({ window: mainWindow ?? undefined })
 
 ipcMain.handle('sircode:files-find', (_event, text, base) => pathFinder().find(text, base))
+/** The file a reply shows with @path. Asked for each one that is drawn, so never for a file on another computer. */
+ipcMain.handle('sircode:files-embed', async (_event, text, base) => {
+  if (isNetwork(String(text))) return null
+  const { matches } = await pathFinder().resolve(text, base)
+  const [match] = matches
+  if (matches.length !== 1 || match.dir) return null
+  const info = await stat(match.path)
+  const kind = fileKind(match.path)
+  let url = null
+  if (['image', 'video', 'audio'].includes(kind)) url = await service?.personUrl?.(match.path)
+  else if (kind === 'page') {
+    // A page runs scripts, so one from outside the folders of the app waits for a click.
+    try {
+      url = service?.previewUrl?.(match.path) ?? null
+    } catch {
+      /* outside */
+    }
+  }
+  let plan = null
+  try {
+    plan = (await service?.serverPlan?.(match.path)) ?? null
+  } catch {
+    /* outside: it runs by itself or not at all */
+  }
+  return { path: match.path, size: info.size, kind, url: url && `${url}?v=${Math.round(info.mtimeMs)}`, plan }
+})
 ipcMain.handle('sircode:files-open', async (_event, text, base) => {
   const { matches, line } = await pathFinder().resolve(text, base)
   if (!matches.length) return { ok: false, error: NOT_THERE }
@@ -2101,6 +2137,7 @@ if (!app.requestSingleInstanceLock()) {
 app.on('window-all-closed', () => app.quit())
 app.on('will-quit', () => globalShortcut.unregisterAll())
 app.on('before-quit', () => {
+  stopAllRuns()
   notifier.closeAll()
   void phone?.then((gateway) => gateway.close()).catch(() => {})
   stopApp()
