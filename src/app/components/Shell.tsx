@@ -22,6 +22,7 @@ import { ConnectionBar } from '../remote/ConnectionBar'
 import { usePhone } from '../lib/phoneLayout'
 import { readViewport, viewportSize } from '../lib/viewport'
 import { onOpenChat, onTurnFinished, turnOf, useTurns, watchReplies } from '../lib/turn'
+import { hasWindowBar } from '../lib/windowBar'
 import { ConversationRow, MarkedChats } from './ConversationRow'
 import { DiffApp } from './DiffApp'
 import { Drawer } from './Drawer'
@@ -378,7 +379,7 @@ export function Shell() {
         {/* A chat has its own bar, with its title in it. */}
         {!onChat && (
           <PhoneBar>
-            <Logo size={24} />
+            {!hasWindowBar() && <Logo size={24} />}
           </PhoneBar>
         )}
         {!phone && <ConnectionBar />}
@@ -602,8 +603,8 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
   )
   return (
     <>
-      <div className="phone-drawer-top flex h-14 items-center justify-between px-4">
-        <Logo />
+      <div className={cx('phone-drawer-top flex h-14 items-center justify-between px-4', hasWindowBar() && (onClose ? 'justify-end' : 'hidden'))}>
+        {!hasWindowBar() && <Logo />}
         {onClose && (
           <Button variant="ghost" size="icon-sm" aria-label="Close menu" onClick={onClose}>
             <X />

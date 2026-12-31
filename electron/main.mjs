@@ -6,7 +6,7 @@
 // file service lives in this process: it is the only part that touches the
 // user's disk, and it is confined to the workspace folder chosen in the menu.
 
-import { app, BrowserWindow, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, nativeImage, Notification, safeStorage, screen, session, shell, systemPreferences, webContents } from 'electron'
+import { app, BrowserWindow, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, Notification, safeStorage, screen, session, shell, systemPreferences, webContents } from 'electron'
 import { spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
@@ -59,6 +59,7 @@ import { startServer } from './server.mjs'
 import { removalAsked, removeData } from './uninstallData.mjs'
 import { createUpdates } from './updates.mjs'
 import { keySession } from './window-key.mjs'
+import { barOptions, followWindow, serveWindowBar } from './windowBar.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 // Before the rename the app's data folder was named after the package
@@ -1529,8 +1530,7 @@ function createWindow() {
     minHeight: 520,
     title: 'Sir Code',
     icon: process.platform === 'win32' ? APP_ICON.replace(/png$/, 'ico') : APP_ICON,
-    backgroundColor: '#0f0f11',
-    autoHideMenuBar: false,
+    ...barOptions(process.platform, nativeTheme.shouldUseDarkColors),
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
@@ -1539,6 +1539,7 @@ function createWindow() {
     },
   })
   mainWindow = window
+  followWindow(window)
   // Dictation and voice mode use the microphone: only this app's own pages get
   // it here. Every other permission stays as Electron decides by default.
   window.webContents.session.setPermissionRequestHandler((contents, permission, callback, details) => {
@@ -1575,6 +1576,8 @@ function createWindow() {
   return window
 }
 
+serveWindowBar({ ipcMain, BrowserWindow, Menu, webContents })
+
 function menu(window) {
   return Menu.buildFromTemplate([
     {
@@ -1588,10 +1591,11 @@ function menu(window) {
             workspace = picked.filePaths[0]
             await startService()
             window.setTitle(`Sir Code — ${path.basename(workspace)}`)
+            Menu.setApplicationMenu(menu(window))
             window.reload()
           },
         },
-        { label: 'Workspace folder', enabled: false, click() {} },
+        { label: `Now: ${path.basename(workspace)}`, enabled: false, click() {} },
         ...(PACKED ? [{ label: 'Bring in chats from an old Sir Code folder…', click: () => void chooseOldChats(window) }] : []),
         { type: 'separator' },
         { role: 'reload' },

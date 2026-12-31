@@ -558,7 +558,7 @@ export function WebApp({
           </button>
           {menuOpen && (
             <div
-              className="scrollbar-thin absolute right-0 top-7 z-50 max-h-[calc(100vh-88px)] w-[252px] overflow-y-auto rounded-[13px] border border-line bg-surface p-1 shadow-dialog"
+              className="scrollbar-thin absolute right-0 top-7 z-50 max-h-[calc(100vh-88px-var(--bar,0px))] w-[252px] overflow-y-auto rounded-[13px] border border-line bg-surface p-1 shadow-dialog"
               role="menu"
               aria-label="Browser settings"
             >

@@ -7,6 +7,19 @@ contextBridge.exposeInMainWorld('sircodeDesktop', {
   /** Opens the system picker and returns what the user chose, already prepared. */
   attach: (kind, chat) => ipcRenderer.invoke('sircode:attach', kind === 'folder' ? 'folder' : 'files', typeof chat === 'string' ? chat : ''),
   platform: process.platform,
+  /** The window's own bar is drawn by the page: its buttons, state and menu. */
+  window: {
+    state: () => ipcRenderer.invoke('sircode:window-state'),
+    onState: (listener) => {
+      const handler = (_event, state) => listener(state)
+      ipcRenderer.on('sircode:window-state', handler)
+      return () => ipcRenderer.removeListener('sircode:window-state', handler)
+    },
+    do: (action) => ipcRenderer.invoke('sircode:window-do', action),
+    color: (color) => ipcRenderer.invoke('sircode:window-color', color),
+    menu: () => ipcRenderer.invoke('sircode:menu'),
+    runMenu: (id) => ipcRenderer.invoke('sircode:menu-run', id),
+  },
   /** Copies files into the workspace, for when a message would get too long. */
   copyToWorkspace: (paths, chat) => ipcRenderer.invoke('sircode:copy', paths, chat),
   workspace: () => ipcRenderer.invoke('sircode:workspace'),

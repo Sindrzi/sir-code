@@ -98,7 +98,7 @@ function Viewer({ request, onClose }: { request: PreviewRequest; onClose: () => 
       role="dialog"
       aria-modal
       aria-label={`Preview of ${item.label}`}
-      className="phone-full fixed inset-0 z-[55] flex flex-col bg-black/80 backdrop-blur-md"
+      className="below-bar phone-full fixed inset-0 z-[55] flex flex-col bg-black/80 backdrop-blur-md"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}

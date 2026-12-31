@@ -153,7 +153,7 @@ export function Drawer({
 
   if (!shown) return null
   return (
-    <div className="phone-area fixed inset-0 z-40 md:hidden" role="dialog" aria-modal={open} aria-label="Menu" data-drawer>
+    <div className="below-bar phone-area fixed inset-0 z-40 md:hidden" role="dialog" aria-modal={open} aria-label="Menu" data-drawer>
       <motion.div className="absolute inset-0 bg-black/40" style={{ opacity: shade }} onClick={() => onOpenChange(false)} />
       <motion.aside ref={panel} tabIndex={-1} className="phone-drawer absolute inset-y-0 left-0 flex w-[min(320px,86vw)] flex-col bg-bg shadow-dialog outline-none" style={{ x }}>
         {children}

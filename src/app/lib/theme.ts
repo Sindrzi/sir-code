@@ -2,6 +2,8 @@
 // window, like the other appearance preferences, and applied to <html> so every
 // component picks it up from the CSS variables.
 
+import { desktop } from './desktop'
+
 export type Theme = 'light' | 'dark' | 'system'
 
 const KEY = 'sircode.theme'
@@ -32,6 +34,8 @@ export const applyTheme = (theme: Theme) => {
   document.documentElement.dataset.theme = resolved
   document.documentElement.style.colorScheme = resolved
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', resolved === 'dark' ? DARK_BG : LIGHT_BG)
+  // Seen for a moment at the edge while the window grows.
+  void desktop()?.window?.color(resolved === 'dark' ? DARK_BG : LIGHT_BG)
 }
 
 export const writeTheme = (theme: Theme) => {

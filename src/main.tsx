@@ -7,6 +7,7 @@ import { takeKeyFromAddress } from './app/lib/localKey'
 import { isPhone, platform, setPlatform } from './app/lib/platform'
 import { applyTheme, readTheme, startThemeSync } from './app/lib/theme'
 import { followVisibleArea } from './app/lib/visibleArea'
+import { makeRoomForWindowBar } from './app/lib/windowBar'
 import 'katex/dist/katex.min.css'
 import './styles.css'
 import './phone.css'
@@ -15,6 +16,7 @@ import './phone.css'
 migrateLegacyStorage(localStorage)
 applyTheme(readTheme())
 startThemeSync()
+makeRoomForWindowBar()
 followVisibleArea()
 // While developing `?phone` leaves the address with the first click.
 if (isPhone()) setPlatform({ ...platform(), phone: true })

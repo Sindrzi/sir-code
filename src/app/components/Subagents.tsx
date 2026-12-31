@@ -328,7 +328,7 @@ function SubagentSession({ id, onClose }: { id: string; onClose: () => void }) {
   const count = siblings.length
 
   return createPortal(
-    <div ref={panel} role="dialog" aria-modal="true" aria-label="Subagent session" className="phone-full fixed inset-0 z-[60] flex flex-col bg-bg/95 backdrop-blur-sm">
+    <div ref={panel} role="dialog" aria-modal="true" aria-label="Subagent session" className="below-bar phone-full fixed inset-0 z-[60] flex flex-col bg-bg/95 backdrop-blur-sm">
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-3 md:px-5">
         <button
           type="button"

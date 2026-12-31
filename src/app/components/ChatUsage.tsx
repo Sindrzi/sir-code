@@ -118,7 +118,7 @@ export function ChatUsage({
         id={panelId}
         role="dialog"
         aria-label="Chat usage"
-        className="scrollbar-thin absolute right-2 top-full z-40 mt-1 max-h-[calc(100dvh-160px)] w-[272px] max-w-[calc(100vw-16px)] overflow-y-auto rounded-[14px] bg-surface p-3.5 text-[12.5px] shadow-pop md:right-3"
+        className="scrollbar-thin absolute right-2 top-full z-40 mt-1 max-h-[calc(100dvh-160px-var(--bar,0px))] w-[272px] max-w-[calc(100vw-16px)] overflow-y-auto rounded-[14px] bg-surface p-3.5 text-[12.5px] shadow-pop md:right-3"
       >
         <div className="flex items-baseline justify-between gap-3">
           <span className="font-medium text-fg">Context now</span>
