@@ -228,6 +228,7 @@ account.delete('/account/conversations', async (c) => {
     db.prepare(`DELETE FROM message_usage WHERE owner_sub = ?`).bind(owner),
     db.prepare(`DELETE FROM side_usage WHERE owner_sub = ?`).bind(owner),
     db.prepare(`DELETE FROM messages WHERE owner_sub = ?`).bind(owner),
+    db.prepare(`DELETE FROM reply_drafts WHERE owner_sub = ?`).bind(owner),
     db.prepare(`DELETE FROM conversation_marks WHERE owner_sub = ?`).bind(owner),
     db.prepare(`DELETE FROM chat_pictures WHERE owner_sub = ?`).bind(owner),
     // An import that is being written sees that its row is gone, and stops.

@@ -2,6 +2,7 @@
 // server-sent event stream of ChatEvent JSON (shared/types.ts). The browser
 // never talks to the model API directly; this route does, with the server key.
 
+import { dropDraft, keepDraft, openDraft } from '../replyDrafts'
 import { keepStoppedReply } from '../replyOutcome'
 import { Hono, type Context } from 'hono'
 import { streamSSE, type SSEStreamingApi } from 'hono/streaming'
@@ -526,10 +527,11 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
     db
       .prepare(`INSERT INTO messages (id, owner_sub, conversation_id, role, content, model, created_at, aside, scheduled) VALUES (?, ?, ?, 'assistant', '', ?, ?, ?, ?)`)
       .bind(assistantMessageId, owner, conversation.id, model, replyAt, aside ? 1 : 0, scheduledReply ? 1 : 0),
+    openDraft(db, owner, { id: assistantMessageId, conversationId: conversation.id, replaces: rewrite }),
   )
   await db.batch(statements)
   if (entry.overtaken) {
-    await db.prepare(`DELETE FROM messages WHERE owner_sub = ? AND id = ?`).bind(owner, assistantMessageId).run()
+    await db.batch([db.prepare(`DELETE FROM messages WHERE owner_sub = ? AND id = ?`).bind(owner, assistantMessageId), dropDraft(db, owner, assistantMessageId)])
     return c.json({ error: 'goal', message: 'The person came first.' }, 410)
   }
   // From here on it is the reply of this chat, and what comes now joins it.
@@ -914,28 +916,38 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
       }
       return !gone
     }
-    const save = async (interrupted: boolean) => {
-      endThought()
-      // A tool the model decided on is work even if the stop arrived before its
-      // timeline step was pushed: keep one entry per call, newest state wins.
-      const activity: ActivityStep[] = [...steps]
+    // A tool the model decided on is work even if the stop arrived before its
+    // timeline step was pushed: keep one entry per call, newest state wins.
+    const activityNow = (): ActivityStep[] => {
+      const activity: ActivityStep[] = steps.map((step) => (step === openThought ? { ...step, ms: Date.now() - step.startedAt } : step))
       const seen = new Set(activity.filter((step) => step.kind === 'tool').map((step) => (step.kind === 'tool' ? step.tool.id : '')))
       for (const [toolId, tool] of tools) {
         if (!seen.has(toolId)) activity.push({ kind: 'tool', tool, startedAt, ms: 0 })
       }
+      return activity
+    }
+    const workOf = (activity: ActivityStep[]) => ({
+      ...toolUsageOf(activity),
+      requests,
+      unknown,
+      effort,
+      speed: (measured = speed.result()),
+      source: noticeRow ? String(noticeRow.kind || 'task') : scheduleId ? 'schedule' : internal ? 'launch' : '',
+    })
+    // The app can be closed at any moment, and then nothing below runs.
+    const draft = keepDraft(db, owner, assistantMessageId, () => {
+      const activity = activityNow()
+      return { text, steps: activity, durationMs: Date.now() - startedAt, model, usage: totalUsage, cost: costNow(), work: workOf(activity) }
+    })
+    const save = async (interrupted: boolean) => {
+      endThought()
+      const activity = activityNow()
       // The reply is placed where it finished, so directions sent while it ran
       // stay before it when the conversation is read back.
       const at = Date.now()
       await db.prepare(`UPDATE messages SET content = ?, interrupted = ?, created_at = ? WHERE owner_sub = ? AND id = ?`).bind(text, interrupted ? 1 : 0, at, owner, assistantMessageId).run()
       await saveActivity(db, owner, assistantMessageId, activity, at - startedAt)
-      await saveUsage(db, owner, assistantMessageId, model, totalUsage, costNow(), {
-        ...toolUsageOf(activity),
-        requests,
-        unknown,
-        effort,
-        speed: (measured = speed.result()),
-        source: noticeRow ? String(noticeRow.kind || 'task') : scheduleId ? 'schedule' : internal ? 'launch' : '',
-      })
+      await saveUsage(db, owner, assistantMessageId, model, totalUsage, costNow(), workOf(activity))
       return at
     }
     const discard = async () => {
@@ -1838,6 +1850,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
       try {
         await stopping
       } finally {
+        await draft.close().catch((error) => console.error('Could not clear a finished draft', error))
         // From here on a notice wakes the chat instead of joining this reply;
         // one that came too late to be read does so now.
         replies.end(assistantMessageId)

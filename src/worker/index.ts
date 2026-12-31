@@ -36,6 +36,7 @@ import { shell } from './routes/shell'
 import { subagents } from './routes/subagents'
 import { voice } from './routes/voice'
 import { usage } from './routes/usage'
+import { recoverOnce } from './replyDrafts'
 import { setAppFetch } from './wake'
 
 const app = new Hono<AppContext>()
@@ -55,6 +56,8 @@ api.use('*', async (c, next) => {
   waitUntil(reviveTasks({ env: c.env, db: c.get('db'), owner: c.get('user').sub, waitUntil }).catch((error) => console.error('Could not settle earlier tasks', error)))
   waitUntil(sweepOnce(c.get('db'), c.get('user').sub).catch((error) => console.error('Could not clear an unfinished import', error)))
   waitUntil(moveKeys(c.env, c.get('db'), c.get('user').sub).catch((error) => console.error('Could not move the keys:', error instanceof Error ? error.message : 'failed')))
+  // Awaited: a chat that is opened has to show the reply the last run left in it.
+  await recoverOnce(c.get('db'), c.get('user').sub).catch((error) => console.error('Could not bring back interrupted replies', error))
   await next()
 })
 api.route('/', account)
