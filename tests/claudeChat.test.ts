@@ -116,12 +116,14 @@ test('a tool called before it was opened is checked first', async () => {
 
 test('a /think draft that is declined or meets a full context is not paid for twice', async () => {
   for (const [stop, code] of [['refusal', 'declined'], ['model_context_window_exceeded', 'context_full']] as const) {
-    server.aside = undefined
-    server.answers = [() => answer([{ text: ['A draft'] }], { stop }), () => answer([{ text: ['Again.'] }])]
-    const before = server.asked.length
+    // The draft has no tools either, and the chat's name may be asked for before it or after it.
+    server.aside = ({ body }) => (JSON.stringify(body.system).includes('You name conversations') ? answer([{ text: ['A title'] }]) : answer([{ text: ['A draft'] }], { stop }))
+    server.answers = [() => answer([{ text: ['Again.'] }])]
+    const [before, beside] = [server.asked.length, server.beside.length]
     const { error } = await say('Hi', { think: true, internal: true })
     expect(error).toMatchObject({ code })
-    expect(server.asked.slice(before).filter(({ body }) => body.tools)).toEqual([])
+    expect(server.asked.slice(before)).toEqual([])
+    expect(server.beside.slice(beside).filter(({ body }) => !JSON.stringify(body.system).includes('You name conversations'))).toHaveLength(1)
   }
 })
 
