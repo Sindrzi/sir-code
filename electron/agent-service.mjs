@@ -12,7 +12,7 @@
 
 import { spawn } from 'node:child_process'
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { createReadStream, existsSync, realpathSync } from 'node:fs'
 import { chmod, lstat, readFile, readdir, realpath, stat, statfs } from 'node:fs/promises'
 import { connect } from 'node:net'
@@ -27,7 +27,7 @@ import { runBrowserTool, BROWSER_TOOL_NAMES } from './browser-control.mjs'
 import { hostOfChat } from './chatPages.mjs'
 import { runComputerUse, COMPUTER_USE_TOOL_NAMES } from './computer-use.mjs'
 // Everything that writes comes from here, so a reply's changes can be undone.
-import { commandWatch, cp, createCheckpointRoutes, createCheckpoints, mkdir, recording, rename, rm, rmdir, withoutContent, writeFile } from './checkpoints.mjs'
+import { commandWatch, cp, createCheckpointRoutes, createCheckpoints, mkdir, recording, rename, replace, rm, rmdir, saveStream, withoutContent, writeFile } from './checkpoints.mjs'
 import { createRanker, EMBEDDING_VERSION, modelEmbed, vectorFile } from './embeddings.mjs'
 import { isKey, KEY_HEADER, sameKey } from './local-key.mjs'
 import { createSpeech } from './speech.mjs'
@@ -48,6 +48,7 @@ import { createMentionRoutes } from './mentions.mjs'
 import { createCommandFiles } from './commandFiles.mjs'
 import { createPlaces, realOf, within } from './protectedPlaces.mjs'
 import { fullPath, resolvePaths, shownPath, whichHome } from './resolvePaths.mjs'
+import { pageAddress } from './webAddress.mjs'
 import { createSkillFiles } from './skillFiles.mjs'
 import { createSkillPackages } from './skillPackages.mjs'
 import { commandEnds, commandText, readCommands } from '../src/shared/commandList.ts'
@@ -76,8 +77,11 @@ const MAX_BACKGROUND = 7_200_000
 /** Directories never worth walking: noise, and enormous. */
 const IGNORED = new Set(['node_modules', '.git', '.cache', 'dist', '.next', '__pycache__', '.wrangler'])
 
-/** Loopback preview URLs carry this; <img> and <video> cannot send the tool header. */
-/** A stable, private token for preview links, kept across app restarts. */
+/**
+ * What the keys in preview links are made from, kept across app restarts so
+ * that links in saved messages go on working. Older messages have it in their
+ * links itself; see `previewed`.
+ */
 async function previewTokenFor(file) {
   if (typeof file === 'string' && file.trim()) {
     try {
@@ -184,7 +188,13 @@ export const isProtected = (root, target) => places.judge(root, target) !== 'fre
 /** The file in `HEAD:src/a.ts`, `1,5:src/a.ts` or `:(top)src/a.ts`; else the text itself. */
 const afterColon = (text) => (/^[A-Za-z]:[\\/]/.test(text) ? text : text.replace(/^:\([^)]*\)|^:[!^/]+|^[^:]*:(?!$)/, ''))
 /** A command that names the file outright. The mask covers what other ways may print. */
-const namesSecrets = (text) => /\.sircode["']?[\\/]+["']?(?:secrets(?:\.json|-key)|own-tools\.json)|\.sircode[^]*\bown-tools\.json/i.test(String(text))
+const namesSecrets = (given) => {
+  const text = String(given)
+  if (/\.sircode["']?[\\/]+["']?(?:secrets(?:\.json|-key)|own-tools\.json)/i.test(text)) return true
+  // In two steps: one pattern for both would read the rest of the text again for every `.sircode`.
+  const folder = text.search(/\.sircode/i)
+  return folder >= 0 && /\bown-tools\.json/i.test(text.slice(folder + '.sircod'.length))
+}
 
 const escapes = (root, target) => !within(root, target)
 
@@ -331,6 +341,13 @@ function decode(chunk) {
   }
   if (decoder1250) return decoder1250.decode(chunk)
   return text.replace(/\uFFFD/g, ' ')
+}
+
+/** Gives a stream of a program as text, also when a letter falls on the edge of two chunks. */
+function readOutput(stream, take) {
+  const letters = wholeLetters()
+  stream.on('data', (chunk) => take(decode(letters.push(chunk))))
+  stream.on('end', () => take(decode(letters.end())))
 }
 
 const where = (root) => `Workspace folder: ${root}`
@@ -672,6 +689,9 @@ async function createDirTool(root, input) {
   return `${existing ? 'Folder already existed' : 'Created folder'} ${display(root, dir)}/`
 }
 
+/** Where an entry really stands: its folder with links resolved, but not the entry itself. */
+const entryOf = (target) => path.join(realOf(path.dirname(target)) ?? path.dirname(target), path.basename(target))
+
 async function moveFileTool(root, input) {
   const from = inside(root, input.from, { writes: true })
   const to = inside(root, input.to, { writes: true })
@@ -680,15 +700,26 @@ async function moveFileTool(root, input) {
   await checkTaking(root, input.to, to)
   const source = await stat(from).catch(() => null)
   if (!source) throw new ToolError(`There is nothing at ${display(root, from)}.`)
+  const [really, wanted] = [entryOf(from), entryOf(to)]
+  if (really === wanted) throw new ToolError(`${display(root, from)} is already there.`)
+  if (within(really, wanted)) throw new ToolError(`${display(root, from)} cannot be moved into itself.`)
+  if (within(wanted, really)) throw new ToolError(`${display(root, from)} is inside ${display(root, to)}, so it cannot take its place. Move it somewhere else first.`)
   const target = await stat(to).catch(() => null)
-  if (target) {
+  // Where capitals do not count, a new spelling of the name finds the file itself.
+  const itself = target && target.ino === source.ino && target.dev === source.dev && really.toLowerCase() === wanted.toLowerCase()
+  if (target && !itself) {
     if (input.overwrite !== true) throw new ToolError(`${display(root, to)} already exists; pass overwrite: true to replace it.`)
     if (target.isDirectory() && !source.isDirectory()) throw new ToolError(`${display(root, to)} is a folder.`)
-    await rm(to, { recursive: true, force: true })
   }
   await mkdir(path.dirname(to), { recursive: true })
-  await rename(from, to)
-  return `Moved ${display(root, from)} → ${display(root, to)}.`
+  try {
+    const left = target && !itself ? await replace(from, to) : await rename(from, to)
+    return `Moved ${display(root, from)} → ${display(root, to)}.${left ? ` What was there before could not be deleted and is now ${display(root, left)}.` : ''}`
+  } catch (error) {
+    const kept = error?.aside ? ` What was at ${display(root, to)} is now ${display(root, error.aside)}.` : ''
+    if (error?.code === 'EXDEV') throw new ToolError(`${display(root, to)} is on another drive, and this tool only moves within one. Nothing was moved: copy it there with a command instead.${kept}`)
+    throw new ToolError(`${display(root, from)} could not be moved (${error?.code ?? error?.message}).${kept || ' Nothing was changed.'}`)
+  }
 }
 
 async function deleteFileTool(root, input) {
@@ -812,6 +843,29 @@ function webUrl(raw) {
   return url
 }
 
+/** Largest answer that is read as text, and largest file that is downloaded. */
+const MAX_BODY = 10 * 1024 * 1024
+const MAX_DOWNLOAD = 100 * 1024 * 1024
+
+/** The bytes of an answer as they come. It ends with an error above `limit`, whatever size the server named. */
+async function* bodyOf(response, limit) {
+  let bytes = 0
+  // Leaving the loop closes the connection.
+  for await (const chunk of response.body ?? []) {
+    bytes += chunk.length
+    if (bytes > limit) throw new ToolError(`The answer is larger than ${size(limit)}, the limit here.`)
+    yield chunk
+  }
+}
+
+/** `response.text()` with that limit. */
+async function bodyText(response) {
+  const decoder = new TextDecoder()
+  let text = ''
+  for await (const chunk of bodyOf(response, MAX_BODY)) text += decoder.decode(chunk, { stream: true })
+  return text + decoder.decode()
+}
+
 const flavour = (contentType) => (contentType || '').split(';')[0].trim() || 'unknown'
 
 async function webSearch(root, input, host) {
@@ -834,7 +888,10 @@ async function fetchUrl(root, input) {
     throw new ToolError(error?.name === 'TimeoutError' ? 'The site took too long to answer.' : 'The site could not be reached.')
   }
   const type = flavour(response.headers.get('content-type'))
-  const body = await response.text()
+  const body = await bodyText(response).catch((error) => {
+    if (error instanceof ToolError) throw new ToolError(`${error.message} Save it with download_file instead.`)
+    throw new ToolError('The answer broke off before it was complete.')
+  })
   const isHtml = type.includes('html')
   const title = isHtml ? (body.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] ?? '').replace(/\s+/g, ' ').trim() : ''
   const text = isHtml ? htmlToText(body) : body
@@ -890,7 +947,8 @@ async function httpRequest(root, input) {
     if (error instanceof ToolError) throw error
     throw new ToolError(error?.name === 'TimeoutError' ? 'The request timed out.' : 'The request could not be made.')
   }
-  const text = await response.text().catch(() => {
+  const text = await bodyText(response).catch((error) => {
+    if (error instanceof ToolError) throw new ToolError(`${error.message} Save it with download_file instead.`)
     throw new ToolError('The answer broke off before it was complete.')
   })
   const picked = ['content-type', 'date', 'server', 'location', 'cache-control'].map((name) => [name, response.headers.get(name)]).filter(([, value]) => value)
@@ -966,7 +1024,7 @@ async function waitForHttp(root, input) {
         last = `HTTP ${response.status} ${response.statusText}`.trim()
         await response.body?.cancel().catch(() => {})
       } else if (wantedText) {
-        const body = await response.text()
+        const body = await bodyText(response)
         if (body.includes(wantedText)) {
           const elapsed = ((Date.now() - started) / 1000).toFixed(1)
           return [
@@ -989,6 +1047,8 @@ async function waitForHttp(root, input) {
       }
     } catch (error) {
       if (error?.name === 'OwnAddress') throw new ToolError(OWN_ADDRESS)
+      // Asking again would only fetch as much again.
+      if (error instanceof ToolError) throw error
       last = error?.name === 'TimeoutError' ? 'the request timed out' : String(error?.message || 'the request failed')
     }
     if (Date.now() >= deadline) break
@@ -1012,11 +1072,17 @@ async function downloadFile(root, input) {
   }
   if (!response.ok) throw new ToolError(`The server answered ${response.status}.`)
   const declared = Number(response.headers.get('content-length') || 0)
-  if (declared > 100 * 1024 * 1024) throw new ToolError(`That file is ${size(declared)}; the limit is 100 MB.`)
-  const bytes = Buffer.from(await response.arrayBuffer())
+  if (declared > MAX_DOWNLOAD) {
+    await response.body?.cancel().catch(() => {})
+    throw new ToolError(`That file is ${size(declared)}; the limit is ${size(MAX_DOWNLOAD)}.`)
+  }
   await mkdir(path.dirname(target), { recursive: true })
-  await writeFile(target, bytes)
-  return `Downloaded ${display(root, target)} — ${size(bytes.length)}${declared ? '' : ' (size unknown to the server)'}.`
+  const bytes = await saveStream(target, bodyOf(response, MAX_DOWNLOAD)).catch((error) => {
+    if (error instanceof ToolError) throw new ToolError(`${error.message} Nothing was saved.`)
+    if (error?.code === 'ENOSPC') throw new ToolError('The disk is full. Nothing was saved.')
+    throw new ToolError(['EACCES', 'EPERM', 'EBUSY'].includes(error?.code) ? `${display(root, target)} could not be written.` : 'The download broke off before it was complete. Nothing was saved.')
+  })
+  return `Downloaded ${display(root, target)} — ${size(bytes)}${declared ? '' : ' (size unknown to the server)'}.`
 }
 
 const GIT_READ_ONLY = ['status', 'diff', 'log', 'show', 'branch', 'remote', 'stash', 'blame', 'rev-parse', 'ls-files', 'grep', 'describe', 'tag', 'shortlog', 'reflog']
@@ -1051,11 +1117,11 @@ async function gitTool(root, input) {
     let output = ''
     let failed = ''
     const timer = setTimeout(() => child.kill('SIGKILL'), 20_000)
-    child.stdout.on('data', (chunk) => {
-      if (output.length < room) output += decode(chunk)
+    readOutput(child.stdout, (text) => {
+      if (output.length < room) output += text
     })
-    child.stderr.on('data', (chunk) => {
-      if (failed.length < 4000) failed += decode(chunk)
+    readOutput(child.stderr, (text) => {
+      if (failed.length < 4000) failed += text
     })
     const done = (summary) => {
       clearTimeout(timer)
@@ -1459,8 +1525,8 @@ async function processList(root, input) {
     const child = spawn(command, args, { windowsHide: true })
     let text = ''
     const timer = setTimeout(() => child.kill('SIGKILL'), 15_000)
-    child.stdout.on('data', (chunk) => {
-      if (text.length < 400_000) text += decode(chunk)
+    readOutput(child.stdout, (more) => {
+      if (text.length < 400_000) text += more
     })
     child.on('error', () => {
       clearTimeout(timer)
@@ -1492,6 +1558,8 @@ async function processList(root, input) {
 
 // The sidebar browser. The page, its clicks and its typing live in the app
 // window; these are the model's handles on it.
+/** Hidden names, but `.sircode` has artifacts and pictures; what is private in it is judged elsewhere. */
+const isHiddenName = (name) => name.startsWith('.') && name.toLowerCase() !== '.sircode' && name !== '.well-known'
 /** The file behind an address of a preview. */
 const fileOfPreview = (pathname) => path.resolve(decodeURIComponent(pathname.slice('/preview/'.length).split('/').slice(1).join('/')))
 /**
@@ -1500,6 +1568,11 @@ const fileOfPreview = (pathname) => path.resolve(decodeURIComponent(pathname.sli
  * file itself is.
  */
 async function refuseOwn(root, address) {
+  try {
+    pageAddress(address)
+  } catch (error) {
+    throw new ToolError(error.message)
+  }
   for (const each of [address, `http://${address}`]) {
     if (!(await leadsToOwn(each))) continue
     if (await leadsToOwn(each, { look: true })) throw new ToolError(OWN_ADDRESS)
@@ -3208,7 +3281,7 @@ export async function startAgentService({ root, port = PORT, log: print = () => 
   const checkpointRoutes = createCheckpointRoutes(checkpoints, respond)
   void checkpoints.tidy()
   const PREVIEW_TOKEN = await previewTokenFor(previewTokenFile)
-  const disown = [ownAddress(() => port, { pages: `/preview/${PREVIEW_TOKEN}/` }), ...(appUrl ? [ownAddress(appUrl)] : [])]
+  const disown = [ownAddress(() => port, { pages: (pathname) => previewed(pathname) !== null }), ...(appUrl ? [ownAddress(appUrl)] : [])]
   await mkdir(defaultRoot, { recursive: true })
   // Before anything (artifacts, files, tools) can create .sircode/ here and
   // leave an old .quill/ behind for good.
@@ -3294,9 +3367,47 @@ export async function startAgentService({ root, port = PORT, log: print = () => 
   const previewUrl = (file) => {
     return addressOf(resolveShown(file))
   }
+  /**
+   * How far the key in a file's link reaches. A page can fetch what its own
+   * link opens, so that is its project (`../` keeps working) or the folder it
+   * was opened with. Every other file is alone.
+   */
+  const reachOf = (absolute) => {
+    if (!/\.x?html?$/i.test(absolute)) return absolute
+    const [project] = [...allowed].filter((folder) => within(folder, absolute) && places.judge(folder, absolute) === 'free').sort((a, b) => b.length - a.length)
+    const beside = served.map(({ at, isFolder, page }) => page ?? (isFolder ? at : null)).concat([...opened.values()])
+    const reach = project ?? beside.find((folder) => folder && within(folder, absolute)) ?? absolute
+    const names = path.relative(reach, absolute).split(path.sep)
+    // A site that was built into a hidden folder, such as .vitepress/dist, stays in that one.
+    const up = names.length - 1 - names.slice(0, -1).findLastIndex(isHiddenName)
+    // Counted from the file, so that it is spelled as in the link, also where capitals do not count.
+    return reach === absolute ? absolute : path.resolve(absolute, ...Array(up).fill('..'))
+  }
+  const keyFor = (reach) => createHmac('sha256', PREVIEW_TOKEN).update(reach).digest('hex').slice(0, 32)
+  /** The file a preview link leads to and how far its key reaches, null when the key is wrong. `old` is a link from before each key had its own reach. */
+  const previewed = (pathname) => {
+    let file
+    try {
+      file = fileOfPreview(pathname)
+    } catch {
+      return null
+    }
+    const given = pathname.split('/')[2] ?? ''
+    if (given === PREVIEW_TOKEN) return { file, old: true }
+    for (let reach = file; ; reach = path.dirname(reach)) {
+      if (keyFor(reach) === given) return { file, reach }
+      if (path.dirname(reach) === reach) return null
+    }
+  }
+  /** Whether a page may have a file its key reaches: no hidden one, where keys and passwords are, and in the workspace no other project's. */
+  const mayReach = ({ file, reach }) => {
+    if (file === reach) return true
+    if (path.relative(reach, file).split(path.sep).some(isHiddenName)) return false
+    return path.relative(reach, defaultRoot) !== '' || ![...allowed].some((folder) => folder !== reach && within(reach, folder) && within(folder, file))
+  }
   const addressOf = (absolute) => {
     const segments = absolute.split(/[\\/]+/).map(encodeURIComponent).join('/')
-    return `http://${HOST}:${port}/preview/${PREVIEW_TOKEN}/${segments}`
+    return `http://${HOST}:${port}/preview/${keyFor(reachOf(absolute))}/${segments}`
   }
   // Read-only git for the Diff app. Only the app's own window reaches these.
   const git = (cwd, args, limit = 400_000) =>
@@ -3305,11 +3416,11 @@ export async function startAgentService({ root, port = PORT, log: print = () => 
       let out = ''
       let err = ''
       const timer = setTimeout(() => child.kill('SIGKILL'), 20_000)
-      child.stdout.on('data', (chunk) => {
-        if (out.length < limit) out += decode(chunk)
+      readOutput(child.stdout, (text) => {
+        if (out.length < limit) out += text
       })
-      child.stderr.on('data', (chunk) => {
-        if (err.length < 4000) err += decode(chunk)
+      readOutput(child.stderr, (text) => {
+        if (err.length < 4000) err += text
       })
       child.on('error', (error) => {
         clearTimeout(timer)
@@ -3462,9 +3573,16 @@ export async function startAgentService({ root, port = PORT, log: print = () => 
         // custom header, so the unguessable token in the URL is the key. The
         // path form keeps relative links inside an HTML page working.
         if ((req.method === 'GET' || req.method === 'HEAD') && address.pathname.startsWith('/preview/')) {
-          if (!address.pathname.startsWith(`/preview/${PREVIEW_TOKEN}/`)) return respond(res, 403, { error: 'Refused.' })
-          const file = fileOfPreview(address.pathname)
+          const shown = previewed(address.pathname)
+          if (!shown || (!shown.old && !mayReach(shown))) return respond(res, 403, { error: 'Refused.' })
+          const { file } = shown
           if (!rootFor(file) && !openedByPerson(file)) return respond(res, 403, { error: 'Refused.' })
+          if (shown.old) {
+            // A link of an older message goes on to the one of today. No page needs that for its own files.
+            if (req.headers['sec-fetch-site'] === 'same-origin') return respond(res, 403, { error: 'Refused.' })
+            res.writeHead(302, { location: addressOf(file) + address.search, 'cache-control': 'no-store' })
+            return res.end()
+          }
           const info = await stat(file).catch(() => null)
           if (!info?.isFile()) return respond(res, 404, { error: 'Not found.' })
           const headers = { 'content-type': mimeFor(file), 'accept-ranges': 'bytes', 'cache-control': 'no-store' }

@@ -19,6 +19,8 @@ const at = (...parts: string[]) => path.join(dir, ...parts)
 const root = at('repo')
 const data = at('dot/ai-chat')
 const place = { chat: 'c1', project: null }
+/** In the links of older messages: it leads to every file a preview may have. */
+const OLD_KEY = 'ab'.repeat(16)
 let url = ''
 let service: { port: number; close(): Promise<void>; previewUrl(file: string): string; gitStatus(folder: string): Promise<{ files: { path: string }[] }> }
 
@@ -38,7 +40,8 @@ beforeAll(async () => {
   // The app knows its folders through links, as with ~/.config kept elsewhere.
   symlinkSync(at('dot'), at('.config'))
   symlinkSync(at('srv'), at('server'))
-  service = await startAgentService({ key: TEST_KEY, root, port: 0, home: at('home'), dataFolder: at('.config/ai-chat'), stateFolder: at('server/app/.wrangler'), host: { preview: async () => true, previewFolder: async () => true }, log() {} })
+  put(at('old-preview-key'), OLD_KEY)
+  service = await startAgentService({ key: TEST_KEY, root, port: 0, previewTokenFile: at('old-preview-key'), home: at('home'), dataFolder: at('.config/ai-chat'), stateFolder: at('server/app/.wrangler'), host: { preview: async () => true, previewFolder: async () => true }, log() {} })
   url = `http://127.0.0.1:${service.port}`
 })
 afterAll(async () => {
@@ -198,7 +201,7 @@ test('git shows neither the data nor the database', async () => {
 })
 
 test('open_path in Auto shows what was opened, until the chat leaves Auto', async () => {
-  const token = service.previewUrl(path.join(root, 'a.txt')).slice(0, -path.join(root, 'a.txt').length)
+  const token = `${url}/preview/${OLD_KEY}/`
   const status = async (file: string) => (await fetch(`${token}${file}`)).status
   expect(await status(at('plain/page/index.html'))).toBe(403)
   // A page with what lies at or below its folder, by where that really is; another file alone.

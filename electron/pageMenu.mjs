@@ -60,17 +60,19 @@ export function pageMenu(params, page) {
 
 /**
  * What to do with a window a page asks for: 'tab' for a new tab, 'here' to load
- * it in the page an agent works in, 'system' for a mail address, or 'no'.
+ * it in the page an agent works in, 'system' for a mail address the person
+ * clicked, or 'no'.
  * A page gets a handful of them in ten seconds, so a script cannot flood.
  */
 export function createWindowGate(now = () => Date.now()) {
   const recent = []
-  return (url, agents) => {
-    if (/^mailto:/i.test(url)) return agents ? 'no' : 'system'
-    if (!web(url)) return 'no'
+  return (url, agents, clicked = true) => {
+    const mail = /^mailto:/i.test(url)
+    if (mail ? agents || !clicked : !web(url)) return 'no'
     while (recent.length && now() - recent[0] > 10_000) recent.shift()
     if (recent.length >= 5) return 'no'
     recent.push(now())
+    if (mail) return 'system'
     return agents ? 'here' : 'tab'
   }
 }
