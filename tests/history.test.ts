@@ -128,7 +128,7 @@ test('a regenerated reply counts again, and copies, imports and deletions change
   expect(again.at(-1)).toMatchObject({ type: 'done', usage: { used: 2 } })
   expect(await repliesToday(app.db, 'me')).toBe(2)
   await send(`/conversations/${conversationId}/duplicate`, {})
-  const file = readChatFile((await exportChat(app.env, app.db, 'me', conversationId))!.text)
+  const file = readChatFile(await new Response((await exportChat(app.env, app.db, 'me', conversationId))!.file).text())
   await importChat(app.env, app.db, 'me', file)
   expect(await repliesToday(app.db, 'me')).toBe(2)
   await app.request(`/conversations/${conversationId}`, { method: 'DELETE' })
@@ -175,7 +175,7 @@ test('a copy made during a reply has neither its row nor a count of it, but the 
   expect(await repliesToday(app.db, 'me')).toBe(1)
   // Nothing in the copy waits to be answered.
   expect(await all(`SELECT taken FROM turn_steering WHERE conversation_id = ?`, copy.id)).toEqual([{ taken: 1 }])
-  expect((await exportChat(app.env, app.db, 'me', copy.id))!.text).toContain(PIXEL)
+  expect(await new Response((await exportChat(app.env, app.db, 'me', copy.id))!.file).text()).toContain(PIXEL)
   goOn()
   await reply
   await app.settled()
@@ -186,7 +186,7 @@ test('a copy made during a reply has neither its row nor a count of it, but the 
     done.id,
   )
   expect(direction).toMatchObject({ reply: 'assistant', words: 'look' })
-  const file = readChatFile((await exportChat(app.env, app.db, 'me', done.id))!.text)
+  const file = readChatFile(await new Response((await exportChat(app.env, app.db, 'me', done.id))!.file).text())
   expect(file.messages.find((item) => item.content === 'look')).toMatchObject({ joined: file.messages.find((item) => item.role === 'assistant')!.id, pictures: [{ dataUrl: PIXEL }] })
 })
 
