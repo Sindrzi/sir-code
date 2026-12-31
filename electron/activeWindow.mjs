@@ -50,8 +50,8 @@ const COMMANDS = {
   darwin: ['/usr/bin/osascript', ['-l', 'JavaScript', '-e', MAC_SCRIPT]],
 }
 
-/** The JSON a system's own script prints, or null. */
-const asked = ([command, args], timeoutMs = 6_000) =>
+/** The JSON a system's own script prints, or null. The first PowerShell after a start of Windows can take six seconds. */
+const asked = ([command, args], timeoutMs = 20_000) =>
   new Promise((resolve) => {
     let output = ''
     const child = spawn(command, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] })
