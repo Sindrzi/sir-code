@@ -5,6 +5,7 @@ import { Link, NavLink, useLocation, useNavigate, useParams } from 'react-router
 import type { Conversation, Project } from '../../shared/types'
 import { useDeleteConversation, useDuplicateConversation, useProjects, useRenameConversation, useUpdateConversation } from '../lib/api'
 import { openExport, type ChatName } from '../lib/chatFiles'
+import { dragChat } from '../lib/chatDrag'
 import type { ChatState } from '../lib/chatState'
 import { useUnseen } from '../lib/chatTabs'
 import { cx } from '../lib/cx'
@@ -119,7 +120,11 @@ function SavedRow({ conversation, state, archived = false, note }: { conversatio
   return (
     // Rows are positioned, so a later one paints over an earlier one's menu:
     // lift the row whose menu is open (or hovered) above its neighbours.
-    <li className={cx('group relative hover:z-20 focus-within:z-20', archived && 'opacity-75 hover:opacity-100')}>
+    <li
+      className={cx('group relative hover:z-20 focus-within:z-20', archived && 'opacity-75 hover:opacity-100')}
+      // Onto a project, or out of one. Moving is not for a phone, as in the menu.
+      onDragStart={isPhone() ? undefined : (event) => dragChat(event.dataTransfer, conversation)}
+    >
       <Marker active={active} />
       <NavLink to={`/c/${conversation.id}`} className={rowClass(active)}>
         <RowText id={conversation.id} title={conversation.title} state={state} label={state === 'approval' ? 'Needs approval' : undefined} />

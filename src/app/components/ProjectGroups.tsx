@@ -5,6 +5,8 @@ import { useState } from 'react'
 import { Link, useMatch, useNavigate } from 'react-router'
 
 import type { Conversation, Project } from '../../shared/types'
+import { useUpdateConversation } from '../lib/api'
+import { useChatDrop } from '../lib/chatDrag'
 import type { ChatState } from '../lib/chatState'
 import { cx } from '../lib/cx'
 import { useNewChatReplaces } from '../lib/newChats'
@@ -12,10 +14,25 @@ import { isPhone } from '../lib/platform'
 import { closedProjects, projectChats, projectsByActivity, setProjectClosed, sidebarChats } from '../lib/projects'
 import { ConversationRow } from './ConversationRow'
 import { useProjectDialogs } from './ProjectDialogs'
-import { Button, Menu } from './ui'
+import { Button, Menu, useToast } from './ui'
 
 /** More projects than this are on their page. */
 const LISTED = 8
+
+/** Moves a dragged chat to a project, or with null out of its project. */
+export function useMoveChat(project: Project | null) {
+  const update = useUpdateConversation()
+  const toast = useToast()
+  return useChatDrop(project?.id ?? null, (id) =>
+    update.mutate(
+      { id, projectId: project?.id ?? null },
+      {
+        onSuccess: () => toast(project ? `Moved to ${project.name}` : 'Moved out of the project'),
+        onError: (error) => toast(error instanceof Error ? error.message : 'Could not move this chat', 'danger'),
+      },
+    ),
+  )
+}
 
 /** What can be done to a project, wherever it is listed. Deleting stays on the computer. */
 export function useProjectMenu(project: Project) {
@@ -34,6 +51,7 @@ const more = 'flex h-8 items-center rounded-control px-3 text-[12.5px] text-fain
 
 function ProjectGroup({ project, chats, openId, stateOf, closed, onClosed }: { project: Project; chats: Conversation[]; openId: string | undefined; stateOf: (chat: Conversation) => ChatState; closed: boolean; onClosed: (closed: boolean) => void }) {
   const menu = useProjectMenu(project)
+  const drop = useMoveChat(project)
   // Pinned chats are listed at the top of the sidebar.
   const rest = chats.filter((chat) => !chat.pinned)
   const shown = sidebarChats(rest, openId)
@@ -41,7 +59,7 @@ function ProjectGroup({ project, chats, openId, stateOf, closed, onClosed }: { p
   const states = closed ? rest.map(stateOf) : []
   const state = states.includes('approval') ? 'approval' : states.includes('working') ? 'working' : null
   return (
-    <li>
+    <li {...drop.handlers} className={cx('rounded-control', drop.over && 'bg-surface ring-1 ring-accent')}>
       <div className="group/project relative flex items-center rounded-control text-muted transition-colors focus-within:z-20 hover:z-20 hover:bg-surface hover:text-fg">
         <h3 className="min-w-0 flex-1">
           <button type="button" aria-expanded={!closed} onClick={() => onClosed(!closed)} title={project.path || undefined} className="flex h-9 w-full items-center gap-2 rounded-control pl-2 text-left text-[13.5px] font-medium">
@@ -94,7 +112,8 @@ export function ProjectGroups({ projects, conversations, stateOf }: { projects: 
   const [closed, setClosed] = useState(closedProjects)
   const sorted = projectsByActivity(projects ?? [], conversations)
   return (
-    <section className="mb-4" aria-label="Projects">
+    // A chat let go between the projects stays where it was.
+    <section className="mb-4" aria-label="Projects" onDragOver={(event) => event.stopPropagation()} onDrop={(event) => event.stopPropagation()}>
       <header className="flex items-center pl-3 pr-1 max-md:pr-0">
         <h2 className="min-w-0 flex-1">
           <Link to="/projects" className="inline-flex items-center rounded-tile text-[10.5px] font-semibold uppercase tracking-[0.08em] text-faint transition-colors hover:text-fg max-md:text-[12px]!">

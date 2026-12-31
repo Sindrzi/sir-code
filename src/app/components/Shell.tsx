@@ -31,7 +31,7 @@ import { ImportChats } from './ImportChats'
 import { MoveToBackgroundShortcut } from './MoveToBackground'
 import { PhoneParts } from './PhoneParts'
 import { ProjectDialogsProvider } from './ProjectDialogs'
-import { ProjectGroups } from './ProjectGroups'
+import { ProjectGroups, useMoveChat } from './ProjectGroups'
 import { TerminalApp } from './TerminalApp'
 import { PageNotices } from './PageNotices'
 import { WebApp } from './WebApp'
@@ -575,6 +575,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
   const stateOf = (conversation: Conversation) => chatState(conversation, turnOf(turns, conversation.id))
   const replaces = useNewChatReplaces()
   const projects = useProjects().data?.items
+  const loose = useMoveChat(null)
   const [showArchived, setShowArchived] = useState(false)
   // Marking several chats, to export them at once.
   const [marked, setMarked] = useState<Map<string, ChatName> | null>(null)
@@ -690,7 +691,8 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
           Models
         </NavLink>
       </div>
-      <nav className="scrollbar-thin mt-2 flex-1 overflow-y-auto px-3 pb-3" aria-label="Chats">
+      {/* A chat of a project let go anywhere here, outside the projects, leaves its project. */}
+      <nav {...loose.handlers} className={cx('scrollbar-thin mt-2 flex-1 overflow-y-auto px-3 pb-3', loose.over && 'bg-surface/60 ring-1 ring-inset ring-accent')} aria-label="Chats">
         <header className="flex items-center pb-1 pl-3 pr-1 max-md:pr-0">
           <h2 className="min-w-0 flex-1 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-faint max-md:text-[12px]!">{marking ? 'Mark chats' : 'Chats'}</h2>
           <Menu
