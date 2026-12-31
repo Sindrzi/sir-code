@@ -48,6 +48,9 @@ import { isFilePage, isSystemLink, pageAddress, watchGestures } from './webAddre
 import { createWebGuard, PAGE_SCRIPT, windowMay } from './webGuard.mjs'
 import { keyEvent, webInput, within } from './webInput.mjs'
 import { frontSource, windowKey } from './frontWindow.mjs'
+import { portalShot } from './portalShot.mjs'
+import { createShotShortcut, SHOT } from './shotShortcut.mjs'
+import { activeWindowInfo, isWayland } from './activeWindow.mjs'
 import { mkdir, writeFile } from './checkpoints.mjs'
 import { APP_USER_MODEL_ID, chatInUrl, createNotifier, registerWithWindows } from './notifications.mjs'
 import { createKeyStore } from './keyStore.mjs'
@@ -2277,85 +2280,9 @@ ipcMain.handle('sircode:capture-rect', async (event, rect) => {
 })
 
 // ---------------------------------------------------------------------------
-// A global screenshot shortcut: Alt+P captures the application window that is
-// in front, then puts it straight into the composer. It never captures the
-// whole desktop.
-
-const ACTIVE_WINDOW_SCRIPT = `
-$ErrorActionPreference = 'Stop'
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-Add-Type @'
-using System;
-using System.Text;
-using System.Runtime.InteropServices;
-public static class SirCodeWindow {
-  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int count);
-  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
-}
-'@
-$handle = [SirCodeWindow]::GetForegroundWindow()
-$buffer = New-Object System.Text.StringBuilder 1024
-[void][SirCodeWindow]::GetWindowText($handle, $buffer, $buffer.Capacity)
-$procId = [uint32]0
-[void][SirCodeWindow]::GetWindowThreadProcessId($handle, [ref]$procId)
-$proc = Get-Process -Id $procId -ErrorAction SilentlyContinue
-[pscustomobject]@{
-  title = $buffer.ToString()
-  process = if ($proc) { $proc.ProcessName } else { '' }
-  pid = [int]$procId
-  handle = $handle.ToInt64()
-} | ConvertTo-Json -Compress
-`
-
-/** The foreground window's title and process, on Windows. */
-const activeWindowInfo = () =>
-  new Promise((resolve) => {
-    if (process.platform !== 'win32') return resolve(null)
-    let child
-    try {
-      child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', ACTIVE_WINDOW_SCRIPT], {
-        windowsHide: true,
-      })
-    } catch {
-      return resolve(null)
-    }
-    let output = ''
-    let settled = false
-    const timer = setTimeout(() => {
-      try {
-        child.kill()
-      } catch {
-        /* already gone */
-      }
-      finish(null)
-    }, 6_000)
-    const finish = (value) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      resolve(value)
-    }
-    child.stdout.on('data', (chunk) => {
-      if (output.length < 12_000) output += chunk.toString('utf8')
-    })
-    child.on('error', () => finish(null))
-    child.on('close', () => {
-      try {
-        const start = output.indexOf('{')
-        const end = output.lastIndexOf('}')
-        if (start < 0 || end <= start) return finish(null)
-        const data = JSON.parse(output.slice(start, end + 1))
-        finish({
-          title: typeof data.title === 'string' ? data.title : '',
-          process: typeof data.process === 'string' ? data.process : '',
-          pid: Number(data.pid) || 0,
-        })
-      } catch {
-        finish(null)
-      }
-    })
-  })
+// The global screenshot shortcut (shotShortcut.mjs) captures the application
+// window that is in front, then puts it straight into the composer. It never
+// captures the whole desktop.
 
 const screenshotError = (message) => {
   console.warn(`[screenshot] ${message}`)
@@ -2370,7 +2297,9 @@ async function screenshotActiveApp() {
     let image = null
     let appName = ''
     let title = ''
-    const active = await activeWindowInfo()
+    let picked = false
+    const wayland = isWayland()
+    const active = wayland ? null : await activeWindowInfo()
     const sircodeActive = active
       ? active.pid === process.pid || windowKey(active.title) === windowKey(mainWindow?.getTitle())
       : Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused())
@@ -2383,11 +2312,24 @@ async function screenshotActiveApp() {
         image = null
       }
     }
+    if (!image && wayland) {
+      const shot = await portalShot()
+      // They closed the desktop's dialog.
+      if (!shot) return
+      image = nativeImage.createFromBuffer(shot.png)
+      picked = shot.picked
+      appName = picked ? 'Chosen by you' : 'Active window'
+    }
     if (!image) {
-      // Only Windows says which window is in front. Sending another one would
-      // show the model something the person did not choose.
+      if (process.platform === 'darwin' && systemPreferences.getMediaAccessStatus('screen') !== 'granted') {
+        // The first look at the screen makes macOS ask and puts the app on its list.
+        await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: 1, height: 1 } }).catch(() => [])
+        throw new Error('macOS has to allow this first: turn on Sir Code in System Settings, Privacy & Security, Screen Recording, then start Sir Code again.')
+      }
+      // Sending another window than the one in front would show the model
+      // something the person did not choose.
       const unknown = 'Which window was in front is not known, so no screenshot was taken.'
-      if (!active?.title && !active?.process) throw new Error(unknown)
+      if (!active?.id && !active?.title && !active?.process) throw new Error(unknown)
       const displays = screen.getAllDisplays()
       const width = Math.max(800, ...displays.map((display) => Math.round(display.size.width * display.scaleFactor)))
       const height = Math.max(600, ...displays.map((display) => Math.round(display.size.height * display.scaleFactor)))
@@ -2410,12 +2352,16 @@ async function screenshotActiveApp() {
     if (!width || !height) throw new Error('The application window could not be captured.')
     const label = appName.replace(/\.exe$/i, '').replace(/[-_]+/g, ' ').trim().slice(0, 80) || 'Application'
     const target = `Screenshot — ${label}`
-    const summary = title && windowKey(title) !== windowKey(label) ? title : 'Application window'
-    const context = [
-      'Screenshot of the application window that was in front when Alt+P was pressed.',
-      `Application: ${label}${title ? `\nWindow: ${title}` : ''}`,
-      `Captured window only (${width}×${height} px), not the full screen.`,
-    ].join('\n')
+    const summary = title && windowKey(title) !== windowKey(label) ? title : picked ? 'Screenshot' : 'Application window'
+    const context = (
+      picked
+        ? ['Screenshot the person chose in the dialog of their desktop.', `${width}×${height} px.`]
+        : [
+            'Screenshot of the application window that was in front when the screenshot shortcut was pressed.',
+            ...(wayland && !title ? [] : [`Application: ${label}${title ? `\nWindow: ${title}` : ''}`]),
+            `Captured window only (${width}×${height} px), not the full screen.`,
+          ]
+    ).join('\n')
     if (!mainWindow || mainWindow.isDestroyed()) throw new Error('The Sir Code window is not open.')
     if (mainWindow.isMinimized()) mainWindow.restore()
     mainWindow.show()
@@ -2430,17 +2376,22 @@ async function screenshotActiveApp() {
   }
 }
 
-// Electron registers Alt, not a particular side of it. That covers the left
-// Alt the shortcut is meant for (and the right one too).
-const registerScreenshotShortcut = () => {
-  let registered = false
-  try {
-    registered = globalShortcut.register('Alt+P', () => void screenshotActiveApp())
-  } catch {
-    registered = false
-  }
-  if (!registered) console.warn('[screenshot] Alt+P could not be registered; another application may own it.')
-}
+const shotShortcut = createShotShortcut({
+  file: path.join(userData, 'screenshot.json'),
+  globalShortcut,
+  take: () => void screenshotActiveApp(),
+  pressed: () => sendToWindow('sircode:shot-pressed'),
+})
+const shotState = () => ({ ...shotShortcut.state(), wayland: isWayland() })
+ipcMain.handle('sircode:shot', (event) => (fromApp(event) ? shotState() : null))
+ipcMain.handle('sircode:shot-save', (event, shortcut) => {
+  if (!fromApp(event)) return null
+  shotShortcut.save(shortcut)
+  return shotState()
+})
+ipcMain.on('sircode:shot-recording', (event, on) => {
+  if (fromApp(event)) shotShortcut.recording(on === true)
+})
 
 // One instance: a second launch focuses the window rather than starting a
 // second file service on the same port.
@@ -2455,7 +2406,8 @@ if (removal) {
       // An installer asked for it; a waiting update must not start beside it.
       updates?.skip()
       app.quit()
-    } else if (!argv.includes(HIDDEN)) showWindow()
+    } else if (argv.includes(SHOT)) void screenshotActiveApp()
+    else if (!argv.includes(HIDDEN)) showWindow()
   })
 
   app.whenReady().then(async () => {
@@ -2480,7 +2432,7 @@ if (removal) {
     Menu.setApplicationMenu(menu(window))
     window.setTitle(`Sir Code — ${path.basename(workspace)}`)
     console.log(`[files] workspace: ${workspace}`)
-    registerScreenshotShortcut()
+    shotShortcut.start()
     void openUpdates()
     void moveFileKeys()
     phone ??= openPhone()

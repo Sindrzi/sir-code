@@ -176,6 +176,17 @@ export type SearchApiTest = {
 /** Which automatic notifications the person wants. */
 export type NotificationSettings = { done: boolean; error: boolean; needsYou: boolean }
 
+export interface ShotState {
+  /** As Electron writes it, such as "Alt+P"; null when it is off. */
+  shortcut: string | null
+  standard: string
+  /** Another program has it, so it does nothing. */
+  taken: boolean
+  /** The one that the last save refused because another program has it. */
+  refused: string | null
+  wayland: boolean
+}
+
 /** keep: closing the window leaves the app running; login: starts with the computer, null where it cannot. */
 export type BackgroundSettings = { keep: boolean; notice: boolean; login: boolean | null }
 
@@ -355,7 +366,16 @@ type DesktopBridge = {
   onPreviewClose?: (listener: (event: { chat?: string }) => void) => () => void
   /** The agent asked to reload the file in the sidebar preview. */
   onPreviewReload?: (listener: (event: { chat?: string }) => void) => () => void
-  /** A window screenshot taken with the global Alt+P shortcut. */
+  /** The shortcut that takes a screenshot of the window in front. */
+  shot?: {
+    get: () => Promise<ShotState | null>
+    /** null turns it off, 'default' takes the one the app came with. */
+    save: (shortcut: string | null) => Promise<ShotState | null>
+    /** While a new one is recorded, pressing the present one only says so. */
+    recording: (on: boolean) => void
+    onPressed: (listener: () => void) => () => void
+  }
+  /** A window screenshot taken with that shortcut. */
   onAppScreenshot?: (listener: (event: { dataUrl: string; target: string; summary?: string; context: string }) => void) => () => void
   /** New versions of the app itself. */
   updates?: {

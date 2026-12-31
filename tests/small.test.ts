@@ -160,11 +160,15 @@ test('a screenshot is of the named window or of none', async () => {
   expect(frontSource(sources, null)).toBeNull()
   expect(frontSource(sources, { title: 'Bank', process: 'firefox' })).toBeNull()
   expect(frontSource(sources, { title: 'notes.txt - Editor', process: '' })).toBe(sources[2])
+  const twins = [{ id: 'window:12:0', name: 'Notes' }, { id: 'window:123:0', name: 'Notes' }]
+  expect(frontSource(twins, { id: 123, title: 'Notes', process: '' })).toBe(twins[1])
 
   const said: string[] = []
   let looked = 0
   const shoot = functionOfMain('screenshotActiveApp', {
     appShotBusy: false,
+    isWayland: () => false,
+    process: { platform: 'win32', pid: 1 },
     activeWindowInfo: async () => null,
     mainWindow: { isDestroyed: () => false, isFocused: () => false },
     screen: { getAllDisplays: () => [] },

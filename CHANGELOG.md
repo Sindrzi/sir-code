@@ -16,6 +16,7 @@ main. GitHub Actions builds the installers and publishes them.
 - When a tool looks at a picture, a film or a sound, or makes one, its card shows the thing itself instead of the path.
 - The agent can wait for something to happen and is woken in the same chat when it does: a new line in a log, a file that appears, changes or is deleted, a command's answer, or a state of a connected app, such as Play mode ending in Roblox Studio. Waiting uses no tokens.
 - An attached picture, video or sound shows its dimensions and length, and its preview also the day it was taken or last changed. The agent is told the same, and gets it for any file with file_info. Attached copies keep the date of the original. The place a photo was taken is not read.
+- The screenshot shortcut works on Windows, macOS and Linux (X11 and Wayland), and you can change it or turn it off: click it in Settings, Shortcuts. It is Alt + P, or Control + Option + P on a Mac. Settings says when another program has it. macOS asks once to allow recording the screen; on Wayland the desktop may ask which window. `--screenshot` starts it from a command.
 
 ## 1.1.0-beta
 

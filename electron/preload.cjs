@@ -201,7 +201,18 @@ contextBridge.exposeInMainWorld('sircodeDesktop', {
     ipcRenderer.on('sircode:preview-reload', handler)
     return () => ipcRenderer.removeListener('sircode:preview-reload', handler)
   },
-  /** A screenshot of the app that was in front when Alt+P was pressed. */
+  /** The shortcut that takes a screenshot of the window in front. */
+  shot: {
+    get: () => ipcRenderer.invoke('sircode:shot'),
+    save: (shortcut) => ipcRenderer.invoke('sircode:shot-save', shortcut),
+    recording: (on) => ipcRenderer.send('sircode:shot-recording', on),
+    onPressed: (listener) => {
+      const handler = () => listener()
+      ipcRenderer.on('sircode:shot-pressed', handler)
+      return () => ipcRenderer.removeListener('sircode:shot-pressed', handler)
+    },
+  },
+  /** A screenshot of the app that was in front when its shortcut was pressed. */
   onAppScreenshot: (listener) => {
     const handler = (_event, payload) => listener(payload)
     ipcRenderer.on('sircode:app-screenshot', handler)

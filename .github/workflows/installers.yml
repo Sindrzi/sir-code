@@ -3,6 +3,8 @@
 # On a pull request that touches how the app is packed or updated: builds them
 # and tries them on a real Windows (scripts/tryInstaller.mjs). Nothing is published.
 #
+# It also tries the screenshot shortcut on each system (scripts/tryShot.mjs).
+#
 # On main: when the version in package.json has no release yet, the same, and
 # then a GitHub release. Installed copies find it and update.
 name: Installers
@@ -17,6 +19,7 @@ on:
       - electron/**
       - scripts/package.mjs
       - scripts/tryInstaller.mjs
+      - scripts/tryShot.mjs
       - package.json
       - bun.lock
   workflow_dispatch:
@@ -73,6 +76,27 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
+
+  screenshot:
+    if: github.event_name != 'push'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      - if: runner.os != 'Linux'
+        run: bun x electron scripts/tryShot.mjs
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq xvfb openbox
+          xvfb-run -a -s "-screen 0 1300x850x24" bash -c 'openbox & sleep 1; bun x electron --no-sandbox scripts/tryShot.mjs'
 
   release:
     needs: [version, windows]

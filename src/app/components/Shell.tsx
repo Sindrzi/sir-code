@@ -200,7 +200,7 @@ export function Shell() {
   }, [tabs])
   const updateChat = (change: (current: ChatTabs) => ChatTabs) =>
     changeTabs((state) => changeChat(state, chatKey, change))
-  // App-wide keyboard shortcuts. Global ones (Alt+P) live in Electron and are
+  // App-wide keyboard shortcuts. The global one (the screenshot) lives in Electron and is
   // listed alongside these in Settings → Shortcuts.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {

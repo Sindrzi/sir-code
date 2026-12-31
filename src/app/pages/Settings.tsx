@@ -20,6 +20,7 @@ import type { ApprovalMode } from '../../shared/config'
 import { AlwaysOnTools } from '../components/AlwaysOnTools'
 import { useApprovalOptions } from '../components/ApprovalPicker'
 import { BackgroundSettings } from '../components/BackgroundSettings'
+import { ShotShortcut } from '../components/ShotShortcut'
 import { MemorySettings } from '../components/MemorySettings'
 import { ModelPicker } from '../components/ModelPicker'
 import { NotificationSettings } from '../components/NotificationSettings'
@@ -39,7 +40,7 @@ import { Switch } from '../components/McpView'
 import { useConversations, useDeleteAllConversations, useMe, useModels, useProjects, useSaveSettings, useSettings } from '../lib/api'
 import { readApprovalMode, writeApprovalMode } from '../lib/approvals'
 import { mayUseMode } from '../lib/platform'
-import { SHORTCUT_GROUPS } from '../../shared/shortcuts'
+import { SHORTCUT_GROUPS, SHOT_LABEL } from '../../shared/shortcuts'
 import { isPhone } from '../lib/platform'
 import { projectsByActivity } from '../lib/projects'
 import { cx } from '../lib/cx'
@@ -548,17 +549,21 @@ export function Settings() {
             <div key={group.name} className="mt-4">
               <h3 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-faint">{group.name}</h3>
               <ul className="mt-2 divide-y divide-line rounded-card bg-surface shadow-card">
-                {group.items.map((item) => (
-                  <li key={item.label} className="flex items-center gap-4 px-4 py-3">
-                    <div className="min-w-0 flex-1">
-                      <p className="text-[13.5px] font-medium">{item.label}</p>
-                      {item.description && <p className="mt-0.5 text-[12px] leading-relaxed text-faint">{item.description}</p>}
-                    </div>
-                    <kbd className="shrink-0 rounded-[6px] border border-line bg-surface-2 px-2 py-1 font-mono text-[11.5px] text-muted">
-                      {item.keys.join(' + ')}
-                    </kbd>
-                  </li>
-                ))}
+                {group.items.map((item) =>
+                  item.label === SHOT_LABEL && desktop()?.shot ? (
+                    <ShotShortcut key={item.label} />
+                  ) : (
+                    <li key={item.label} className="flex items-center gap-4 px-4 py-3">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[13.5px] font-medium">{item.label}</p>
+                        {item.description && <p className="mt-0.5 text-[12px] leading-relaxed text-faint">{item.description}</p>}
+                      </div>
+                      <kbd className="shrink-0 rounded-[6px] border border-line bg-surface-2 px-2 py-1 font-mono text-[11.5px] text-muted">
+                        {item.keys.join(' + ')}
+                      </kbd>
+                    </li>
+                  ),
+                )}
               </ul>
             </div>
           ))}
