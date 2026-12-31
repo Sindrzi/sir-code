@@ -581,6 +581,11 @@ const MIGRATIONS = [
   `ALTER TABLE ai_connections ADD COLUMN details TEXT NOT NULL DEFAULT ''`,
   // Whether the model is told where the person is.
   `ALTER TABLE user_settings ADD COLUMN share_location INTEGER NOT NULL DEFAULT 1`,
+  // When a queued prompt got its text, and when the person last chose a model or
+  // an effort for the chat: what a prompt brings along stays with the chat
+  // unless the person chose something later.
+  `ALTER TABLE prompt_queue ADD COLUMN set_at INTEGER NOT NULL DEFAULT 0`,
+  `ALTER TABLE conversations ADD COLUMN model_at INTEGER NOT NULL DEFAULT 0`,
 ]
 
 const ready = new WeakMap<D1Database, Promise<void>>()

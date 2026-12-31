@@ -238,6 +238,8 @@ export function forPhone(path, text, { neverAuto, startedBy }) {
       else delete body.withoutAsking
     }
     if (neverAuto && ALWAYS_ASKS.test(name) && !(TASK.test(name) && Object.keys(body).every((key) => HARMLESS.includes(key)))) body.approvals = 'ask'
+    // A queued prompt keeps the mode it was queued in, but not when this phone sends it.
+    if (neverAuto && name === '/chat' && body.queued !== undefined) body.neverAuto = true
     if (starts) body.startedBy = startedBy
   }
   return JSON.stringify(body)

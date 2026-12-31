@@ -1760,7 +1760,7 @@ export const ALL_TOOLS: ToolDef[] = [
     function: {
       name: 'list_prompt_queue',
       description:
-        'Lists the prompts queued for this chat, in the order they will be sent. The top item sends when the current reply finishes. Use it when the person asked you to show or manage the queue, or while maintaining a staged plan for a very large task. Use it before editing, moving or removing one so you have its id.',
+        'Lists the prompts queued for this chat, in the order they will be sent. The top item sends when the current reply finishes. Use it when the person asked you to show or manage the queue, or while maintaining a staged plan for a very large task. Use it before editing, moving or removing one so you have its id. Lines at the top of a prompt, /model, /effort and /mode, say what it is sent with.',
       parameters: { type: 'object', properties: {}, required: [] },
     },
   },
@@ -1773,7 +1773,7 @@ export const ALL_TOOLS: ToolDef[] = [
       parameters: {
         type: 'object',
         properties: {
-          content: { type: 'string', description: 'The prompt exactly as it should be sent.' },
+          content: { type: 'string', description: 'The prompt as it should be sent. To choose what it runs with, start it with lines of their own: /model <id from list_models>, /effort <level>, /mode <auto|guarded|ask|plan>. Without /effort a named model uses its default; without /model it goes with the model the chat has by then.' },
           position: { type: 'integer', description: 'Optional place in the queue; 1 is the front, past the end appends.' },
         },
         required: ['content'],
@@ -1790,7 +1790,7 @@ export const ALL_TOOLS: ToolDef[] = [
         type: 'object',
         properties: {
           id: { type: 'string', description: 'The queued prompt id.' },
-          content: { type: 'string', description: 'The new prompt text, when it should change.' },
+          content: { type: 'string', description: 'The new prompt text, when it should change. Its /model, /effort and /mode lines at the top change the same way; those you leave out stay as they are, and content of such lines alone changes only them.' },
           position: { type: 'integer', description: 'The new 1-based position, when it should move.' },
         },
         required: ['id'],

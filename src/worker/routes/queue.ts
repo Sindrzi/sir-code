@@ -10,6 +10,7 @@ import type { AppContext } from '../env'
 import { isClientId } from '../db'
 import {
   addPromptToQueue,
+  checkPrompt,
   clearPromptQueue,
   editPromptInQueue,
   isQueueImage,
@@ -81,15 +82,16 @@ queue.post('/', async (c) => {
   if (!(await ownsConversation(c.get('db'), owner, conversationId))) {
     return c.json({ error: 'not_found', message: 'This chat is not here any more.' }, 404)
   }
+  const position = body.position === undefined ? undefined : Math.trunc(body.position as number)
   try {
     const items = await addPromptToQueue(
       c.get('db'),
       owner,
       conversationId,
-      content,
+      await checkPrompt(c.env, c.get('db'), owner, conversationId, content, { position }),
       images,
-      body.position === undefined ? undefined : Math.trunc(body.position as number),
-      body.approvals === 'ask',
+      position,
+      body.approvals === 'ask' ? 'ask' : 'person',
       body.id as string | undefined,
     )
     return answer(c, conversationId, items)
@@ -137,7 +139,8 @@ queue.patch('/:id', async (c) => {
   try {
     if (body.content !== undefined) {
       if (typeof body.content !== 'string') return c.json({ error: 'content', message: 'The prompt must be text.' }, 400)
-      const items = await editPromptInQueue(c.get('db'), owner, conversationId, itemId, body.content, body.approvals === 'ask')
+      const content = await checkPrompt(c.env, c.get('db'), owner, conversationId, body.content, { itemId })
+      const items = await editPromptInQueue(c.get('db'), owner, conversationId, itemId, content, body.approvals === 'ask' ? 'ask' : 'person')
       if (!items) return c.json({ error: 'not_found', message: 'That queued prompt is no longer here.' }, 404)
       return answer(c, conversationId, items)
     }

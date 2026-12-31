@@ -16,13 +16,15 @@ import { memoryD1 } from './d1'
 /** A name that is nowhere: requests to it are led to the stand-in. */
 const AWAY = 'model.example.com'
 
-export function chatFixture({ away = false, single = false, files = '' } = {}) {
+export function chatFixture({ away = false, single = false, files = '', efforts = undefined as string[] | undefined } = {}) {
   let held = Promise.resolve()
   let failing = false
   /** What it was asked for a name, and its answer: a name, or the status of a failure. */
   const names = { asked: [] as string[], answer: async (): Promise<string | number> => 'A title' }
   /** What the app asked it for, in the order it sent that: two connections may arrive the other way round. */
   const order: ('reply' | 'name')[] = []
+  /** The model and the effort each reply was asked with. */
+  const asked: { model: string; effort: string | undefined }[] = []
   /** The messages it was sent for each reply. */
   const prompts: { role: string; content: unknown }[][] = []
   let free = Promise.resolve()
@@ -41,9 +43,10 @@ export function chatFixture({ away = false, single = false, files = '' } = {}) {
   const model = Bun.serve({
     port: 0,
     fetch: async (request) => {
-      if (request.method === 'GET') return Response.json({ data: [{ id: DEFAULT_MODEL, modalities }, { id: SUMMARY_MODEL, modalities, capabilities: { streaming: false } }] })
-      const body = (await request.json()) as { stream?: boolean; messages: { role: string; content: unknown }[] }
+      if (request.method === 'GET') return Response.json({ data: [{ id: DEFAULT_MODEL, modalities, ...(efforts ? { capabilities: { reasoning: { effort: efforts } } } : {}) }, { id: SUMMARY_MODEL, modalities, capabilities: { streaming: false } }] })
+      const body = (await request.json()) as { model: string; reasoning_effort?: string; stream?: boolean; messages: { role: string; content: unknown }[] }
       if (body.stream) prompts.push(body.messages)
+      if (body.stream) asked.push({ model: body.model, effort: body.reasoning_effort })
       const release = await turn(request)
       if (!body.stream) {
         names.asked.push(JSON.stringify(body.messages.at(-1)!.content))
@@ -89,6 +92,7 @@ export function chatFixture({ away = false, single = false, files = '' } = {}) {
     names,
     order,
     prompts,
+    asked,
     request: async (path: string, init?: RequestInit) => app.request(path, init, env, context),
     /** Holds the model after its first word until the returned function is called. */
     hold(): () => void {

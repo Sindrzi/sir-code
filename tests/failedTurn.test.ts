@@ -14,7 +14,7 @@ let count: number
 let text: string
 let close: () => void
 
-const reply = (nth: number) => ({ type: 'start', conversation: { id: 'c1', title: 'Chat', model: 'one' }, userMessage: { id: `u${nth}`, role: 'user', content: `message ${nth}`, createdAt: nth }, assistantMessageId: `a${nth}`, startedAt: Date.now(), approvals: 'ask' })
+const reply = (nth: number, model = 'one') => ({ type: 'start', conversation: { id: 'c1', title: 'Chat', model }, userMessage: { id: `u${nth}`, role: 'user', content: `message ${nth}`, createdAt: nth }, assistantMessageId: `a${nth}`, startedAt: Date.now(), approvals: 'ask' })
 const page = () => ({ conversation: { id: 'c1', title: 'Chat', model: 'one' }, messages: [...saved] })
 const shown = () => client.getQueryData<ConversationPage>(['conversation', 'c1'])!
 
@@ -25,7 +25,7 @@ beforeEach(async () => {
   text = ''
   setTransport({
     kind: 'local',
-    send: async (path: string) => {
+    send: async (path: string, init?: { body?: string }) => {
       if (path === '/conversations/c1') {
         // As it was when asked, and slow to arrive.
         const now = page()
@@ -37,7 +37,8 @@ beforeEach(async () => {
       const nth = ++count
       saved.push(reply(nth).userMessage)
       if (text) saved.push({ id: `a${nth}`, role: 'assistant', content: text, createdAt: nth })
-      return sse(reply(nth), ...(text ? [{ type: 'delta', text }] : []), { type: 'error', code: 'x', message: `error ${nth}` })
+      // The server names the model this message was sent with.
+      return sse(reply(nth, JSON.parse(init?.body ?? '{}').model), ...(text ? [{ type: 'delta', text }] : []), { type: 'error', code: 'x', message: `error ${nth}` })
     },
   } as never)
   // The page of the chat is open.

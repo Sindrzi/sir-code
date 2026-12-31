@@ -58,6 +58,7 @@ import { loadProjectMemory, openChatFolders, projectMemoryPrompt } from '../proj
 import { buildChatPrompt, chatSituation, importedPrompt, importedSummary } from '../prompt'
 import { loadVoice } from '../voice'
 import { isVoiceTurn, voicePrompt, voiceToolState } from '../voicePrompt'
+import { splitPrompt, stricterMode } from '../../shared/queuedPrompt'
 import { listPromptQueue, pauseQueue, runQueueTool, takeFromQueue } from '../queue'
 import { checkReach } from '../chatReach'
 import { runSubagentTool } from '../subagents'
@@ -103,6 +104,8 @@ type Input = {
   /** A user prompt to rewrite and answer again in place. */
   editMessageId?: unknown
   effort?: unknown
+  /** A phone that may not use Auto sends a queued message: it goes in no freer mode than Ask. */
+  neverAuto?: unknown
   /** The id the app already lists a new chat under, so the chat is the same one everywhere from the start. */
   draftId?: unknown
   approvals?: unknown
@@ -222,10 +225,25 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
   if (badClientId(input.clientId) || badClientId(input.queued)) return c.json({ error: 'client_id', message: 'Invalid message id.' }, 400)
   // A message from the queue goes as it stands there now, under its own id.
   const queuedId = input.queued as string | undefined
+  /** When the model and effort of this message were chosen. A later choice of the person's stays with the chat. */
+  let chosenAt = now()
+  /** The chat's own mode, when the queued message goes in a freer one: the chat has it back after this reply. */
+  let modeAfter: ApprovalMode | null = null
   if (queuedId) {
     const row = (await listPromptQueue(db, owner, String(input.conversationId))).find((item) => item.id === queuedId)
     input.clientId = queuedId
-    if (row) Object.assign(input, { content: row.content, images: row.images, ...(row.approvals ? { approvals: row.approvals } : {}) })
+    if (row) {
+      const own = splitPrompt(row.content)
+      const chatMode = isApprovalMode(input.approvals) ? input.approvals : DEFAULT_APPROVALS
+      let mode: ApprovalMode = own.mode ?? (row.approvals ? 'ask' : chatMode)
+      if (row.approvals || input.neverAuto === true) mode = stricterMode(mode, 'ask')
+      if (row.byAgent) mode = stricterMode(mode, chatMode)
+      if (stricterMode(mode, chatMode) !== mode) modeAfter = chatMode
+      Object.assign(input, { content: own.text, images: row.images, approvals: mode })
+      if (own.model !== undefined) Object.assign(input, { model: own.model, effort: own.effort ?? DEFAULT_EFFORT })
+      else if (own.effort !== undefined) input.effort = own.effort
+      if (own.model !== undefined || own.effort !== undefined) chosenAt = row.setAt
+    }
   }
   const startedBy = typeof input.startedBy === 'string' ? input.startedBy.slice(0, 200) : ''
   if (startedBy && replies.isBarred(startedBy)) return c.json({ error: 'removed', message: 'This phone was removed.' }, 403)
@@ -393,11 +411,16 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
   } else {
     conversationRow.model = model
     conversationRow.updated_at = t
-    statements.push(db.prepare(`UPDATE conversations SET model = ?, updated_at = ?, effort = ? WHERE owner_sub = ? AND id = ?`).bind(model, t, effort ?? '', owner, conversationRow.id))
+    statements.push(
+      db
+        .prepare(`UPDATE conversations SET model = CASE WHEN model_at > ? THEN model ELSE ? END, effort = CASE WHEN model_at > ? THEN effort ELSE ? END, updated_at = ? WHERE owner_sub = ? AND id = ?`)
+        .bind(chosenAt, model, chosenAt, effort ?? '', t, owner, conversationRow.id),
+    )
     // A person's message carries its mode as a choice, below; a notice has none of its own.
     if (internal && !noticeRow) statements.push(db.prepare(`UPDATE conversations SET approvals = ? WHERE owner_sub = ? AND id = ?`).bind(approvals, owner, conversationRow.id))
   }
   const conversation = mapConversation(conversationRow)
+  const chosenLater = Number(conversationRow.model_at ?? 0) > chosenAt
   // What the end of a task sets going in a goal belongs to it, like the goal's own replies.
   const forGoal = noticeRow?.kind === 'goal' || (noticeRow?.kind === 'task' && (await goalActive(db, owner, conversation.id)))
   // A direction that wakes the chat is still the phone's that sent it.
@@ -426,6 +449,8 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
   // Chosen while this request was being prepared: it counts, like a change during the reply.
   if (chosenMode.work && chosenMode.work.n > choicesBefore) entry.mode = chosenMode.work
   if (!internal && input.conversationId && chosenMode.n <= choicesBefore) replies.choose(conversation.id, approvals)
+  else modeAfter = null
+  const modeChoice = chosenMode.n
 
   // The messages this reply can build on, oldest first. A generous window: the
   // context sent to the model is bounded below, by summarising what does not fit.
@@ -1190,7 +1215,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
         (await runSubagentTool({ ...subagentContext, released }, name, input)) ??
         (await runChatTool(chatToolContext, name, input)) ??
         (await runScheduleTool(scheduleContext(), name, input)) ??
-        (await runQueueTool(db, owner, conversation.id, name, input)) ??
+        (await runQueueTool(db, owner, conversation.id, name, input, { env: c.env, mode: approvals })) ??
         (await runChatSearchTool(db, owner, conversation.id, name, input)) ??
         (await runHistoryTool(db, owner, conversation.id, name, input)) ??
         (await runUsageTool(db, owner, name, input, { env: c.env, conversationId: conversation.id })) ??
@@ -1428,7 +1453,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
     }
 
     try {
-      if (!(await send({ type: 'start', conversation, userMessage, assistantMessageId, startedAt, approvals, ...(replacedIds.length ? { replacedIds } : {}) }))) return await abandon()
+      if (!(await send({ type: 'start', conversation, userMessage, assistantMessageId, startedAt, approvals, ...(chosenLater ? { chosenLater } : {}), ...(replacedIds.length ? { replacedIds } : {}) }))) return await abandon()
       // /think: the first pass is a draft the person never sees. It is saved,
       // then the reply is written again with the draft in front of the model so
       // it can check, correct and only then answer.
@@ -1851,6 +1876,11 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
         await stopping
       } finally {
         await draft.close().catch((error) => console.error('Could not clear a finished draft', error))
+        // Before anything can wake the chat in the mode that was only this message's.
+        if (modeAfter && chosenMode.n === modeChoice) {
+          replies.choose(conversation.id, modeAfter)
+          await saveMode(c.env, db, owner, conversation.id).catch((error) => console.error('Could not save the mode of a chat', error))
+        }
         // From here on a notice wakes the chat instead of joining this reply;
         // one that came too late to be read does so now.
         replies.end(assistantMessageId)
