@@ -6,6 +6,7 @@ const { contextBridge, ipcRenderer } = require('electron')
 contextBridge.exposeInMainWorld('sircodeDesktop', {
   /** Opens the system picker and returns what the user chose, already prepared. */
   attach: (kind) => ipcRenderer.invoke('sircode:attach', kind === 'folder' ? 'folder' : 'files'),
+  platform: process.platform,
   /** Copies files into the workspace, for when a message would get too long. */
   copyToWorkspace: (paths) => ipcRenderer.invoke('sircode:copy', paths),
   workspace: () => ipcRenderer.invoke('sircode:workspace'),
@@ -61,9 +62,18 @@ contextBridge.exposeInMainWorld('sircodeDesktop', {
     list: (folder) => ipcRenderer.invoke('sircode:files-list', folder),
     read: (file) => ipcRenderer.invoke('sircode:files-read', file),
     preview: (file) => ipcRenderer.invoke('sircode:files-preview', file),
-    open: (file) => ipcRenderer.invoke('sircode:files-open', file),
-    server: (file) => ipcRenderer.invoke('sircode:files-server', file),
-    startServer: (file, chat) => ipcRenderer.invoke('sircode:files-start-server', file, chat),
+    office: (file) => ipcRenderer.invoke('sircode:files-office', file),
+    save: (file, change) => ipcRenderer.invoke('sircode:files-save', file, change),
+    find: (text, base) => ipcRenderer.invoke('sircode:files-find', text, base),
+    open: (text, base) => ipcRenderer.invoke('sircode:files-open', text, base),
+    menu: (text, base) => ipcRenderer.invoke('sircode:files-menu', text, base),
+    onProblem: (listener) => {
+      const handler = (_event, payload) => listener(payload.message)
+      ipcRenderer.on('sircode:files-problem', handler)
+      return () => ipcRenderer.removeListener('sircode:files-problem', handler)
+    },
+    server: (file, base) => ipcRenderer.invoke('sircode:files-server', file, base),
+    startServer: (file, chat, base) => ipcRenderer.invoke('sircode:files-start-server', file, chat, base),
   },
   /** The sidebar's Artifacts panel: pages, decks, documents and files. */
   artifacts: {
@@ -165,7 +175,7 @@ contextBridge.exposeInMainWorld('sircodeDesktop', {
   },
   /** The sidebar's terminal: the same shells the agent's tools can use. */
   terminal: {
-    open: (shell) => ipcRenderer.invoke('sircode:terminal-open', shell),
+    open: (shell, cwd) => ipcRenderer.invoke('sircode:terminal-open', shell, cwd),
     write: (id, input) => ipcRenderer.invoke('sircode:terminal-write', id, input),
     snapshot: (id) => ipcRenderer.invoke('sircode:terminal-snapshot', id),
     setShell: (id, shell) => ipcRenderer.invoke('sircode:terminal-shell', id, shell),

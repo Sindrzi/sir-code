@@ -14,6 +14,8 @@ export type AppTab = {
   app: AppId
   path?: string
   folder?: boolean
+  /** Where a text opens. */
+  line?: number
   /** Counts what the agent did to a preview: each one shows the path, or reads it, again. */
   shown?: number
   reloaded?: number
@@ -99,16 +101,16 @@ export function returnPage(state: TabsState, chat: string): { state: TabsState; 
 const inFront = (state: TabsState, chat: string, id: string, screen: string | null) =>
   changeChat(state, chat, (current) => ({ ...current, active: id, open: true, ...(chat === screen ? {} : { unseen: true }) }))
 
-export function openPreview(state: TabsState, chat: string, { path, folder = false }: { path: string; folder?: boolean }, screen: string | null): TabsState {
+export function openPreview(state: TabsState, chat: string, { path, folder = false, line }: { path: string; folder?: boolean; line?: number }, screen: string | null): TabsState {
   const known = agentTab(state, chat, 'files')
-  const show = (tab: AppTab): AppTab => ({ ...tab, path, folder, shown: (tab.shown ?? 0) + 1 })
+  const show = (tab: AppTab): AppTab => ({ ...tab, path, folder, line, shown: (tab.shown ?? 0) + 1 })
   if (known) return inFront(changeTab(state, known.id, show), chat, known.id, screen)
   const tab = show({ id: tabId(), app: 'files' })
   return inFront(changeChat(state, chat, (current) => ({ ...current, tabs: [...current.tabs, tab] })), chat, tab.id, screen)
 }
 export const parentOf = (file: string) => {
   const at = Math.max(file.lastIndexOf('/'), file.lastIndexOf('\\'))
-  return at > 0 ? file.slice(0, at) : file
+  return at > 0 ? file.slice(0, at) : at === 0 ? file[0] : file
 }
 /** Back to the list of the folder the file is in. */
 export const closePreview = (state: TabsState, chat: string): TabsState => {

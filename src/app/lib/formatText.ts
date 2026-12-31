@@ -10,55 +10,103 @@ import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import type { PluggableList } from 'unified'
 
+import { pathPieces, wholePath } from '../../shared/pathText'
+
 /** Text and elements of a page, as `hast` names them. */
 export type Node = { type?: string; value?: string; url?: string; tagName?: string; properties?: Record<string, unknown>; children?: Node[]; position?: unknown; align?: unknown }
 
-const BARE_FILE = /(?:[a-z]:[\\/][^\s<>"'`]+|file:\/\/[^\s<>"'`]+)/gi
-const INLINE_FILE = /^(?:[a-z]:[\\/][^\s<>"'`]+|file:\/\/[^\s<>"'`]+|\.{0,2}\/?[\w .@()+-]+\/[\w ./@()+-]+\.[a-z0-9]{1,10})$/i
+/** A link to a file, with how it is drawn; Markdown.tsx reads it. */
+export const FILE_LINK = 'sircode-file:'
+const fileLink = (text: string, kind: 'sure' | 'maybe', look: 'code' | 'text', children: Node[]): Node => ({
+  type: 'link',
+  url: `${FILE_LINK}${kind}:${look}:${encodeURIComponent(text.replace(/[\uD800-\uDFFF]/gu, '\uFFFD'))}`,
+  children,
+})
 
-/** Turns a bare Windows or file:// path in a reply into a file link. */
+const cutPaths = (value: string, make: (text: string, kind: 'sure' | 'maybe') => Node): Node[] | null => {
+  const pieces = pathPieces(value)
+  return pieces.some((piece) => piece.path) ? pieces.map((piece) => (piece.path ? make(piece.text, piece.path) : { type: 'text', value: piece.text })) : null
+}
+
+const LEFT_ALONE = ['link', 'linkReference', 'image', 'imageReference', 'code', 'inlineCode', 'html', 'math', 'inlineMath', 'definition']
+/** Turns the paths in a text into file links. */
 function remarkFilePaths() {
   return (tree: Node) => {
     const walk = (node: Node) => {
       if (!node.children) return
-      const children: Node[] = []
-      for (const child of node.children) {
-        if (child.type === 'inlineCode' && typeof child.value === 'string' && INLINE_FILE.test(child.value)) {
-          children.push({ type: 'link', url: child.value, children: [child] })
-          continue
+      node.children = node.children.flatMap((child): Node[] => {
+        if (child.type === 'inlineCode' && typeof child.value === 'string') {
+          const kind = wholePath(child.value)
+          return kind ? [fileLink(child.value, kind, 'code', [child])] : [child]
         }
-        if (['link', 'linkReference', 'image', 'imageReference', 'code', 'inlineCode', 'html', 'math', 'inlineMath', 'definition'].includes(child.type ?? '')) {
-          children.push(child)
-          continue
-        }
-        if (child.type === 'text' && typeof child.value === 'string') {
-          let at = 0
-          for (const match of child.value.matchAll(BARE_FILE)) {
-            const index = match.index ?? 0
-            if (index > at) children.push({ type: 'text', value: child.value.slice(at, index) })
-            let path = match[0]
-            let tail = ''
-            const punctuation = /[.,;:!?]+$/.exec(path)?.[0] ?? ''
-            if (punctuation) {
-              path = path.slice(0, -punctuation.length)
-              tail = punctuation
-            }
-            children.push({ type: 'link', url: path, children: [{ type: 'text', value: path }] })
-            if (tail) children.push({ type: 'text', value: tail })
-            at = index + match[0].length
-          }
-          if (at && at < child.value.length) children.push({ type: 'text', value: child.value.slice(at) })
-          if (!at) children.push(child)
-          else continue
-        } else {
-          walk(child)
-          children.push(child)
-        }
-      }
-      node.children = children
+        if (LEFT_ALONE.includes(child.type ?? '')) return [child]
+        if (child.type === 'text' && typeof child.value === 'string') return cutPaths(child.value, (text, kind) => fileLink(text, kind, 'text', [{ type: 'text', value: text }])) ?? [child]
+        walk(child)
+        return [child]
+      })
     }
     walk(tree)
   }
+}
+
+/** The same in a block of plain text. Code in a language keeps its colours instead. */
+function rehypeFilePaths() {
+  return (tree: Node) => {
+    const walk = (node: Node) => {
+      for (const child of node.children ?? []) {
+        if (child.tagName !== 'pre') {
+          walk(child)
+          continue
+        }
+        const code = child.children?.[0]
+        const classes = Array.isArray(code?.properties?.className) ? code.properties.className.map(String) : []
+        const language = classes.find((name) => name.startsWith('language-'))?.slice('language-'.length)
+        if (!code || (language && !/^(?:text|txt|plain|plaintext|path|paths)$/i.test(language))) continue
+        code.children = (code.children ?? []).flatMap((part) =>
+          part.type === 'text' && typeof part.value === 'string'
+            ? (cutPaths(part.value, (text, kind) => ({ type: 'element', tagName: 'a', properties: { href: fileLink(text, kind, 'text', []).url }, children: [{ type: 'text', value: text }] })) ?? [part])
+            : [part],
+        )
+      }
+    }
+    walk(tree)
+  }
+}
+
+/**
+ * Markdown takes the backslash out of `C:\Users\Ada\.config` and ends a link at the
+ * first space of its address. Paths are written so that neither happens.
+ */
+function keepPaths(text: string): string {
+  if (!text.includes('\\') && !text.includes('](')) return text
+  let fence: string | null = null
+  let math = false
+  return text
+    .split('\n')
+    .map((line) => {
+      const mark = /^\s*(```|~~~)/.exec(line)?.[1]
+      if (mark && (fence === null || fence === mark)) {
+        fence = fence === null ? mark : null
+        return line
+      }
+      if (fence) return line
+      const wasMath = math
+      if ((line.split('$$').length - 1) % 2) math = !math
+      return line
+        .split(/(`+[^`]*`+)/)
+        .map((part, at) => {
+          if (at % 2) return part
+          const linked = part.replace(/\]\(((?:[^()<>\n]|\([^()\n]*\))+)\)/g, (whole, address: string) =>
+            /[\s()]/.test(address) && !/^\s*(?!file:|[a-z]:[\\/])[a-z][a-z0-9+.-]*:/i.test(address) && !/\s(?:"[^"]*"|'[^']*')\s*$/.test(address) ? `](<${address.trim()}>)` : whole,
+          )
+          if (wasMath || line.includes('$')) return linked
+          return linked
+            .replace(/(?<![\p{L}\p{N}])[a-z]:\\[^\n<>"|?*]*/giu, (path) => path.replace(/\\(?=[!-/:-@[-`{-~])/g, '\\\\'))
+            .replace(/(?<![\\\w])\\\\(?=[\w.-]+\\)/g, '\\\\\\\\')
+        })
+        .join('')
+    })
+    .join('\n')
 }
 
 /**
@@ -173,8 +221,8 @@ export function formatText(text: string, { breaks, colours }: How, most: number)
     return { type: 'root', children: [] }
   }
   const remark = [remarkFilePaths, remarkGfm, remarkMath, ...(breaks ? [remarkBreaks] : []), countCells(most)] as PluggableList
-  const rehype = [katex, ...(colours ? [[rehypeHighlight, { detect: false, ignoreMissing: true }]] : []), take] as PluggableList
+  const rehype = [rehypeFilePaths, katex, ...(colours ? [[rehypeHighlight, { detect: false, ignoreMissing: true }]] : []), take] as PluggableList
   // The component is a plain function. Its last plugin hands the tree over, so nothing is left for it to draw.
-  ReactMarkdown({ children: normalizeMath(text), remarkPlugins: remark, rehypePlugins: rehype })
+  ReactMarkdown({ children: keepPaths(normalizeMath(text)), remarkPlugins: remark, rehypePlugins: rehype })
   return slim(tree, most)
 }

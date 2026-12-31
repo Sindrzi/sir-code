@@ -1,27 +1,24 @@
-import { ArrowLeft, FileText, Film, Folder, Image as ImageIcon, Music, RefreshCw } from 'lucide-react'
+import { ArrowLeft, Code, Ellipsis, Eye, FileText, Film, Folder, Image as ImageIcon, Music, RefreshCw } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { fileKind } from '../../shared/fileKinds'
 import { offerAnnotation, screenshotAttachment } from '../lib/annotations'
 import { parentOf } from '../lib/chatTabs'
-import type { AnnotationPick, FileEntry } from '../lib/desktop'
+import type { AnnotationPick, FileEntry, FileView } from '../lib/desktop'
 import { desktop, formatSize } from '../lib/desktop'
 import { cx } from '../lib/cx'
 import { readViewport, viewportSize, writeViewport, type Viewport } from '../lib/viewport'
 import { AnnotationIcon, RegionOverlay, SelectionCard, type PickRect, type Selection } from './Annotations'
+import { FileEditor } from './FileEditor'
+import { FileBase, useOpenPath } from './FileLink'
+import { Markdown } from './Markdown'
+import { OfficeView } from './OfficeView'
+import { useToast } from './ui'
 import { ViewportMenu } from './ViewportMenu'
 
-const IMAGE = /\.(png|jpe?g|gif|webp|avif|bmp|ico|svg)$/i
-const VIDEO = /\.(mp4|webm|ogv|mov|m4v)$/i
-const AUDIO = /\.(mp3|m4a|wav|ogg|oga|flac|aac)$/i
-const PAGE = /\.(html?|xhtml)$/i
-const PDF = /\.pdf$/i
-const TEXT =
-  /\.(txt|md|markdown|json|jsonc|js|mjs|cjs|ts|tsx|jsx|css|scss|less|xml|yml|yaml|toml|ini|env|sh|bash|zsh|ps1|bat|cmd|py|rs|go|java|kt|c|h|cpp|hpp|cs|php|rb|swift|sql|log|csv|tsv|srt|vtt|gitignore)$/i
-
-type Kind = 'image' | 'video' | 'audio' | 'page' | 'pdf' | 'text' | 'none'
-
-const kindOf = (file: string): Kind =>
-  IMAGE.test(file) ? 'image' : VIDEO.test(file) ? 'video' : AUDIO.test(file) ? 'audio' : PAGE.test(file) ? 'page' : PDF.test(file) ? 'pdf' : TEXT.test(file) ? 'text' : 'none'
+/** A picture, page or note that is also a text. */
+const TWO_SIDES = /\.(svg|html?|xhtml|md|markdown)$/i
+const MARKDOWN = /\.(md|markdown)$/i
 
 const nameOf = (file: string) => file.slice(Math.max(file.lastIndexOf('/'), file.lastIndexOf('\\')) + 1)
 
@@ -67,17 +64,18 @@ const describePick = (pick: AnnotationPick, file: string): { target: string; con
 
 const IconFor = ({ entry }: { entry: FileEntry }) => {
   if (entry.dir) return <Folder className="size-3.5 shrink-0 text-faint" />
-  const kind = kindOf(entry.name)
+  const kind = fileKind(entry.name)
   if (kind === 'image') return <ImageIcon className="size-3.5 shrink-0 text-faint" />
   if (kind === 'video') return <Film className="size-3.5 shrink-0 text-faint" />
   if (kind === 'audio') return <Music className="size-3.5 shrink-0 text-faint" />
   return <FileText className="size-3.5 shrink-0 text-faint" />
 }
 
-/** The Files app: browse the workspace, and preview a file of any common kind. */
+/** The Files app: browse the computer, and see a file of any kind; texts are edited here too. */
 export function FilesApp({
   initialPath,
   initialFolder,
+  line,
   shown,
   reloaded,
   active,
@@ -85,6 +83,8 @@ export function FilesApp({
 }: {
   initialPath?: string
   initialFolder?: string
+  /** The line a text opens at. */
+  line?: number
   /** Grows each time the agent opens or closes a preview here, also the same file again. */
   shown?: number
   /** Grows each time the agent asks to read the file again. */
@@ -94,17 +94,27 @@ export function FilesApp({
 }) {
   const bridge = desktop()
   const files = bridge?.files
+  const openPath = useOpenPath()
+  const toast = useToast()
   const [root, setRoot] = useState('')
+  const [parent, setParent] = useState<string | null>(null)
   const [folder, setFolder] = useState('')
   const [entries, setEntries] = useState<FileEntry[]>([])
   const [file, setFile] = useState<string | null>(null)
-  const [text, setText] = useState<{ text: string; truncated: boolean; size: number } | null>(null)
+  const [text, setText] = useState<FileView | null>(null)
   const [url, setUrl] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(files ? null : 'Files open in the desktop app.')
   const [previewError, setPreviewError] = useState<string | null>(null)
   const [viewport, setViewport] = useState<Viewport>(() => readViewport('preview'))
   const [reloadKey, setReloadKey] = useState(0)
-  const kind = file ? kindOf(file) : 'none'
+  /** The text of a file that also has a drawn side, or the drawn side of a Markdown file. */
+  const [flipped, setFlipped] = useState(false)
+  /** The browser cannot play or draw it. */
+  const [unplayable, setUnplayable] = useState(false)
+  const natural = file ? fileKind(file) : 'other'
+  const twoSides = Boolean(file && TWO_SIDES.test(file))
+  const markdown = Boolean(file && MARKDOWN.test(file) && flipped)
+  const kind = unplayable ? 'other' : twoSides && natural !== 'text' && flipped ? 'text' : natural
   const testSize = viewportSize(viewport)
   const frame = useRef<HTMLDivElement>(null)
   const [annotating, setAnnotating] = useState<'element' | 'region' | 'lasso' | null>(null)
@@ -129,6 +139,7 @@ export function FilesApp({
       try {
         const listing = await files.list(target)
         setFolder(listing.path)
+        setParent(listing.parent)
         setEntries(listing.entries)
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : 'Could not read that folder.')
@@ -175,24 +186,29 @@ export function FilesApp({
     if (initialPath) void load(parentOf(initialPath))
   }, [initialPath, initialFolder, shown, files, load])
 
+  useEffect(() => files?.onProblem?.((message) => toast(message, 'danger')), [files, toast])
+
   useEffect(() => {
-    if (!file || !files) return
-    const kind = kindOf(file)
     setText(null)
     setUrl(null)
+    setFlipped(false)
+    setUnplayable(false)
+  }, [file])
+
+  useEffect(() => {
+    if (!file || !files || kind === 'office') return
+    let live = true
+    const failed = (cause: unknown) => live && setPreviewError(cause instanceof Error ? cause.message.replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '') : 'Could not read that file.')
     setPreviewError(null)
-    if (kind === 'text') {
-      files
-        .read(file)
-        .then((read) => setText(read))
-        .catch((cause) => setPreviewError(cause instanceof Error ? cause.message : 'Could not read that file.'))
-    } else if (kind !== 'none') {
-      files
-        .preview(file)
-        .then((shown) => setUrl(shown))
-        .catch((cause) => setPreviewError(cause instanceof Error ? cause.message : 'Could not preview that file.'))
+    // What was shown stays until the new text is there, so an editor and its console are not lost.
+    if (kind === 'text' || kind === 'other') files.read(file).then((read) => live && setText(read), failed)
+    else files.preview(file).then((shown) => live && setUrl(shown), failed)
+    return () => {
+      live = false
     }
-  }, [file, files, reloadKey])
+  }, [file, files, kind, reloadKey])
+
+  const readAgain = useCallback(() => setReloadKey((value) => value + 1), [])
 
   const startAnnotation = useCallback(
     async (mode: 'element' | 'region' | 'lasso') => {
@@ -303,7 +319,7 @@ export function FilesApp({
               {nameOf(file)}
             </span>
             {(['element', 'region', 'lasso'] as const).map((mode) => {
-              const unavailable = mode === 'element' ? kind !== 'page' || !url || !bridge?.annotate : !bridge?.annotate || kind === 'none' || Boolean(previewError)
+              const unavailable = mode === 'element' ? kind !== 'page' || !url || !bridge?.annotate : !bridge?.annotate || Boolean(previewError)
               return (
                 <button
                   key={mode}
@@ -333,6 +349,26 @@ export function FilesApp({
                 </button>
               )
             })}
+            {twoSides && (
+              <button
+                type="button"
+                onClick={() => setFlipped((old) => !old)}
+                aria-label={(natural === 'text') === flipped ? 'Show the text' : 'Show the preview'}
+                title={(natural === 'text') === flipped ? 'Show the text' : 'Show the preview'}
+                className="grid size-6 shrink-0 place-items-center rounded-[6px] text-faint transition-colors hover:bg-surface-2 hover:text-fg"
+              >
+                {(natural === 'text') === flipped ? <Code className="size-3.5" /> : <Eye className="size-3.5" />}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => void openPath(file, 'menu')}
+              aria-label="Open in another program"
+              title="Open in another program"
+              className="grid size-6 shrink-0 place-items-center rounded-[6px] text-faint transition-colors hover:bg-surface-2 hover:text-fg"
+            >
+              <Ellipsis className="size-3.5" />
+            </button>
             <ViewportMenu
               value={viewport}
               onChange={(next) => {
@@ -344,7 +380,7 @@ export function FilesApp({
         ) : (
           <>
             <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-faint" title={folder}>
-              {segments.length ? segments.join(' / ') : 'workspace'}
+              {segments.length ? segments.join(' / ') : folder === root ? 'workspace' : folder}
             </span>
             <button
               type="button"
@@ -380,14 +416,14 @@ export function FilesApp({
             {previewError ? (
               <p className="px-3 py-3 text-[12px] leading-relaxed text-faint">{previewError}</p>
             ) : kind === 'image' && url ? (
-              <img key={reloadKey} src={url} alt={nameOf(file)} className="h-full w-full object-contain" />
+              <img onError={() => setUnplayable(true)} key={reloadKey} src={url} alt={nameOf(file)} className="h-full w-full object-contain" />
             ) : kind === 'video' && url ? (
-              <video key={reloadKey} src={url} controls preload="metadata" className="h-full w-full bg-[#171614] object-contain" />
+              <video onError={() => setUnplayable(true)} key={reloadKey} src={url} controls preload="metadata" className="h-full w-full bg-[#171614] object-contain" />
             ) : kind === 'audio' && url ? (
               <div className="flex h-full w-full flex-col items-center justify-center gap-3 p-4">
                 <Music className="size-6 text-faint" />
                 <p className="max-w-full truncate text-[12px]">{nameOf(file)}</p>
-                <audio key={reloadKey} src={url} controls className="w-full" />
+                <audio onError={() => setUnplayable(true)} key={reloadKey} src={url} controls className="w-full" />
               </div>
             ) : kind === 'page' && url ? (
               <iframe
@@ -399,21 +435,30 @@ export function FilesApp({
               />
             ) : kind === 'pdf' && url ? (
               <iframe key={reloadKey} src={url} title={nameOf(file)} className="h-full w-full border-0 bg-white" />
-            ) : kind === 'text' && text ? (
-              <div className="scrollbar-thin h-full w-full overflow-auto px-3 py-2">
-                <pre className="whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-[#e8e3d8]">{text.text}</pre>
-                {text.truncated && <p className="mt-2 font-mono text-[10.5px] text-[#a8a294]">… shown the first 300 KB of {formatSize(text.size)}. Open it in an editor for the rest.</p>}
+            ) : kind === 'office' ? (
+              <OfficeView file={file} reloadKey={reloadKey} />
+            ) : text && !text.binary && markdown ? (
+              <div className="scrollbar-thin h-full w-full overflow-auto bg-bg px-5 py-4 text-left">
+                <FileBase.Provider value={parentOf(file)}>
+                  <Markdown className="prose-chat">{text.text}</Markdown>
+                </FileBase.Provider>
               </div>
-            ) : kind === 'none' ? (
-              <div className="grid h-full w-full place-items-center p-5 text-center">
-                <div>
-                  <FileText className="mx-auto size-5 text-faint" />
-                  <p className="mt-2 text-[12.5px] font-medium">{nameOf(file)}</p>
-                  <p className="mt-1 text-[11.5px] leading-relaxed text-faint">No preview for this kind of file.</p>
+            ) : text && !text.binary ? (
+              <FileEditor key={file} file={file} view={text} line={line} shown={shown} onSaved={readAgain} />
+            ) : text?.binary ? (
+              <div className="scrollbar-thin h-full w-full overflow-auto p-4 text-left">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="min-w-0 flex-1 text-[12px] text-faint">
+                    {unplayable ? 'This format cannot be played here.' : 'This kind of file has no preview, so these are its bytes.'} {formatSize(text.size)}
+                  </p>
+                  <button type="button" onClick={() => void openPath(file, 'menu')} className="rounded-tile bg-surface-2 px-2.5 py-1 text-[12px] font-medium text-fg">
+                    Open in…
+                  </button>
                 </div>
+                <pre className="mt-3 font-mono text-[10.5px] leading-relaxed text-[#a8a294]">{text.hex}</pre>
               </div>
             ) : (
-              <p className="px-3 py-3 text-[12px] text-faint">{kind === 'text' ? 'Reading…' : 'Loading…'}</p>
+              <p className="px-3 py-3 text-[12px] text-faint">Loading…</p>
             )}
             {annotating && annotating !== 'element' && (
               <RegionOverlay
@@ -429,10 +474,10 @@ export function FilesApp({
         </div>
       ) : (
         <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto p-1">
-          {folder && folder !== root && (
+          {parent && (
             <button
               type="button"
-              onClick={() => void load(parentOf(folder))}
+              onClick={() => void load(parent)}
               className="flex w-full items-center gap-2 rounded-tile px-2 py-1.5 text-left text-[12.5px] text-muted transition-colors hover:bg-surface"
             >
               <ArrowLeft className="size-3.5 shrink-0 text-faint" />
@@ -443,6 +488,10 @@ export function FilesApp({
             <button
               key={entry.path}
               type="button"
+              onContextMenu={(event) => {
+                event.preventDefault()
+                void openPath(entry.path, 'menu')
+              }}
               onClick={() => (entry.dir ? void load(entry.path) : setFile(entry.path))}
               className={cx(
                 'flex w-full items-center gap-2 rounded-tile px-2 py-1.5 text-left transition-colors hover:bg-surface',

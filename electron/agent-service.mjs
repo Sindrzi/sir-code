@@ -139,6 +139,10 @@ const MIME = {
   '.oga': 'audio/ogg',
   '.flac': 'audio/flac',
   '.aac': 'audio/aac',
+  '.opus': 'audio/ogg',
+  '.mkv': 'video/x-matroska',
+  '.jfif': 'image/jpeg',
+  '.xhtml': 'application/xhtml+xml',
   '.pdf': 'application/pdf',
   '.txt': 'text/plain; charset=utf-8',
   '.md': 'text/plain; charset=utf-8',
@@ -1099,6 +1103,8 @@ async function openPath(root, input, host) {
 // Terminals: long-lived shells the model can talk to across several turns.
 // A session keeps its own buffer, so writing and reading are separate steps.
 
+/** Ends a line in a shell. Only Windows wants the \r; elsewhere it would be a part of the last word. */
+const ENTER = process.platform === 'win32' ? '\r\n' : '\n'
 const SESSIONS = new Map()
 const MAX_BUFFER = 200_000
 let sessionCount = 0
@@ -1306,7 +1312,7 @@ export function writeUserTerminal(id, line) {
   }
   if (!session.exited) {
     noteLine(session, text)
-    session.child.stdin.write(`${text}\r\n`)
+    session.child.stdin.write(`${text}${ENTER}`)
   }
   return { shell: session.shell }
 }
@@ -1337,7 +1343,7 @@ async function terminalWrite(root, input) {
   if (!keys && judgeLine(session, text).asks) throw new ToolError("With what this terminal did before, that line could reach the folder with Sir Code's own keys, so it needs the person's permission, and nobody was asked. Send it again so they can be.")
   const submit = input.submit !== false
   noteLine(session, text, submit)
-  session.child.stdin.write(submit ? `${text}\r\n` : text)
+  session.child.stdin.write(submit ? `${text}${ENTER}` : text)
   return `Wrote ${text.length} characters to ${session.id}${submit ? ' and pressed Enter' : ''}. Read the output with terminal_read.`
 }
 
@@ -3186,6 +3192,23 @@ export async function startAgentService({ root, port = PORT, log: print = () => 
     // The chat may have left Auto while the folder was looked through: then its grant is gone.
     served = served.map((each) => (each === grant ? { ...grant, page: parent } : each))
   }
+  /** What the person opened in the side panel: a file, or the folder of a page, whose pictures and styles are beside it. Only previews may use it; the tools keep their own rules. */
+  const opened = new Map()
+  const openedByPerson = (absolute) => {
+    if (opened.has(absolute)) return true
+    for (const folder of new Set(opened.values())) {
+      if (!folder || !within(folder, absolute)) continue
+      const real = realOf(absolute)
+      if (real !== null && within(realOf(folder) ?? folder, real) && places.judge(folder, absolute, { own: false }) === 'free') return true
+    }
+    return false
+  }
+  const personUrl = async (file) => {
+    const absolute = path.resolve(String(file ?? ''))
+    const parent = path.dirname(absolute)
+    opened.set(absolute, /\.x?html?$/i.test(absolute) && (await hasBeside(absolute, parent)) ? parent : null)
+    return addressOf(absolute)
+  }
   const endServing = (chat) => {
     served = served.filter((each) => each.chat !== chat)
   }
@@ -3205,32 +3228,10 @@ export async function startAgentService({ root, port = PORT, log: print = () => 
     if (!rootFor(absolute)) throw new ToolError('That path is outside the workspace and its projects.')
     return absolute
   }
-  const listFolder = async (folder) => {
-    const absolute = resolveShown(folder)
-    const info = await stat(absolute).catch(() => null)
-    if (!info?.isDirectory()) throw new ToolError('There is no folder there.')
-    const children = await readdir(absolute, { withFileTypes: true })
-    const entries = []
-    for (const child of children) {
-      if (child.name === '.git' || child.name === 'node_modules') continue
-      const childPath = path.join(absolute, child.name)
-      const childInfo = child.isDirectory() ? null : await stat(childPath).catch(() => null)
-      entries.push({ name: child.name, path: childPath, dir: child.isDirectory(), size: childInfo?.size ?? 0 })
-    }
-    entries.sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name))
-    return { path: absolute, entries }
-  }
-  const readTextForPreview = async (file) => {
-    const absolute = resolveShown(file)
-    const info = await stat(absolute).catch(() => null)
-    if (!info?.isFile()) throw new ToolError('There is no file there.')
-    if (info.size > MAX_WHOLE_READ) throw new ToolError('That file is too large to preview as text.')
-    const buffer = await readFile(absolute)
-    if (buffer.subarray(0, 8000).includes(0)) throw new ToolError('That file is binary, so it has no text preview.')
-    return { text: buffer.toString('utf8').slice(0, 300_000), truncated: info.size > 300_000, size: info.size }
-  }
   const previewUrl = (file) => {
-    const absolute = resolveShown(file)
+    return addressOf(resolveShown(file))
+  }
+  const addressOf = (absolute) => {
     const segments = absolute.split(/[\\/]+/).map(encodeURIComponent).join('/')
     return `http://${HOST}:${port}/preview/${PREVIEW_TOKEN}/${segments}`
   }
@@ -3400,7 +3401,7 @@ export async function startAgentService({ root, port = PORT, log: print = () => 
         if ((req.method === 'GET' || req.method === 'HEAD') && address.pathname.startsWith('/preview/')) {
           if (!address.pathname.startsWith(`/preview/${PREVIEW_TOKEN}/`)) return respond(res, 403, { error: 'Refused.' })
           const file = fileOfPreview(address.pathname)
-          if (!rootFor(file)) return respond(res, 403, { error: 'Refused.' })
+          if (!rootFor(file) && !openedByPerson(file)) return respond(res, 403, { error: 'Refused.' })
           const info = await stat(file).catch(() => null)
           if (!info?.isFile()) return respond(res, 404, { error: 'Not found.' })
           const headers = { 'content-type': mimeFor(file), 'accept-ranges': 'bytes', 'cache-control': 'no-store' }
@@ -3907,18 +3908,8 @@ export async function startAgentService({ root, port = PORT, log: print = () => 
     root: defaultRoot,
     port,
     allowWorkspace,
-    listFolder,
-    readTextForPreview,
     previewUrl,
-    openFile: async (file) => {
-      if (!host.preview) throw new ToolError('Previews are only available in the desktop app.')
-      const text = String(file ?? '')
-      const absolute = resolveShown(path.isAbsolute(text) ? text : path.resolve(defaultRoot, text))
-      const info = await stat(absolute).catch(() => null)
-      if (!info) return false
-      if (info.isDirectory()) return host.previewFolder ? host.previewFolder(absolute) : host.preview(absolute)
-      return host.preview(absolute)
-    },
+    personUrl,
     serverPlan: (file) => {
       const text = String(file ?? '')
       const absolute = resolveShown(path.isAbsolute(text) ? text : path.resolve(defaultRoot, text))

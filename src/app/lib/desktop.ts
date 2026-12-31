@@ -31,6 +31,11 @@ export type Attachment = {
   note?: string
 }
 
+/** A file as the side panel shows it. `locked` says why it cannot be edited. */
+export type FileView =
+  | { binary: true; hex: string; size: number; truncated: boolean }
+  | { binary?: undefined; text: string; size: number; truncated: boolean; locked?: string; version?: string; bom: boolean; crlf: boolean }
+
 export type FileEntry = { name: string; path: string; dir: boolean; size: number }
 
 /** How to start a web server for a linked project. */
@@ -168,6 +173,8 @@ export type PhoneStatus = {
 }
 
 type DesktopBridge = {
+  /** The system's name in Node: win32, darwin or linux. */
+  platform?: string
   attach: (kind: 'files' | 'folder') => Promise<Attachment[]>
   copyToWorkspace: (paths: string[]) => Promise<Attachment[]>
   workspace: () => Promise<string>
@@ -205,13 +212,21 @@ type DesktopBridge = {
   onOpenChat?: (listener: (conversationId: string) => void) => () => void
   /** The sidebar's Files app, available in the desktop app only. */
   files?: {
-    list: (folder: string) => Promise<{ path: string; entries: FileEntry[] }>
-    read: (file: string) => Promise<{ text: string; truncated: boolean; size: number }>
+    list: (folder: string) => Promise<{ path: string; /** Null at the top of a disk. */ parent: string | null; entries: FileEntry[] }>
+    read: (file: string) => Promise<FileView>
+    office: (file: string) => Promise<{ html: string; note?: string }>
+    /** `conflict` when the file changed since `version` was read; it is left alone then. */
+    save: (file: string, change: { text: string; version?: string; bom?: boolean; crlf?: boolean; force?: boolean }) => Promise<{ version: string; size: number; conflict?: undefined } | { conflict: true }>
+    /** How much of a text is a path, and whether it is a folder; null when nothing is there. `base` is the chat's folder. */
+    find: (text: string, base: string | null) => Promise<{ length: number; dir: boolean } | null>
     preview: (file: string) => Promise<string>
-    open: (file: string) => Promise<boolean>
-    server: (file: string) => Promise<ServerPlan | null>
+    open: (text: string, base: string | null) => Promise<{ ok: boolean; error?: string }>
+    /** The right-click menu of a file, drawn by the system. */
+    menu: (text: string, base: string | null) => Promise<{ ok: boolean; error?: string }>
+    onProblem: (listener: (message: string) => void) => () => void
+    server: (file: string, base: string | null) => Promise<ServerPlan | null>
     /** `chat` is where its page opens, also when another chat is on screen by then. */
-    startServer: (file: string, chat: string | null) => Promise<ServerStart>
+    startServer: (file: string, chat: string | null, base: string | null) => Promise<ServerStart>
   }
   /** The sidebar's Artifacts panel, available in the desktop app only. */
   artifacts?: {
@@ -280,7 +295,7 @@ type DesktopBridge = {
   /** The agent is about to act on the page; the cursor should go there. */
   onWebCursor?: (listener: (event: { id: number; x: number; y: number; kind: 'click' | 'move' }) => void) => () => void
   /** A file or folder the agent asked to show in the right sidebar. */
-  onPreview?: (listener: (event: { chat?: string; path: string; folder?: boolean }) => void) => () => void
+  onPreview?: (listener: (event: { chat?: string; path: string; folder?: boolean; line?: number }) => void) => () => void
   /** The agent asked to close the sidebar preview. */
   onPreviewClose?: (listener: (event: { chat?: string }) => void) => () => void
   /** The agent asked to reload the file in the sidebar preview. */
@@ -289,7 +304,7 @@ type DesktopBridge = {
   onAppScreenshot?: (listener: (event: { dataUrl: string; target: string; summary?: string; context: string }) => void) => () => void
   /** The sidebar's terminal panel, available in the desktop app only. */
   terminal?: {
-    open: (shell?: string) => Promise<{ id: string; shell: string; cwd: string }>
+    open: (shell?: string, cwd?: string) => Promise<{ id: string; shell: string; cwd: string }>
     write: (id: string, input: string) => Promise<{ shell: string }>
     snapshot: (id: string) => Promise<{ id: string; shell: string; cwd: string; output: string; exited: boolean }>
     setShell: (id: string, shell: string) => Promise<{ shell: string }>

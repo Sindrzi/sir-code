@@ -8,7 +8,7 @@ import { drawnNow, inTurn, type Place } from '../lib/shownFormat'
 import { standing } from '../lib/standing'
 import { formatted, stood, useFormat } from '../lib/useFormat'
 import { Chart, parseChart } from './Chart'
-import { FileLink, filePathFromHref } from './FileLink'
+import { FileLink, filePathFromHref, PathText } from './FileLink'
 import { isMentionLink, mentionFromLink, MentionChip } from './MentionChip'
 
 // Messages are Markdown with LaTeX in it ($x^2$, $$\int_0^1$$). Links open in
@@ -72,7 +72,19 @@ function CodeBlock({ node, children, ...rest }: ComponentPropsWithoutRef<'pre'> 
 
 // A Windows drive path (C:/…) is not a URL protocol, but react-markdown's
 // default transform would drop it; file links must keep their target.
-const urlTransform = (value: string) => (filePathFromHref(value) || isMentionLink(value) ? value : defaultUrlTransform(value))
+const urlTransform = (value: string) => (value.startsWith(FILE_LINK) || filePathFromHref(value) || isMentionLink(value) ? value : defaultUrlTransform(value))
+
+/** The same name as in lib/formatText.ts, which would bring the whole parser along. */
+const FILE_LINK = 'sircode-file:'
+/** A path that was found in the text itself. */
+function foundPath(href: string | undefined) {
+  const [, kind, look, text] = /^sircode-file:(sure|maybe):(code|text):(.*)$/.exec(href ?? '') ?? []
+  try {
+    return text ? { text: decodeURIComponent(text), sure: kind === 'sure', code: look === 'code' } : null
+  } catch {
+    return null
+  }
+}
 
 const components: Components = {
   pre: CodeBlock as Components['pre'],
@@ -86,8 +98,10 @@ const components: Components = {
   a: ({ href, children }: { href?: string; children?: ReactNode }) => {
     const mention = isMentionLink(href) ? mentionFromLink(href) : null
     if (mention) return <MentionChip kind={mention.kind} target={mention.ref} label={typeof children === 'string' ? children : String(children)} />
+    const found = foundPath(href)
+    if (found) return <PathText text={found.text} sure={found.sure} code={found.code} whole={found.code} plain={found.sure ? undefined : children} />
     // A linked file opens in the sidebar; a web address opens in a new tab.
-    const file = filePathFromHref(href, true)
+    const file = filePathFromHref(href)
     if (file) return <FileLink path={file}>{children}</FileLink>
     const safe = href && /^(https?:|mailto:)/i.test(href) ? href : undefined
     return safe ? (

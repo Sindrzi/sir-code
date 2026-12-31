@@ -122,7 +122,7 @@ mkdirSync(root, { recursive: true })
 let used: unknown[][] = []
 const note = (name: string) => async (...args: unknown[]) => (used.push([name, ...args]), name === 'preview' || name.startsWith('preview') ? true : `${name} done`)
 const names = ['preview', 'previewFolder', 'previewClose', 'previewReload', 'webOpen', 'webRead', 'webClick', 'webType', 'webBack', 'webNavigate', 'webInfo', 'webSnapshot', 'webFind', 'webText', 'webHtml', 'webGet', 'webWait', 'webPress', 'webHover', 'webScroll', 'webSelect', 'webEval', 'webConsole', 'webScreenshot', 'webForward', 'webReload']
-const service: { port: number; close(): Promise<void>; openFile(file: string): Promise<boolean> } = await startAgentService({ key: TEST_KEY, root, home: path.join(dir, 'home'), port: 0, dataFolder: path.join(dir, 'app'), host: Object.fromEntries(names.map((name) => [name, note(name)])), log() {} })
+const service: { port: number; close(): Promise<void> } = await startAgentService({ key: TEST_KEY, root, home: path.join(dir, 'home'), port: 0, dataFolder: path.join(dir, 'app'), host: Object.fromEntries(names.map((name) => [name, note(name)])), log() {} })
 
 type Call = { name: string; input: object }
 let calls: Call[] = []
@@ -178,7 +178,7 @@ test('a call of a helper is from the chat of that helper', async () => {
   expect(used).toEqual([['webText', {}, 'chat-b']])
 })
 
-test('every browser and preview tool gets the chat; the person’s own click has none', async () => {
+test('every browser and preview tool gets the chat', async () => {
   const input = { url: 'https://example.com', selector: '#a', text: 'x', query: 'x', key: 'Enter', code: '1' }
   const tool = async (name: string, body: object) =>
     await (await fetch(`http://127.0.0.1:${service.port}/tool`, { method: 'POST', headers: { 'x-sircode-key': TEST_KEY, 'content-type': 'application/json' }, body: JSON.stringify({ name, input, ...body }) })).json()
@@ -189,9 +189,6 @@ test('every browser and preview tool gets the chat; the person’s own click has
   // A call that names no chat is still an agent's: it must not count as the person's.
   await tool('web_text', {})
   expect(used).toEqual([['webText', input, '']])
-  used = []
-  await service.openFile('.')
-  expect(used).toEqual([['previewFolder', root]])
 })
 
 const never = () => new Promise<string>(() => {})

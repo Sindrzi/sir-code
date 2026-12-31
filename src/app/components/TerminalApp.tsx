@@ -5,8 +5,8 @@ import { desktop } from '../lib/desktop'
 const MAX_OUTPUT = 200_000
 const SHELLS = ['cmd', 'powershell', 'pwsh', 'bash', 'sh', 'zsh']
 
-/** The sidebar terminal: a shell in the workspace, shared with the agent's tools. */
-export function TerminalApp() {
+/** The sidebar terminal: a shell in the workspace, shared with the agent's tools. `command` runs each time its count grows. */
+export function TerminalApp({ cwd, command: asked }: { cwd?: string; command?: { count: number; of: (shell: string) => string | null } } = {}) {
   const bridge = desktop()
   const terminal = bridge?.terminal
   const [session, setSession] = useState<{ id: string; shell: string; cwd: string } | null>(null)
@@ -25,7 +25,7 @@ export function TerminalApp() {
       if (sessionId.current === id) setOutput((current) => (current + text).slice(-MAX_OUTPUT))
     })
     terminal
-      .open()
+      .open(undefined, cwd)
       .then(async (opened) => {
         if (!alive) {
           void terminal.close(opened.id)
@@ -46,6 +46,8 @@ export function TerminalApp() {
       sessionId.current = null
       if (id) void terminal.close(id)
     }
+    // The shell stays where it was opened.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [terminal])
 
   // Keep the newest line in sight, as a terminal does.
@@ -56,12 +58,11 @@ export function TerminalApp() {
 
   const print = (text: string) => setOutput((current) => `${current}${current && !current.endsWith('\n') ? '\n' : ''}${text}\n`)
 
-  const run = async () => {
-    const command = line.trim()
+  const run = async (typed: string) => {
+    const command = typed.trim()
     if (!command || !session || !terminal) return
     setHistory((all) => [...all, command])
     setHistoryAt(null)
-    setLine('')
     if (command === 'clear' || command === 'cls') {
       setOutput('')
       return
@@ -72,12 +73,20 @@ export function TerminalApp() {
     }
     print(`$ ${command}`)
     try {
-      const result = await terminal.write(session.id, line)
+      const result = await terminal.write(session.id, typed)
       if (result.shell !== session.shell) setSession({ ...session, shell: result.shell })
     } catch (cause) {
       print(cause instanceof Error ? cause.message : 'Could not write to the terminal.')
     }
   }
+
+  const ran = useRef(0)
+  useEffect(() => {
+    if (!asked || !session || ran.current === asked.count) return
+    ran.current = asked.count
+    const command = asked.of(session.shell)
+    if (command) void run(command)
+  })
 
   const navigateHistory = (step: -1 | 1) => {
     if (history.length === 0) return
@@ -111,7 +120,8 @@ export function TerminalApp() {
         className="flex shrink-0 items-center gap-1.5 border-t border-line px-3 py-2"
         onSubmit={(event) => {
           event.preventDefault()
-          void run()
+          void run(line)
+          setLine('')
         }}
       >
         <span className="shrink-0 font-mono text-[12px] text-faint">$</span>
