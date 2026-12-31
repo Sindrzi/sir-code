@@ -123,6 +123,7 @@ describe('never Auto', () => {
   })
   test('a plan is approved into "ask"; other settings called auto stay', () => {
     expect(soften('/plans/x', { decision: 'auto', feedback: 'go' })).toEqual({ decision: 'ask', feedback: 'go' })
+    expect(soften('/plans/x', { decision: 'all' })).toEqual({ decision: 'ask' })
     expect(soften('/voice', { settings: { engine: 'auto' } })).toEqual({ settings: { engine: 'auto' } })
   })
   test('what is not JSON is not passed on', () => expect(() => forPhone('/chat', 'approvals=auto', { neverAuto: true })).toThrow())

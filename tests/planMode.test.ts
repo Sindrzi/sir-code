@@ -204,6 +204,10 @@ test('parsePlan needs a plan and finds a title', () => {
 
 test('decisions are read strictly and told to the model', () => {
   expect(parsePlanDecision({ decision: 'auto' })).toEqual({ decision: 'auto', feedback: '' })
+  // Each button of the card gets the mode it names: `all` is Auto mode, `auto` is Guarded.
+  expect(parsePlanDecision({ decision: 'all' })).toEqual({ decision: 'all', feedback: '' })
+  expect(planDecisionForModel('all')).toContain('Auto mode')
+  expect(planDecisionForModel('auto')).toContain('Guarded mode')
   expect(parsePlanDecision({ decision: 'keep', feedback: ' use hono ' })).toEqual({ decision: 'keep', feedback: 'use hono' })
   expect(parsePlanDecision({ decision: 'yes' })).toBe(null)
   expect(parsePlanDecision(null)).toBe(null)
