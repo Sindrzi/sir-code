@@ -1,6 +1,7 @@
 import type { MiddlewareHandler } from 'hono'
 
 import { isApprovalMode, isEffortLevel } from '../shared/config'
+import { fold } from '../shared/fold'
 import type { ActivityStep, Conversation, Message, ReplySpeed, ToolCall, TokenUsage } from '../shared/types'
 import type { AppContext } from './env'
 import { readSpeed } from './speed'
@@ -622,7 +623,26 @@ const MIGRATIONS = [
        WHERE u.spent_at >= ${TODAY} AND u.spent_at >= ${chatBegan('u.conversation_id')}
    ) WHERE NOT EXISTS (SELECT 1 FROM generations WHERE id = '')`,
   `INSERT OR IGNORE INTO generations (id, owner_sub, created_at) VALUES ('', '', 0)`,
+  // A fact's topic and a note's title, folded (shared/fold.ts): one of each per
+  // person. NULL on a row that repeats another's, which is kept as it is.
+  `ALTER TABLE user_facts ADD COLUMN topic_key TEXT`,
+  `ALTER TABLE user_notes ADD COLUMN title_key TEXT`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS user_facts_topic_key ON user_facts(owner_sub, topic_key)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS user_notes_title_key ON user_notes(owner_sub, title_key)`,
 ]
+
+/**
+ * Gives every fact and note its folded name, unless a newer one holds it: after
+ * the columns are added, and when the holder of a name is renamed or deleted.
+ */
+export async function keyMemory(db: D1Database, owner?: string): Promise<void> {
+  for (const [table, column] of [['user_facts', 'topic'], ['user_notes', 'title']] as const) {
+    const query = db.prepare(`SELECT id, ${column} AS name FROM ${table} WHERE ${column}_key IS NULL${owner ? ' AND owner_sub = ?' : ''} ORDER BY updated_at DESC, rowid DESC`)
+    const rows = await (owner ? query.bind(owner) : query).all<{ id: string; name: string }>()
+    const writes = (rows.results ?? []).map((row) => db.prepare(`UPDATE OR IGNORE ${table} SET ${column}_key = ? WHERE id = ?`).bind(fold(row.name), row.id))
+    if (writes.length) await db.batch(writes)
+  }
+}
 
 const ready = new WeakMap<D1Database, Promise<void>>()
 
@@ -639,6 +659,7 @@ export function ensureSchema(db: D1Database): Promise<void> {
           if (!/duplicate column/i.test(String((error as Error)?.message ?? error))) throw error
         }
       }
+      await keyMemory(db)
     })().catch((error) => {
       ready.delete(db)
       throw error

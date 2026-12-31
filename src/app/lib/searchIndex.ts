@@ -51,6 +51,8 @@ export function buildPalette(input: {
   recent: PaletteItem[]
   actions: PaletteItem[]
   sources: PaletteItem[]
+  /** Messages the server found: the words may be outside their snippet, so they are not matched again. */
+  found?: PaletteItem[]
 }): PaletteGroup[] {
   const { query, tab } = input
   const inTab = (item: PaletteItem) => tab === 'all' || item.kind === tab
@@ -66,8 +68,9 @@ export function buildPalette(input: {
     ].filter((g) => g.items.length)
   }
   const byKind = new Map<PaletteItem['kind'], { item: PaletteItem; score: number }[]>()
-  for (const item of [...input.sources, ...input.actions].filter(inTab)) {
-    const score = scoreOf(query, item)
+  const found = new Set(input.found)
+  for (const item of [...input.sources, ...found, ...input.actions].filter(inTab)) {
+    const score = scoreOf(query, item) || (found.has(item) ? 1 : 0)
     if (!score) continue
     const list = byKind.get(item.kind) ?? []
     list.push({ item, score })

@@ -1,10 +1,12 @@
+import { fold } from './fold'
+
 /**
  * How well a query matches a text: 3+ at the start of a word, 2+ inside one,
  * 1+ as a subsequence, 0 for no match. The fraction rewards a closer length.
  */
 export function matchScore(query: string, text: string): number {
-  const q = query.trim().toLowerCase()
-  const t = text.toLowerCase()
+  const q = fold(query.trim())
+  const t = fold(text)
   if (!q) return 0
   const closeness = q.length / Math.max(t.length, q.length)
   const at = t.indexOf(q)

@@ -4,15 +4,14 @@
 
 import { Hono } from 'hono'
 
+import { fold } from '../../shared/fold'
 import { privateJson } from '../auth'
-import { id, now } from '../db'
+import { keyMemory, now } from '../db'
 import type { AppContext } from '../env'
+import { createNote, MEMORY_MAX, memoryText, saveFact, tooLong, type FactRow } from '../memory'
 
-const MAX = { topic: 60, value: 800, title: 80, description: 300, content: 50_000 }
+const taken = (error: unknown) => /unique/i.test(String((error as Error)?.message ?? error))
 
-const text = (value: unknown, max: number) => (typeof value === 'string' ? value.replace(/\r\n?/g, '\n').trim().slice(0, max) : '')
-
-type FactRow = { id: string; topic: string; value: string; updated_at: number }
 type NoteRow = { id: string; title: string; description: string; content: string; updated_at: number }
 
 const fact = (row: FactRow) => ({ id: row.id, topic: row.topic, value: row.value, updatedAt: Number(row.updated_at) })
@@ -36,23 +35,14 @@ memory.get('/', async (c) => {
 // A fact is one small, stable detail. The same topic replaces the old value.
 memory.post('/facts', async (c) => {
   const input = await c.req.json<{ topic?: unknown; value?: unknown }>().catch(() => ({}) as { topic?: unknown; value?: unknown })
-  const topic = text(input.topic, MAX.topic)
-  const value = text(input.value, MAX.value)
+  const topic = memoryText(input.topic)
+  const value = memoryText(input.value)
   if (!topic) return c.json({ error: 'topic', message: 'Give the fact a short topic, e.g. "name".' }, 400)
   if (!value) return c.json({ error: 'value', message: 'The fact needs a value.' }, 400)
-  const db = c.get('db')
-  const owner = c.get('user').sub
-  const at = now()
-  // A topic differing only in case is the same fact, and gets corrected.
-  const existing = await db.prepare(`SELECT id FROM user_facts WHERE owner_sub = ? AND topic = ? COLLATE NOCASE`).bind(owner, topic).first<{ id: string }>()
-  if (existing) {
-    await db.prepare(`UPDATE user_facts SET topic = ?, value = ?, updated_at = ? WHERE owner_sub = ? AND id = ?`).bind(topic, value, at, owner, existing.id).run()
-  } else {
-    await db.prepare(`INSERT INTO user_facts (id, owner_sub, topic, value, updated_at) VALUES (?, ?, ?, ?, ?)`).bind(id(), owner, topic, value, at).run()
-  }
-  const row = await db.prepare(`SELECT id, topic, value, updated_at FROM user_facts WHERE owner_sub = ? AND topic = ? COLLATE NOCASE`).bind(owner, topic).first<FactRow>()
-  if (!row) return c.json({ error: 'failed', message: 'The fact could not be saved.' }, 500)
-  return c.json({ fact: fact(row) }, existing ? 200 : 201)
+  const long = tooLong('topic', topic) ?? tooLong('value', value)
+  if (long) return c.json({ error: 'too_long', message: long }, 400)
+  const { row, created } = await saveFact(c.get('db'), c.get('user').sub, topic, value)
+  return c.json({ fact: fact(row) }, created ? 201 : 200)
 })
 
 memory.patch('/facts/:id', async (c) => {
@@ -61,19 +51,36 @@ memory.patch('/facts/:id', async (c) => {
   const existing = await db.prepare(`SELECT id, topic, value, updated_at FROM user_facts WHERE owner_sub = ? AND id = ?`).bind(owner, c.req.param('id')).first<FactRow>()
   if (!existing) return c.json({ error: 'not_found', message: 'That fact is gone.' }, 404)
   const input = await c.req.json<{ topic?: unknown; value?: unknown }>().catch(() => ({}) as { topic?: unknown; value?: unknown })
-  const topic = input.topic === undefined ? existing.topic : text(input.topic, MAX.topic)
-  const value = input.value === undefined ? existing.value : text(input.value, MAX.value)
-  if (!topic) return c.json({ error: 'topic', message: 'Give the fact a short topic.' }, 400)
-  if (!value) return c.json({ error: 'value', message: 'The fact needs a value.' }, 400)
-  const clash = await db.prepare(`SELECT id FROM user_facts WHERE owner_sub = ? AND topic = ? COLLATE NOCASE AND id <> ?`).bind(owner, topic, existing.id).first<{ id: string }>()
-  if (clash) return c.json({ error: 'topic', message: 'There is already a fact with that topic.' }, 409)
-  await db.prepare(`UPDATE user_facts SET topic = ?, value = ?, updated_at = ? WHERE owner_sub = ? AND id = ?`).bind(topic, value, now(), owner, existing.id).run()
-  return privateJson(c, { fact: { id: existing.id, topic, value, updatedAt: now() } })
+  // Only what was sent is written, so a change made meanwhile to the rest stays.
+  const topic = input.topic === undefined ? undefined : memoryText(input.topic)
+  const value = input.value === undefined ? undefined : memoryText(input.value)
+  if (topic === '') return c.json({ error: 'topic', message: 'Give the fact a short topic.' }, 400)
+  if (value === '') return c.json({ error: 'value', message: 'The fact needs a value.' }, 400)
+  const long = tooLong('topic', topic ?? '') ?? tooLong('value', value ?? '')
+  if (long) return c.json({ error: 'too_long', message: long }, 400)
+  const renamed = topic !== undefined && fold(topic) !== fold(existing.topic)
+  let row: FactRow | null
+  try {
+    row = await db
+      .prepare(
+        `UPDATE user_facts SET topic = COALESCE(?, topic), topic_key = COALESCE(?, topic_key), value = COALESCE(?, value), updated_at = ?
+         WHERE owner_sub = ? AND id = ? RETURNING id, topic, value, updated_at`,
+      )
+      .bind(topic ?? null, renamed ? fold(topic) : null, value ?? null, now(), owner, existing.id)
+      .first<FactRow>()
+  } catch (error) {
+    if (!taken(error)) throw error
+    return c.json({ error: 'topic', message: 'There is already a fact with that topic.' }, 409)
+  }
+  if (!row) return c.json({ error: 'not_found', message: 'That fact is gone.' }, 404)
+  if (renamed) await keyMemory(db, owner)
+  return privateJson(c, { fact: fact(row) })
 })
 
 memory.delete('/facts/:id', async (c) => {
   const result = await c.get('db').prepare(`DELETE FROM user_facts WHERE owner_sub = ? AND id = ?`).bind(c.get('user').sub, c.req.param('id')).run()
   if (!result.meta.changes) return c.json({ error: 'not_found', message: 'That fact is gone.' }, 404)
+  await keyMemory(c.get('db'), c.get('user').sub)
   return privateJson(c, { ok: true })
 })
 
@@ -88,23 +95,21 @@ memory.get('/notes/:id', async (c) => {
   return privateJson(c, { note: { ...note(row), content: row.content } })
 })
 
+type NoteInput = { title?: unknown; description?: unknown; content?: unknown; expectedUpdatedAt?: unknown }
+
+const TITLE_TAKEN = { error: 'title', message: 'A note with that title already exists.' } as const
+
 memory.post('/notes', async (c) => {
-  const input = await c.req.json<{ title?: unknown; description?: unknown; content?: unknown }>().catch(() => ({}) as Record<string, unknown>)
-  const title = text(input.title, MAX.title)
+  const input = await c.req.json<NoteInput>().catch(() => ({}) as NoteInput)
+  const title = memoryText(input.title)
   if (!title) return c.json({ error: 'title', message: 'Give the note a short title.' }, 400)
-  const description = text(input.description, MAX.description)
-  const content = text(input.content, MAX.content)
-  const db = c.get('db')
-  const owner = c.get('user').sub
-  const existing = await db.prepare(`SELECT id FROM user_notes WHERE owner_sub = ? AND title = ? COLLATE NOCASE`).bind(owner, title).first<{ id: string }>()
-  if (existing) return c.json({ error: 'title', message: 'A note with that title already exists.' }, 409)
-  const noteId = id()
-  const at = now()
-  await db
-    .prepare(`INSERT INTO user_notes (id, owner_sub, title, description, content, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
-    .bind(noteId, owner, title, description, content, at, at)
-    .run()
-  return c.json({ note: { id: noteId, title, description, updatedAt: at } }, 201)
+  const description = memoryText(input.description)
+  const content = memoryText(input.content)
+  const long = tooLong('title', title) ?? tooLong('description', description) ?? tooLong('content', content)
+  if (long) return c.json({ error: 'too_long', message: long }, 400)
+  const made = await createNote(c.get('db'), c.get('user').sub, { title, description, content })
+  if (!made) return c.json(TITLE_TAKEN, 409)
+  return c.json({ note: { id: made.id, title, description, updatedAt: Number(made.at) } }, 201)
 })
 
 memory.patch('/notes/:id', async (c) => {
@@ -112,20 +117,41 @@ memory.patch('/notes/:id', async (c) => {
   const owner = c.get('user').sub
   const existing = await db.prepare(`SELECT id, title, description, content, updated_at FROM user_notes WHERE owner_sub = ? AND id = ?`).bind(owner, c.req.param('id')).first<NoteRow>()
   if (!existing) return c.json({ error: 'not_found', message: 'That note is gone.' }, 404)
-  const input = await c.req.json<{ title?: unknown; description?: unknown; content?: unknown }>().catch(() => ({}) as Record<string, unknown>)
-  const title = input.title === undefined ? existing.title : text(input.title, MAX.title)
-  if (!title) return c.json({ error: 'title', message: 'Give the note a short title.' }, 400)
-  const description = input.description === undefined ? existing.description : text(input.description, MAX.description)
-  const content = input.content === undefined ? existing.content : text(input.content, MAX.content)
-  const clash = await db.prepare(`SELECT id FROM user_notes WHERE owner_sub = ? AND title = ? COLLATE NOCASE AND id <> ?`).bind(owner, title, existing.id).first<{ id: string }>()
-  if (clash) return c.json({ error: 'title', message: 'A note with that title already exists.' }, 409)
-  const at = now()
-  await db.prepare(`UPDATE user_notes SET title = ?, description = ?, content = ?, updated_at = ? WHERE owner_sub = ? AND id = ?`).bind(title, description, content, at, owner, existing.id).run()
-  return privateJson(c, { note: { id: existing.id, title, description, updatedAt: at } })
+  const input = await c.req.json<NoteInput>().catch(() => ({}) as NoteInput)
+  // Only what was sent is written, so a change made meanwhile to the rest stays.
+  const title = input.title === undefined ? undefined : memoryText(input.title)
+  if (title === '') return c.json({ error: 'title', message: 'Give the note a short title.' }, 400)
+  const description = input.description === undefined ? undefined : memoryText(input.description)
+  const content = input.content === undefined ? undefined : memoryText(input.content)
+  // A note that is already longer may still be saved while it does not grow.
+  const long = tooLong('title', title ?? '') ?? tooLong('description', description ?? '') ?? tooLong('content', content ?? '', Math.max(MEMORY_MAX.content, existing.content.length))
+  if (long) return c.json({ error: 'too_long', message: long }, 400)
+  // The version the sender read. An older app sends none, and writes over any.
+  const expected = typeof input.expectedUpdatedAt === 'number' ? input.expectedUpdatedAt : null
+  const renamed = title !== undefined && fold(title) !== fold(existing.title)
+  let row: NoteRow | null
+  try {
+    row = await db
+      .prepare(
+        `UPDATE user_notes SET title = COALESCE(?1, title), title_key = COALESCE(?2, title_key), description = COALESCE(?3, description),
+           content = COALESCE(?4, content), updated_at = MAX(?5, updated_at + 1)
+         WHERE owner_sub = ?6 AND id = ?7 AND (?8 IS NULL OR updated_at = ?8)
+         RETURNING id, title, description, content, updated_at`,
+      )
+      .bind(title ?? null, renamed ? fold(title) : null, description ?? null, content ?? null, now(), owner, existing.id, expected)
+      .first<NoteRow>()
+  } catch (error) {
+    if (!taken(error)) throw error
+    return c.json(TITLE_TAKEN, 409)
+  }
+  if (!row) return c.json({ error: 'conflict', message: 'This note was changed elsewhere, so yours was not saved. Copy your text, then open the note again.' }, 409)
+  if (renamed) await keyMemory(db, owner)
+  return privateJson(c, { note: note(row) })
 })
 
 memory.delete('/notes/:id', async (c) => {
   const result = await c.get('db').prepare(`DELETE FROM user_notes WHERE owner_sub = ? AND id = ?`).bind(c.get('user').sub, c.req.param('id')).run()
   if (!result.meta.changes) return c.json({ error: 'not_found', message: 'That note is gone.' }, 404)
+  await keyMemory(c.get('db'), c.get('user').sub)
   return privateJson(c, { ok: true })
 })

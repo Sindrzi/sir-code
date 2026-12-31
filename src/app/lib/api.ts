@@ -176,12 +176,16 @@ export function useSetConversationModel() {
 export const useMemory = () =>
   useQuery({ queryKey: ['memory'], queryFn: () => api<{ facts: MemoryFact[]; notes: MemoryNote[] }>('/memory'), staleTime: 30_000 })
 
-export const useMemoryNote = (id: string | null) =>
-  useQuery({
-    queryKey: ['memory', 'note', id],
-    queryFn: () => api<{ note: MemoryNoteFull }>(`/memory/notes/${id}`).then((body) => body.note),
-    enabled: Boolean(id),
-  })
+/** Nothing is kept after the editor closes: a chat or another device may change a note meanwhile. */
+export const memoryNoteQuery = (id: string | null) => ({
+  queryKey: ['memory', 'note', id],
+  queryFn: () => api<{ note: MemoryNoteFull }>(`/memory/notes/${id}`).then((body) => body.note),
+  enabled: Boolean(id),
+  staleTime: 0,
+  gcTime: 0,
+})
+
+export const useMemoryNote = (id: string | null) => useQuery(memoryNoteQuery(id))
 
 const invalidateMemory = (client: ReturnType<typeof useQueryClient>) => {
   void client.invalidateQueries({ queryKey: ['memory'] })
@@ -204,7 +208,7 @@ export function useDeleteMemoryFact() {
 export function useSaveMemoryNote() {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: ({ id, ...note }: { id?: string; title: string; description: string; content: string }) =>
+    mutationFn: ({ id, ...note }: { id?: string; title?: string; description?: string; content?: string; expectedUpdatedAt?: number }) =>
       id ? api<{ note: MemoryNote }>(`/memory/notes/${id}`, { method: 'PATCH', json: note }) : api<{ note: MemoryNote }>('/memory/notes', { method: 'POST', json: note }),
     onSuccess: (_, variables) => {
       invalidateMemory(client)
