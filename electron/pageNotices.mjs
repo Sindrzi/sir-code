@@ -51,6 +51,8 @@ export function createPageNotices({ send, agents, now = () => Date.now() }) {
         )
       return open.get(origin)
     },
+    /** A line of the app itself about a page, such as what it refused. */
+    say: (page, text) => send({ kind: 'note', key: ++seq, page, n: 0, host: '', title: clip(text, 200), body: '' }),
     /** A notification of a page. A page gets five in ten seconds. */
     show(contents, origin, { n, title, body } = {}) {
       if (this.state(contents, origin) !== 'granted') return false

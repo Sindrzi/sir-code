@@ -150,7 +150,6 @@ export function WebApp({
   const [selection, setSelection] = useState<Selection | null>(null)
   const [annotationBusy, setAnnotationBusy] = useState(false)
   const [annotationError, setAnnotationError] = useState<string | null>(null)
-  const [refused, setRefused] = useState<{ text: string } | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
   const [menuSection, setMenuSection] = useState<'recent' | 'data' | null>(null)
   const [recent, setRecent] = useState<RecentPage[]>(readRecent)
@@ -388,13 +387,6 @@ export function WebApp({
       }),
     [bridge, contentsId, privateTab],
   )
-  useEffect(() => bridge?.onWebRefused?.(({ id, text }) => id === contentsId && setRefused({ text })), [bridge, contentsId])
-  useEffect(() => {
-    if (!refused) return
-    const timer = setTimeout(() => setRefused(null), 8000)
-    return () => clearTimeout(timer)
-  }, [refused])
-
   const go = (raw?: string) => {
     const target = normalize(raw ?? draft)
     try {
@@ -709,11 +701,6 @@ export function WebApp({
       </div>
       </div>
       {annotationError && !selection && <p className="px-2 py-1.5 text-[11.5px] text-danger">{annotationError}</p>}
-      {refused && (
-        <p role="status" className="shrink-0 border-b border-line bg-surface-2 px-2 py-1 text-[11px] text-muted">
-          {refused.text}
-        </p>
-      )}
       {annotating && (
         <div className="flex h-6 shrink-0 items-center justify-center border-b border-line bg-surface-2 text-[10.5px] text-muted">
           {annotating === 'element'

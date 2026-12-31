@@ -282,8 +282,11 @@ const opening = new Set()
 /** Tabs whose page was closed to save memory. */
 const closedTabs = new Set()
 const notices = createPageNotices({ send: (notice) => sendToWindow('sircode:web-notice', notice), agents: (id) => pages.agents(id) })
-/** A page of the built-in browser that says something, and the site it is on. */
-const fromPage = (event) => (webDiagnostics.has(event.sender.id) && event.senderFrame === event.sender.mainFrame ? event.senderFrame.origin : null)
+/** The site of a frame that says something. As in Chrome, a frame of another site gets nothing. */
+const fromPage = (event) => {
+  const frame = event.senderFrame
+  return webDiagnostics.has(event.sender.id) && frame && frame.origin === event.sender.mainFrame.origin ? frame.origin : null
+}
 const fromApp = (event) => event.sender === appWindow()?.webContents
 ipcMain.on('sircode:page-notify-state', (event) => {
   const origin = fromPage(event)
@@ -297,13 +300,17 @@ ipcMain.on('sircode:page-notify', (event, note) => {
   const origin = fromPage(event)
   if (origin) notices.show(event.sender, origin, note)
 })
+ipcMain.handle('sircode:page-folder-waiting', (event) => {
+  const origin = fromPage(event)
+  return Boolean(origin) && guard.folderWaiting(event.sender, origin)
+})
+ipcMain.handle('sircode:page-folder-ask', (event) => {
+  const origin = fromPage(event)
+  return origin ? guard.askFolder(event.sender, origin) : false
+})
 ipcMain.handle('sircode:web-notice-answer', (event, key, allow) => void (fromApp(event) && notices.answer(key, allow)))
-ipcMain.handle('sircode:web-notice-click', (event, page, n) => void (fromApp(event) && webDiagnostics.has(page) && webFor(page)?.send('sircode:page-notify-click', n)))
-const askPersonNow = (message) => {
-  const window = appWindow()
-  return Boolean(window) && dialog.showMessageBoxSync(window, { type: 'question', message, buttons: ['Block', 'Allow'], defaultId: 0, cancelId: 0 }) === 1
-}
-const guard = createWebGuard({ askNow: askPersonNow, agents: (id) => pages.agents(id) || (opening.size > 0 && !pages.ids().includes(id)), ask: notices.ask, tell: (id, text) => !pages.hidden(id) && sendToWindow('sircode:web-refused', { id, text }) })
+ipcMain.handle('sircode:web-notice-click', (event, page, n) => void (fromApp(event) && webDiagnostics.has(page) && webFor(page)?.mainFrame.framesInSubtree.forEach((frame) => frame.send('sircode:page-notify-click', n))))
+const guard = createWebGuard({ agents: (id) => pages.agents(id) || (opening.size > 0 && !pages.ids().includes(id)), ask: notices.ask, tell: (id, text) => !pages.hidden(id) && notices.say(id, text) })
 /** Each page follows whether an agent works in it or the person has it. */
 const guardPages = () => {
   for (const id of pages.ids()) {
@@ -1409,7 +1416,11 @@ function createWindow() {
     systemPreferences.askForMediaAccess('microphone').then(callback, () => callback(false))
   })
   // From its start, so what a page logs while it loads is there too.
-  window.webContents.on('will-attach-webview', (_event, preferences) => (preferences.preload = fileURLToPath(PAGE_SCRIPT)))
+  window.webContents.on('will-attach-webview', (_event, preferences) => {
+    preferences.preload = fileURLToPath(PAGE_SCRIPT)
+    // Its frames too, or a page's own frame would be refused without a card. They stay sandboxed, without Node.
+    preferences.nodeIntegrationInSubFrames = true
+  })
   window.webContents.on('did-attach-webview', (_event, contents) => watchWeb(contents))
   window.on('focus', () => window.flashFrame(false))
   // The page itself does not always notice: it counts as visible while its browser pages are drawn.
