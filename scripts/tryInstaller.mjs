@@ -26,6 +26,7 @@ const installDir = path.join(process.env.LOCALAPPDATA, 'Programs', 'Sir Code')
 const program = path.join(installDir, 'Sir Code.exe')
 const data = path.join(process.env.APPDATA, 'Sir Code')
 const startMenu = path.join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Sir Code.lnk')
+const desktopLink = () => path.join(os.homedir(), 'Desktop', 'Sir Code.lnk')
 const APP = 'http://localhost:41730'
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -81,6 +82,15 @@ execFileSync(setup, ['/S'], { stdio: 'inherit' })
 check('installed', installedVersion() === version && existsSync(program))
 check('listed once in Installed apps', listed() === 1, String(listed()))
 check('in the Start Menu', existsSync(startMenu))
+check('a shortcut on the desktop', existsSync(desktopLink()))
+const powershell = (command) => spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', command], { encoding: 'utf8' }).stdout.trim()
+// What the search of the Start menu goes through.
+await until('found by Windows search', () => powershell("(Get-StartApps | Where-Object Name -eq 'Sir Code').AppID") === 'SirCode.Desktop', 60)
+const uninstallKey = "Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' | Where-Object DisplayName -eq 'Sir Code'"
+check('Installed apps shows the icon of the program', powershell(`(${uninstallKey}).DisplayIcon`).toLowerCase().includes('sir code'), powershell(`(${uninstallKey}).DisplayIcon`))
+// The dark tile and the white crown on it, not Electron's atom.
+const pixels = (file) => powershell(`Add-Type -AssemblyName System.Drawing; $b = [Drawing.Icon]::ExtractAssociatedIcon('${file}').ToBitmap(); $b.GetPixel(16,5).Name + ' ' + $b.GetPixel(16,17).Name`)
+for (const file of [program, setup, path.join(installDir, 'Uninstall Sir Code.exe')]) check(`our icon on ${path.basename(file)}`, /^ff1[a-d]1[a-d]1[5-9] fff[0-9a-f]f[0-9a-f]f[0-9a-f]$/.test(pixels(file)), pixels(file))
 await start()
 const me = await api('/me')
 check('the page server and its database work', me.status === 200, `${me.status} ${await me.text()}`)
@@ -129,12 +139,14 @@ await until('the installer finished', () => existsSync(program) && !/Sir-Code-Se
 await start()
 check('the data is still there', /Installer Test/.test(await (await api('/profile')).text()))
 check('the database was copied before the new version opened it', existsSync(path.join(data, 'data', 'backup')))
+check('the desktop shortcut stayed', existsSync(desktopLink()))
 check('the choice stayed', readFileSync(path.join(data, 'updates.json'), 'utf8') === '{"auto":true}')
 await close()
 server.close()
 
 say('--- uninstall')
 await uninstall()
+check('the desktop shortcut went too', !existsSync(desktopLink()) && !existsSync(startMenu))
 check('a quiet uninstall keeps the data', existsSync(path.join(data, 'data', 'state')))
 
 say('--- .msi')

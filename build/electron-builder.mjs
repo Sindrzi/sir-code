@@ -4,6 +4,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
+const assets = path.join(here, '..', 'electron', 'assets')
 const electron = JSON.parse(readFileSync(path.join(here, '..', 'node_modules', 'electron', 'package.json'), 'utf8')).version
 
 export default {
@@ -18,9 +19,9 @@ export default {
   asar: false,
   npmRebuild: false,
   publish: { provider: 'github', owner: 'sindrzi', repo: 'sir-code', releaseType: 'release' },
-  win: { icon: path.join(here, 'icon.ico'), target: ['nsis', 'msiWrapped'], executableName: 'Sir Code' },
-  linux: { icon: path.join(here, 'icon.png'), target: ['dir'], category: 'Development' },
-  mac: { icon: path.join(here, 'icon.png'), target: ['dir'] },
+  win: { icon: path.join(assets, 'icon.ico'), target: ['nsis', 'msiWrapped'], executableName: 'Sir Code' },
+  linux: { icon: path.join(assets, 'icon.png'), target: ['dir'], category: 'Development' },
+  mac: { icon: path.join(assets, 'icon.png'), target: ['dir'] },
   nsis: {
     oneClick: false,
     perMachine: false,
@@ -29,6 +30,9 @@ export default {
     installerSidebar: path.join(here, 'installerSidebar.bmp'),
     uninstallerSidebar: path.join(here, 'installerSidebar.bmp'),
     include: path.join(here, 'installer.nsh'),
+    // The installer asks about the desktop; installer.nsh makes that shortcut.
+    createDesktopShortcut: false,
+    createStartMenuShortcut: true,
     installerLanguages: ['en_US', 'pl_PL'],
     artifactName: 'Sir-Code-Setup-${version}.${ext}',
     uninstallDisplayName: 'Sir Code',

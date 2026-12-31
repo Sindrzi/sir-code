@@ -37,7 +37,7 @@ shows "unknown publisher" at the first start.
 - `bun run package` on Windows builds both into `release/out`; `--dir` stops at the
   unpacked app on any system. `scripts/package.mjs` puts together what the app needs,
   `build/electron-builder.mjs` describes the installers and `build/installer.nsh` has
-  their own pages: "Update automatically", and what to keep when uninstalling.
+  their own pages: a desktop shortcut, "Update automatically", and what to keep when uninstalling.
 - To release: raise `version` in `package.json`, write its part in `CHANGELOG.md` and
   merge into `main`. `.github/workflows/installers.yml` builds, tries everything on a
   real Windows (`scripts/tryInstaller.mjs`) and publishes the release.

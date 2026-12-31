@@ -67,6 +67,8 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 const legacyUserData = path.join(app.getPath('appData'), 'ai-chat')
 if (existsSync(legacyUserData)) app.setPath('userData', legacyUserData)
 const projectRoot = path.dirname(here)
+/** Without it a copy run from its source folder shows Electron's own icon. */
+const APP_ICON = path.join(here, 'assets', 'icon.png')
 const VERSION = JSON.parse(readFileSync(path.join(projectRoot, 'package.json'), 'utf8')).version
 /** What belongs to the installation itself, wherever the rest of the data is: the installer writes here too. */
 const installData = path.join(app.getPath('appData'), 'Sir Code')
@@ -1526,6 +1528,7 @@ function createWindow() {
     minWidth: 720,
     minHeight: 520,
     title: 'Sir Code',
+    icon: process.platform === 'win32' ? APP_ICON.replace(/png$/, 'ico') : APP_ICON,
     backgroundColor: '#0f0f11',
     autoHideMenuBar: false,
     webPreferences: {
@@ -2243,8 +2246,9 @@ if (removal) {
 
   app.whenReady().then(async () => {
     workspace = workspace || defaultWorkspace()
-    registerWithWindows({ app, shell, main: PACKED ? '' : path.join(here, 'main.mjs'), cwd: PACKED ? path.dirname(process.execPath) : projectRoot, log: (line) => console.warn(line) })
+    registerWithWindows({ app, shell, icon: PACKED ? process.execPath : APP_ICON.replace(/png$/, 'ico'), main: PACKED ? '' : path.join(here, 'main.mjs'), cwd: PACKED ? path.dirname(process.execPath) : projectRoot, log: (line) => console.warn(line) })
     keySession(session.defaultSession, await ensureLocalKey())
+    if (!PACKED) app.dock?.setIcon(APP_ICON)
     if (!PACKED) noteSourceFolder(userData, projectRoot)
     else {
       if (countChats(stateFolder) === null && !existsSync(path.join(stateFolder, 'version.json'))) await offerOldChats()

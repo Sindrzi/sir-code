@@ -1,6 +1,6 @@
 ; Sir Code's own pages in the installer and the uninstaller.
 ;
-; Install: "Update automatically", on unless an earlier choice says otherwise.
+; Install: a shortcut on the desktop, and "Update automatically", on unless an earlier choice says otherwise.
 ; It lands in %APPDATA%\Sir Code\updates.json, the file electron/updates.mjs
 ; reads and Settings changes, so there is one choice and not two.
 ;
@@ -12,8 +12,10 @@
 !include LogicLib.nsh
 
 !macro customHeader
-  LangString updatesTitle ${LANG_ENGLISH} "Updates"
-  LangString updatesSubtitle ${LANG_ENGLISH} "How new versions of Sir Code arrive."
+  LangString updatesTitle ${LANG_ENGLISH} "Shortcut and updates"
+  LangString updatesSubtitle ${LANG_ENGLISH} "Choose how Sir Code is set up."
+  LangString desktopBox ${LANG_ENGLISH} "Add a shortcut to the desktop"
+  LangString desktopText ${LANG_ENGLISH} "Sir Code is also in the Start menu, in Windows search and in Installed apps."
   LangString updatesBox ${LANG_ENGLISH} "Update automatically (recommended)"
   LangString updatesText ${LANG_ENGLISH} "New versions are downloaded in the background and installed when you close Sir Code.$\r$\n$\r$\nWithout this, Sir Code only shows that there is a new version and you decide when to install it. You can change this later in Settings, Updates."
   LangString keepTitle ${LANG_ENGLISH} "What should stay on this computer?"
@@ -27,8 +29,10 @@
   LangString keepFailed ${LANG_ENGLISH} "Some of the data could not be deleted. You can delete the folder yourself:"
 
   !ifdef LANG_POLISH
-    LangString updatesTitle ${LANG_POLISH} "Aktualizacje"
-    LangString updatesSubtitle ${LANG_POLISH} "Jak Sir Code dostaje nowe wersje."
+    LangString updatesTitle ${LANG_POLISH} "Skrót i aktualizacje"
+    LangString updatesSubtitle ${LANG_POLISH} "Wybierz, jak ustawić Sir Code."
+    LangString desktopBox ${LANG_POLISH} "Dodaj skrót na pulpicie"
+    LangString desktopText ${LANG_POLISH} "Sir Code znajdziesz też w menu Start, w wyszukiwarce Windows i w zainstalowanych aplikacjach."
     LangString updatesBox ${LANG_POLISH} "Aktualizuj automatycznie (zalecane)"
     LangString updatesText ${LANG_POLISH} "Nowe wersje pobierają się w tle i instalują, gdy zamkniesz Sir Code.$\r$\n$\r$\nBez tego Sir Code tylko pokazuje, że jest nowa wersja, a Ty decydujesz, kiedy ją zainstalować. Zmienisz to później w Settings, Updates."
     LangString keepTitle ${LANG_POLISH} "Co ma zostać na tym komputerze?"
@@ -47,6 +51,9 @@
 
 Var AutoUpdate
 Var AutoUpdateBox
+Var DesktopLink
+Var DesktopLinkBox
+Var HadDesktopLink
 
 ; $APPDATA is everyone's folder in an installation for all users; the choice is the person's.
 !macro asPerson
@@ -59,6 +66,18 @@ Var AutoUpdateBox
 !macroend
 
 !macro customInit
+  ; Set again as it was; someone who deleted the shortcut does not get it back.
+  StrCpy $DesktopLink ${BST_CHECKED}
+  ReadRegStr $HadDesktopLink HKCU "${INSTALL_REGISTRY_KEY}" DesktopShortcut
+  ${If} $HadDesktopLink == ""
+    ReadRegStr $HadDesktopLink HKLM "${INSTALL_REGISTRY_KEY}" DesktopShortcut
+  ${EndIf}
+  ${If} $HadDesktopLink == "false"
+    StrCpy $DesktopLink ${BST_UNCHECKED}
+  ${ElseIf} $HadDesktopLink == "true"
+  ${AndIfNot} ${FileExists} "$DESKTOP\${SHORTCUT_NAME}.lnk"
+    StrCpy $DesktopLink ${BST_UNCHECKED}
+  ${EndIf}
   StrCpy $AutoUpdate ${BST_CHECKED}
   !insertmacro asPerson
   ; {"auto":false}
@@ -92,20 +111,42 @@ Var AutoUpdateBox
     !insertmacro MUI_HEADER_TEXT "$(updatesTitle)" "$(updatesSubtitle)"
     nsDialogs::Create 1018
     Pop $0
-    ${NSD_CreateCheckbox} 0 6u 100% 12u "$(updatesBox)"
+    ${NSD_CreateCheckbox} 0 2u 100% 12u "$(desktopBox)"
+    Pop $DesktopLinkBox
+    ${NSD_SetState} $DesktopLinkBox $DesktopLink
+    ${NSD_CreateLabel} 12u 16u 95% 18u "$(desktopText)"
+    Pop $0
+    ${NSD_CreateCheckbox} 0 42u 100% 12u "$(updatesBox)"
     Pop $AutoUpdateBox
     ${NSD_SetState} $AutoUpdateBox $AutoUpdate
-    ${NSD_CreateLabel} 12u 24u 95% 70u "$(updatesText)"
+    ${NSD_CreateLabel} 12u 56u 95% 70u "$(updatesText)"
     Pop $0
     nsDialogs::Show
   FunctionEnd
 
   Function updatesLeave
     ${NSD_GetState} $AutoUpdateBox $AutoUpdate
+    ${NSD_GetState} $DesktopLinkBox $DesktopLink
   FunctionEnd
 !macroend
 
 !macro customInstall
+  ${If} $DesktopLink == ${BST_CHECKED}
+    ; An update leaves the shortcut as it is.
+    ${IfNot} ${isUpdated}
+      CreateShortCut "$DESKTOP\${SHORTCUT_NAME}.lnk" "$appExe" "" "$appExe" 0 "" "" "${APP_DESCRIPTION}"
+      ClearErrors
+      WinShell::SetLnkAUMI "$DESKTOP\${SHORTCUT_NAME}.lnk" "${APP_ID}"
+    ${EndIf}
+    WriteRegStr SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}" DesktopShortcut "true"
+  ${Else}
+    ; Only one that an earlier installation made, never the person's own.
+    ${If} $HadDesktopLink == "true"
+      Delete "$DESKTOP\${SHORTCUT_NAME}.lnk"
+    ${EndIf}
+    WriteRegStr SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}" DesktopShortcut "false"
+  ${EndIf}
+  System::Call 'shell32::SHChangeNotify(i 0x8000000, i 0, i 0, i 0)'
   ${IfNot} ${Silent}
     !insertmacro asPerson
     CreateDirectory "$APPDATA\Sir Code"
@@ -181,6 +222,13 @@ Var KeepModels
 !macroend
 
 !macro customUnInstall
+  ${IfNot} ${isUpdated}
+    ReadRegStr $0 SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}" DesktopShortcut
+    ${If} $0 == "true"
+      WinShell::UninstShortcut "$DESKTOP\${SHORTCUT_NAME}.lnk"
+      Delete "$DESKTOP\${SHORTCUT_NAME}.lnk"
+    ${EndIf}
+  ${EndIf}
   ${If} $RemoveKinds != ""
   ${AndIfNot} ${Silent}
   ${AndIfNot} ${isUpdated}
