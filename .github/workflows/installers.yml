@@ -92,4 +92,6 @@ jobs:
         run: |
           # The part of the changelog about this version.
           awk -v heading="## $VERSION" 'index($0, "## ") == 1 { on = ($0 == heading); next } on' CHANGELOG.md > notes.md
-          gh release create "v$VERSION" installers/* --target "$GITHUB_SHA" --title "Sir Code ${VERSION/.0-/ }" --notes-file notes.md
+          # As the app writes it: 1.0.1-alpha is 1.0.1 alpha, 1.0.0-alpha is 1.0 alpha.
+          label=$(sed -E 's/^([0-9]+\.[0-9]+)\.0-/\1-/; s/-([a-z]+)\.?/ \1 /; s/ $//' <<< "$VERSION")
+          gh release create "v$VERSION" installers/* --target "$GITHUB_SHA" --title "Sir Code $label" --notes-file notes.md
