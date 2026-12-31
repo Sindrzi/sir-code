@@ -544,7 +544,7 @@ export type NewName = { conversationId: string; was?: string; title: string }
 /** Server-sent events on POST /api/chat. */
 export type ChatEvent =
   /** `replacedIds` are the saved rows this answer takes the place of. */
-  | { type: 'start'; conversation: Conversation; userMessage: Message; assistantMessageId: string; startedAt?: number; replacedIds?: string[]; approvals?: ApprovalMode }
+  | { type: 'start'; conversation: Conversation; userMessage: Message; assistantMessageId: string; startedAt?: number; replacedIds?: string[]; approvals?: ApprovalMode; /** The person chose another model or effort since: the chat keeps that, not this reply's. */ chosenLater?: boolean }
   | { type: 'delta'; text: string }
   /** The model's reasoning, as it thinks. `part` says which thought it belongs to. */
   | { type: 'reasoning'; text: string; part?: number }

@@ -152,7 +152,7 @@ Needs something first:
 - **Attach** with the plus button, by dropping or pasting. The file is kept in the chat's own folder and appears in the text as a mention; removing one removes the other. Pictures go to models that see images. A click shows a large preview.
 - **Dictate** with the microphone: the words appear at the cursor while the person speaks (grey while they may still change) and are checked once more at the end. The square or Enter keeps them, the arrow sends the message at once, the x or Esc drops them.
 - **Voice mode**, the sound waves button: the person talks, the chat's own model answers and its reply is read aloud. They can interrupt it, or ask for another volume, speed, voice, language, accent or tone (voice_settings). Settings → Voice chooses for speaking and for listening apart: this computer (free; listening downloads Whisper once, 250 or 760 MB) or an API model.
-- **While a reply runs**: Enter puts the message in the queue, sent after the reply. Ctrl + Enter steers: the running reply gets it at once. The queue sits above the message box and can be edited; a stop or an error pauses it.
+- **While a reply runs**: Enter puts the message in the queue, sent after the reply. Ctrl + Enter steers: the running reply gets it at once. The queue sits above the message box and can be edited; a stop or an error pauses it. The model and thinking effort can be changed during a reply: that one goes on as it was, the next message has them. A queued message keeps the model, effort and permission mode it was queued with, shown as labels; when it is edited they are the lines /model, /effort and /mode at its top. Steering changes none of them.
 - **!command** runs a command in the chat's folder and gives its output to the agent.
 - **# text** saves a fact to Memory without a reply; \`# coffee: black\` names it.
 - **/btw** asks something that stays out of the context. **/think** drafts, checks and only then answers.
@@ -221,7 +221,7 @@ ${list(AI_PROVIDERS.map((provider) => `**${provider.name}**${provider.note ? `: 
 
 **Thinking effort** is how long a model thinks first: ${EFFORT_LEVELS.map((level) => `${level} (${effortLabel(level)})`).join(', ')}. Each model takes only some of them, and the slider beside the message box shows which. Off answers without thinking first; a model without Off always thinks. Default sends nothing, so the model decides. More effort costs more and takes longer. A chat that changes its model keeps the level when the new one takes it. If a provider refuses a level, the reply goes on without it and says so.
 
-Change the model with /model or the picker, for the next message on. ${MODELS.find((model) => model.id === SUMMARY_MODEL)?.name ?? SUMMARY_MODEL} names a chat right after its first message and writes summaries, whatever model the chat uses; without a key for the built-in API, the chat's own model does.`,
+Change the model with /model or the picker, for the next message on, also while a reply runs. ${MODELS.find((model) => model.id === SUMMARY_MODEL)?.name ?? SUMMARY_MODEL} names a chat right after its first message and writes summaries, whatever model the chat uses; without a key for the built-in API, the chat's own model does.`,
   },
   {
     id: 'usage',

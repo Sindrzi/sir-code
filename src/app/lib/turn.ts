@@ -136,7 +136,7 @@ export async function startTurn(
   options: {
     onConversation?: (conversation: Conversation) => void
     /** The server has the message, and the reply runs. */
-    onStart?: (conversationId: string) => void
+    onStart?: (conversationId: string, chosenLater: boolean) => void
     live?: boolean
     /** What a new chat keeps from the moment it is sent. */
     choices?: Choices
@@ -284,7 +284,7 @@ export async function startTurn(
           messages = [...messages, turn.userMessage]
         }
         if (message) messages = [...messages.filter((m) => m.id !== message.id), message]
-        return { ...old, messages, conversation: { ...old.conversation, model: (request.conversationId && !failedAt && turn.model) || old.conversation.model, updatedAt: Date.now() } }
+        return { ...old, messages, conversation: { ...old.conversation, updatedAt: Date.now() } }
       })
       if (usage) client.setQueryData<Me>(['me'], (old) => old && { ...old, usage })
       void client.invalidateQueries({ queryKey: ['conversations'] })
@@ -349,7 +349,9 @@ export async function startTurn(
           )
           change(() => ({ userMessage: null }))
         }
-        options.onStart?.(event.conversation.id)
+        // The chat goes on with what this reply works with, unless something else was chosen since.
+        if (!live && !isNew && !event.chosenLater) client.setQueryData<ConversationPage>(['conversation', event.conversation.id], (old) => old && { ...old, conversation: { ...old.conversation, model: event.conversation.model } })
+        options.onStart?.(event.conversation.id, event.chosenLater === true)
         break
       }
       case 'mode':

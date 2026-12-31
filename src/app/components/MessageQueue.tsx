@@ -1,9 +1,49 @@
-import { ArrowDown, ArrowUp, Check, Clock3, GripVertical, Pause, Pencil, Play, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Brain, Check, Clock3, GripVertical, Pause, Pencil, Play, X } from 'lucide-react'
 import { useState } from 'react'
 
+import { DEFAULT_EFFORT, effortLabel, parseChatgptModelId, parseProviderModelId, type ApprovalMode } from '../../shared/config'
+import { splitPrompt, type PromptSettings } from '../../shared/queuedPrompt'
+import { useModels } from '../lib/api'
 import { cx } from '../lib/cx'
 import { plainMentions } from '../../shared/mentions'
 import type { QueuedMessage } from '../lib/queuedMessages'
+
+const MODE_NAME: Record<ApprovalMode, string> = { ask: 'Ask', auto: 'Guarded', all: 'Auto', plan: 'Plan' }
+const CHIP = 'inline-flex h-[18px] min-w-0 items-center gap-1 rounded-[5px] border border-line bg-bg px-1.5 text-[10.5px] font-medium text-muted'
+
+/** What a prompt goes with, in one line, so nobody has to open it to see. */
+function PromptChips({ model, effort, mode }: PromptSettings) {
+  const { data } = useModels()
+  const info = data?.items.find((item) => item.id === model)
+  if (!model && !effort && !mode) return null
+  const thinks = effort ?? (model && info?.efforts.length ? DEFAULT_EFFORT : undefined)
+  return (
+    <div className="mb-1 flex flex-wrap items-center gap-1" aria-label="Sent with">
+      {model && (
+        <span title={model} className={cx(CHIP, 'text-fg')}>
+          <span className="truncate">{info?.name ?? parseProviderModelId(model)?.model ?? parseChatgptModelId(model) ?? model}</span>
+        </span>
+      )}
+      {thinks && (
+        <span title="Thinking effort" className={CHIP}>
+          <Brain className="size-2.5 shrink-0" />
+          {thinks === DEFAULT_EFFORT ? 'Default' : effortLabel(thinks)}
+        </span>
+      )}
+      {mode && (
+        <span title="Permissions" className={CHIP}>
+          {MODE_NAME[mode]}
+        </span>
+      )}
+    </div>
+  )
+}
+
+/** Its text as the row shows it, without the lines the chips stand for. */
+const shownText = (content: string): string => {
+  const text = plainMentions(splitPrompt(content).text)
+  return text.length > 240 ? `${text.slice(0, 240)}…` : text
+}
 
 /**
  * Messages typed while a reply is running. Enter adds to the queue; it drains
@@ -25,7 +65,8 @@ export function MessageQueue({
   /** A stop or a failed send is holding the queue until the person resumes it. */
   paused?: boolean
   onResume?: () => void
-  onEdit: (id: string, content: string) => void
+  /** False when it was refused: the editor then stays open. */
+  onEdit: (id: string, content: string) => Promise<boolean>
   onRemove: (id: string) => void
   onMove: (id: string, direction: -1 | 1) => void
   onReorder: (from: string, to: string) => void
@@ -39,12 +80,11 @@ export function MessageQueue({
     setEditing(item.id)
     setDraft(item.content)
   }
-  const saveEdit = () => {
+  const saveEdit = async () => {
     if (!editing) return
     const text = draft.trim()
     if (!text) return
-    onEdit(editing, text)
-    setEditing(null)
+    if (await onEdit(editing, text)) setEditing((now) => (now === editing ? null : now))
   }
   const cancelEdit = () => {
     setEditing(null)
@@ -99,14 +139,14 @@ export function MessageQueue({
               <div className="min-w-0 flex-1">
                 <textarea
                   autoFocus
-                  rows={2}
+                  rows={Math.min(8, Math.max(2, draft.split('\n').length))}
                   value={draft}
                   onChange={(event) => setDraft(event.target.value)}
                   onFocus={(event) => event.currentTarget.setSelectionRange(draft.length, draft.length)}
                   onKeyDown={(event) => {
                     if (event.key === 'Enter' && !event.shiftKey) {
                       event.preventDefault()
-                      saveEdit()
+                      void saveEdit()
                     } else if (event.key === 'Escape') {
                       event.preventDefault()
                       cancelEdit()
@@ -118,7 +158,7 @@ export function MessageQueue({
                 <div className="mt-1 flex items-center gap-1">
                   <button
                     type="button"
-                    onClick={saveEdit}
+                    onClick={() => void saveEdit()}
                     disabled={!draft.trim()}
                     className="inline-flex h-6 items-center gap-1 rounded-[7px] bg-fg px-2 text-[11px] font-medium text-bg disabled:opacity-40"
                   >
@@ -133,9 +173,10 @@ export function MessageQueue({
               </div>
             ) : (
               <>
-                <p className="min-w-0 flex-1 whitespace-pre-wrap break-words max-md:text-[14px] text-[12.5px] leading-relaxed text-muted">
-                  {plainMentions(item.content).length > 240 ? `${plainMentions(item.content).slice(0, 240)}…` : plainMentions(item.content)}
-                </p>
+                <div className="min-w-0 flex-1">
+                  <PromptChips {...splitPrompt(item.content)} />
+                  <p className="whitespace-pre-wrap break-words max-md:text-[14px] text-[12.5px] leading-relaxed text-muted">{shownText(item.content)}</p>
+                </div>
                 <div className="flex shrink-0 items-center gap-0.5 max-md:w-full max-md:justify-end">
                   <button
                     type="button"

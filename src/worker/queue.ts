@@ -4,18 +4,27 @@
 // D1 (not only in the browser) so a queued prompt survives a reload and can be
 // managed while the chat is open in another window.
 
-import { MAX_MESSAGE_CHARS } from '../shared/config'
+import { DEFAULT_MODEL, MAX_MESSAGE_CHARS, type ApprovalMode, type EffortLevel } from '../shared/config'
+import { isPromptEffort, joinPrompt, modeWord, splitPrompt, stricterMode } from '../shared/queuedPrompt'
 import type { InputImage } from '../shared/types'
+import { capabilitiesOf, missingChatgptModel, resolveModel } from './ai'
 import { id, now } from './db'
+import type { Env } from './env'
+import { levelsOf, takesLevel } from './modelCatalog'
 import type { ToolOutcome } from './tools'
 
 export type QueuedPrompt = {
   id: string
+  /** What it is sent with stands on top of it (shared/queuedPrompt.ts). */
   content: string
   images?: InputImage[]
-  /** Sent in this mode; without it, in the one the chat has then. */
+  /** From a phone that may not use Auto: it is sent in no freer mode than this. */
   approvals?: 'ask'
+  /** The agent wrote it, so it is sent in no freer mode than the chat has then. */
+  byAgent?: true
   createdAt: number
+  /** When it got the text it has now. */
+  setAt: number
 }
 
 type QueueRow = {
@@ -25,6 +34,7 @@ type QueueRow = {
   approvals: string
   position: number
   created_at: number
+  set_at: number
 }
 
 export const isQueueImage = (value: unknown): value is InputImage => {
@@ -47,13 +57,15 @@ const map = (row: QueueRow): QueuedPrompt => ({
   content: row.content,
   ...(imagesOf(row.images).length ? { images: imagesOf(row.images) } : {}),
   ...(row.approvals === 'ask' ? { approvals: 'ask' as const } : {}),
+  ...(row.approvals === 'agent' ? { byAgent: true as const } : {}),
   createdAt: Number(row.created_at),
+  setAt: Number(row.set_at) || Number(row.created_at),
 })
 
 /** The queue in display order: top is the next prompt to send. */
 export async function listPromptQueue(db: D1Database, owner: string, conversationId: string): Promise<QueuedPrompt[]> {
   const rows = await db
-    .prepare(`SELECT id, content, images, approvals, position, created_at FROM prompt_queue WHERE owner_sub = ? AND conversation_id = ? ORDER BY position ASC, created_at ASC, rowid ASC`)
+    .prepare(`SELECT id, content, images, approvals, position, created_at, set_at FROM prompt_queue WHERE owner_sub = ? AND conversation_id = ? ORDER BY position ASC, created_at ASC, rowid ASC`)
     .bind(owner, conversationId)
     .all<QueueRow>()
   return (rows.results ?? []).map(map)
@@ -74,6 +86,61 @@ async function reindex(db: D1Database, owner: string, conversationId: string): P
 
 const clean = (value: unknown): string => (typeof value === 'string' ? value.replace(/\r\n?/g, '\n').trim() : '')
 
+/** Who writes a prompt: the person, a phone that may not use Auto, or the agent. */
+export type Writer = 'person' | 'ask' | 'agent'
+
+function checkedText(content: string): string {
+  const text = clean(content)
+  const words = splitPrompt(text).text
+  if (!words) throw new Error('The queued prompt cannot be empty.')
+  if (words.length > MAX_MESSAGE_CHARS) throw new Error(`Queued prompts can be up to ${MAX_MESSAGE_CHARS.toLocaleString()} characters.`)
+  return text
+}
+
+/** The model a prompt without one is sent to: that of the one before it which names one, or the chat's. */
+async function modelBefore(db: D1Database, owner: string, conversationId: string, ahead: QueuedPrompt[]): Promise<string> {
+  const named = ahead.map((item) => splitPrompt(item.content).model).findLast(Boolean)
+  if (named) return named
+  const chat = await db.prepare(`SELECT model FROM conversations WHERE owner_sub = ? AND id = ?`).bind(owner, conversationId).first<{ model: string }>()
+  return chat?.model || DEFAULT_MODEL
+}
+
+type Place = { itemId: string } | { position?: number }
+
+/**
+ * The prompt as it is kept, once its model exists and takes its effort. Throws
+ * with what to write instead.
+ */
+export async function checkPrompt(env: Env, db: D1Database, owner: string, conversationId: string, content: string, place: Place): Promise<string> {
+  const { text, badMode, ...settings } = splitPrompt(clean(content))
+  if (badMode !== undefined) throw new Error(`There is no mode “${badMode}”. Write /mode auto, guarded, ask or plan on a line of its own.`)
+  if (settings.model !== undefined) {
+    const gone = await missingChatgptModel(env, owner, settings.model)
+    if (gone) throw new Error(gone)
+    const known = await resolveModel(env, owner, settings.model)
+    if (!known) throw new Error(`Unknown model “${settings.model}”. Write /model on a line of its own with an id from the list of models (list_models).`)
+  }
+  if (settings.effort !== undefined) {
+    if (!isPromptEffort(settings.effort)) throw new Error(`Unknown thinking effort “${settings.effort}”. Write /effort on a line of its own with a level the model has, or default.`)
+    if (settings.effort !== 'default') {
+      let model = settings.model
+      if (model === undefined) {
+        const items = await listPromptQueue(db, owner, conversationId)
+        const at = 'itemId' in place ? items.findIndex((item) => item.id === place.itemId) : place.position === undefined ? items.length : Math.max(0, place.position - 1)
+        model = await modelBefore(db, owner, conversationId, items.slice(0, Math.max(0, at)))
+      }
+      const target = await resolveModel(env, owner, model)
+      const thinking = target ? (await capabilitiesOf(env, target))?.thinking : undefined
+      if (!takesLevel(thinking, settings.effort as EffortLevel)) {
+        const accepted = levelsOf(thinking).map((level) => (level === 'none' ? 'off' : level))
+        const said = settings.effort === 'none' ? 'off' : settings.effort
+        throw new Error(`${model} does not accept the ${said} thinking effort. ${accepted.length ? `It accepts ${accepted.join(', ')}; without /effort it uses its default.` : 'It has none to choose; leave /effort out.'}`)
+      }
+    }
+  }
+  return joinPrompt(settings, text)
+}
+
 /**
  * Adds a prompt. Without a position it goes to the end; with one it is
  * inserted there (1 is the front). Returns the whole queue after the change.
@@ -85,13 +152,11 @@ export async function addPromptToQueue(
   content: string,
   images: InputImage[] = [],
   position?: number,
-  asks = false,
+  writer: Writer = 'person',
   /** Chosen by the app, so adding again after a lost answer adds nothing. */
   rowId: string = id(),
 ): Promise<QueuedPrompt[]> {
-  const text = clean(content)
-  if (!text) throw new Error('The queued prompt cannot be empty.')
-  if (text.length > MAX_MESSAGE_CHARS) throw new Error(`Queued prompts can be up to ${MAX_MESSAGE_CHARS.toLocaleString()} characters.`)
+  const text = checkedText(content)
   const items = await listPromptQueue(db, owner, conversationId)
   const known = items.some((item) => item.id === rowId) || (await db.prepare(`SELECT 1 FROM messages WHERE owner_sub = ? AND conversation_id = ? AND client_id = ?`).bind(owner, conversationId, rowId).first())
   if (known) return items
@@ -101,8 +166,8 @@ export async function addPromptToQueue(
       .prepare(`UPDATE prompt_queue SET position = position + 1 WHERE owner_sub = ? AND conversation_id = ? AND position >= ?`)
       .bind(owner, conversationId, at),
     db
-      .prepare(`INSERT INTO prompt_queue (id, owner_sub, conversation_id, content, images, approvals, position, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-      .bind(rowId, owner, conversationId, text, JSON.stringify(images), asks ? 'ask' : '', at, now()),
+      .prepare(`INSERT INTO prompt_queue (id, owner_sub, conversation_id, content, images, approvals, position, created_at, set_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(rowId, owner, conversationId, text, JSON.stringify(images), writer === 'person' ? '' : writer, at, now(), now()),
     // A pause belongs to the queue it held, not to a new one.
     ...(items.length ? [] : [resumeQueue(db, owner, conversationId)]),
   ]
@@ -133,14 +198,12 @@ export async function editPromptInQueue(
   conversationId: string,
   itemId: string,
   content: string,
-  asks = false,
+  writer: Writer = 'person',
 ): Promise<QueuedPrompt[] | null> {
-  const text = clean(content)
-  if (!text) throw new Error('The queued prompt cannot be empty.')
-  if (text.length > MAX_MESSAGE_CHARS) throw new Error(`Queued prompts can be up to ${MAX_MESSAGE_CHARS.toLocaleString()} characters.`)
+  const text = checkedText(content)
   const result = await db
-    .prepare(`UPDATE prompt_queue SET content = ?, approvals = CASE WHEN ? THEN 'ask' ELSE approvals END WHERE owner_sub = ? AND conversation_id = ? AND id = ?`)
-    .bind(text, asks ? 1 : 0, owner, conversationId, itemId)
+    .prepare(`UPDATE prompt_queue SET content = ?, set_at = ?, approvals = CASE WHEN approvals = 'ask' OR ? = 'ask' THEN 'ask' WHEN ? = 'agent' THEN 'agent' ELSE '' END WHERE owner_sub = ? AND conversation_id = ? AND id = ?`)
+    .bind(text, now(), writer, writer, owner, conversationId, itemId)
     .run()
   if (!result.meta.changes) return null
   return listPromptQueue(db, owner, conversationId)
@@ -242,20 +305,26 @@ export async function runQueueTool(
   conversationId: string,
   name: string,
   input: unknown,
+  /** `mode`: the one the reply works in now. */
+  { env, mode }: { env: Env; mode: ApprovalMode },
 ): Promise<ToolOutcome | null> {
   if (!QUEUE_TOOLS.has(name)) return null
   const value = args(input)
   const itemId = typeof value.id === 'string' ? value.id : ''
   const position = typeof value.position === 'number' ? value.position : undefined
+  /** More permissions are the person's to give. */
+  const noFreer = (content: string) => {
+    const wanted = splitPrompt(content).mode
+    if (wanted && stricterMode(wanted, mode) !== wanted) throw new Error(`This chat is in ${modeWord(mode)} mode, and a prompt of yours cannot have more permissions than that. Leave /mode out, or write a stricter one.`)
+  }
   try {
     switch (name) {
       case 'list_prompt_queue':
         return { output: describe(await listPromptQueue(db, owner, conversationId)) }
       case 'add_prompt_to_queue': {
-        const items =
-          position === undefined
-            ? await addPromptToQueue(db, owner, conversationId, clean(value.content))
-            : await addPromptToQueue(db, owner, conversationId, clean(value.content), [], position)
+        noFreer(clean(value.content))
+        const content = await checkPrompt(env, db, owner, conversationId, clean(value.content), { position })
+        const items = await addPromptToQueue(db, owner, conversationId, content, [], position, 'agent')
         return {
           output:
             position === undefined
@@ -268,7 +337,13 @@ export async function runQueueTool(
         const hasContent = typeof value.content === 'string' && value.content.trim().length > 0
         if (!hasContent && position === undefined) return { error: 'Send new content, a new position, or both.' }
         if (hasContent) {
-          const edited = await editPromptInQueue(db, owner, conversationId, itemId, clean(value.content))
+          const before = (await listPromptQueue(db, owner, conversationId)).find((item) => item.id === itemId)
+          if (!before) return { error: 'There is no queued prompt with that id.' }
+          noFreer(clean(value.content))
+          // Lines it does not write stay: a rewritten text does not lose the model the person chose.
+          const [was, wanted] = [splitPrompt(before.content), splitPrompt(clean(value.content))]
+          const merged = wanted.badMode === undefined ? joinPrompt({ model: wanted.model ?? was.model, effort: wanted.effort ?? (wanted.model === undefined ? was.effort : undefined), mode: wanted.mode ?? was.mode }, wanted.text || was.text) : clean(value.content)
+          const edited = await editPromptInQueue(db, owner, conversationId, itemId, await checkPrompt(env, db, owner, conversationId, merged, { itemId }), 'agent')
           if (!edited) return { error: 'There is no queued prompt with that id.' }
         }
         if (position === undefined) {

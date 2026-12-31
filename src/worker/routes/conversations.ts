@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 
-import { CONTEXT_SUMMARY_CHARS, isApprovalMode } from '../../shared/config'
+import { CONTEXT_SUMMARY_CHARS, DEFAULT_EFFORT, effortNamed, isApprovalMode, isEffortLevel } from '../../shared/config'
 import { AiError, capabilitiesOf, missingChatgptModel, resolveModel, upkeepModel } from '../ai'
 import { privateJson } from '../auth'
 import { saveMode } from '../chatMode'
@@ -130,9 +130,10 @@ conversations.patch('/:id', async (c) => {
   const db = c.get('db')
   const owner = c.get('user').sub
   const conversationId = c.req.param('id')
-  const input = await c.req.json<{ title?: unknown; model?: unknown; pinned?: unknown; projectId?: unknown; archived?: unknown; workdir?: unknown }>().catch(() => ({}) as {
+  const input = await c.req.json<{ title?: unknown; model?: unknown; effort?: unknown; pinned?: unknown; projectId?: unknown; archived?: unknown; workdir?: unknown }>().catch(() => ({}) as {
     title?: unknown
     model?: unknown
+    effort?: unknown
     pinned?: unknown
     projectId?: unknown
     archived?: unknown
@@ -153,6 +154,14 @@ conversations.patch('/:id', async (c) => {
     if (!known) return c.json({ error: 'Unknown model.' }, 400)
     model = known.id
   }
+  // Chosen while a reply runs, it counts from the next one on.
+  let effort = String(existing.effort ?? '')
+  if (input.effort !== undefined) {
+    const level = typeof input.effort === 'string' ? effortNamed(input.effort) : ''
+    if (level !== DEFAULT_EFFORT && !isEffortLevel(level)) return c.json({ error: 'effort', message: 'Unknown thinking effort.' }, 400)
+    effort = level === DEFAULT_EFFORT ? '' : level
+  }
+  const chosenAt = input.model !== undefined || input.effort !== undefined ? now() : Number(existing.model_at ?? 0)
   let pinned = Boolean(existing.pinned)
   if (input.pinned !== undefined) {
     if (typeof input.pinned !== 'boolean') return c.json({ error: 'pinned', message: 'Pinned must be true or false.' }, 400)
@@ -184,8 +193,8 @@ conversations.patch('/:id', async (c) => {
     } else return c.json({ error: 'workdir', message: 'Invalid folder.' }, 400)
   }
   await db
-    .prepare(`UPDATE conversations SET title = COALESCE(?, title), titled = MAX(titled, ?), model = ?, pinned = ?, project_id = ?, archived = ?, workdir = ? WHERE owner_sub = ? AND id = ?`)
-    .bind(title, title === null ? 0 : 1, model, pinned ? 1 : 0, projectId, archived ? 1 : 0, workdir, owner, conversationId)
+    .prepare(`UPDATE conversations SET title = COALESCE(?, title), titled = MAX(titled, ?), model = CASE WHEN ? THEN ? ELSE model END, effort = CASE WHEN ? THEN ? ELSE effort END, model_at = MAX(model_at, ?), pinned = ?, project_id = ?, archived = ?, workdir = ? WHERE owner_sub = ? AND id = ?`)
+    .bind(title, title === null ? 0 : 1, input.model === undefined ? 0 : 1, model, input.effort === undefined ? 0 : 1, effort, chosenAt, pinned ? 1 : 0, projectId, archived ? 1 : 0, workdir, owner, conversationId)
     .run()
   if (title !== null) tellName(conversationId, title)
   // Put away with its goal: the reply that works on it stops too.

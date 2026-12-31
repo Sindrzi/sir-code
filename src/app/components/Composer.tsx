@@ -663,7 +663,7 @@ export function Composer({
       {blind && (
         <p className="px-4 pt-2 text-[12px] text-danger">{modelInfo?.name} cannot see images. Switch to a model that can.</p>
       )}
-      <MissingModel model={model} onChoose={disabled || busy ? undefined : () => setModelOpen(true)} className="border-b border-line px-4 py-2.5" />
+      <MissingModel model={model} onChoose={disabled ? undefined : () => setModelOpen(true)} className="border-b border-line px-4 py-2.5" />
       <div className="grid">
         <textarea
           ref={ref}
@@ -810,7 +810,7 @@ export function Composer({
                 </button>
                 <hr className="my-1" />
                 {Boolean(modelInfo?.efforts.length) && (
-                  <button type="button" disabled={busy} onClick={() => openFromMenu(setEffortOpen)} className={menuRow}>
+                  <button type="button" onClick={() => openFromMenu(setEffortOpen)} className={menuRow}>
                     <Brain className="size-4 text-faint" />
                     Thinking effort
                     <span className="ml-auto text-faint">{effort === DEFAULT_EFFORT ? 'Default' : effortLabel(effort)}</span>
@@ -848,14 +848,14 @@ export function Composer({
             model={model}
             value={effort}
             onChange={onEffortChange}
-            disabled={disabled || busy}
+            disabled={disabled}
             open={effortOpen}
             onOpenChange={setEffortOpen}
           />
           <ModelPicker
             value={model}
             onChange={onModelChange}
-            disabled={disabled || busy}
+            disabled={disabled}
             up
             align="end"
             open={modelOpen}

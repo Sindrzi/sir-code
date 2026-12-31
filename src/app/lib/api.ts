@@ -154,7 +154,7 @@ export function useRenameConversation() {
 export function useSetConversationModel() {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: ({ id, model }: { id: string; model: string }) => api<{ conversation: Conversation }>(`/conversations/${id}`, { method: 'PATCH', json: { model } }),
+    mutationFn: ({ id, model, effort }: { id: string; model: string; effort?: string }) => api<{ conversation: Conversation }>(`/conversations/${id}`, { method: 'PATCH', json: { model, effort } }),
     onMutate: ({ id, model }) => {
       client.setQueryData<ConversationPage>(['conversation', id], (old) => old && { ...old, conversation: { ...old.conversation, model } })
     },

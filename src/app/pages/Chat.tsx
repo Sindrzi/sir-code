@@ -7,6 +7,7 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'reac
 
 import { BRAND, compactLabel, DEFAULT_COMPACT_TOKENS, DEFAULT_EFFORT, DEFAULT_MODEL, MAX_COMPACT_TOKENS, MAX_MESSAGE_CHARS, MIN_COMPACT_TOKENS, parseCompactSize, SUGGESTIONS, type ApprovalMode } from '../../shared/config'
 import { initPrompt } from '../../shared/initPrompt'
+import { joinPrompt, settingsFor, splitPrompt } from '../../shared/queuedPrompt'
 import type { Conversation, InputImage, Message, Project } from '../../shared/types'
 import { ApprovalCard } from '../components/ApprovalCard'
 import { ChatUsage } from '../components/ChatUsage'
@@ -171,6 +172,15 @@ export function Chat() {
       return {}
     }
   })
+  const keepEffort = useCallback((of: string, level: string) => {
+    // A chat begun in this window has its own, which goes first.
+    chooseIn(chat, { efforts: { ...newChat(chat)?.choices?.efforts, [of]: level } })
+    setEfforts((all) => {
+      const updated = { ...all, [of]: level }
+      localStorage.setItem(EFFORTS_KEY, JSON.stringify(updated))
+      return updated
+    })
+  }, [chat])
   // How dangerous tools are handled. The last choice counts, but a chat that
   // was sent as a new one in this window keeps its own, and so does an imported
   // one: that starts in Ask, whatever was chosen before.
@@ -433,7 +443,7 @@ export function Chat() {
   const { mutate: changeModelOf } = setConversationModel
 
   const send = useCallback(
-    async (content: string, images?: InputImage[], mode?: 'aside' | 'think' | 'goal', options?: { keepDraft?: boolean; approvals?: ApprovalMode; queued?: string; to?: string }): Promise<boolean> => {
+    async (content: string, images?: InputImage[], mode?: 'aside' | 'think' | 'goal', options?: { keepDraft?: boolean; approvals?: ApprovalMode; model?: string; effort?: string; queued?: string; to?: string }): Promise<boolean> => {
       content = content.trim()
       if (!content) return false
       failedQueued.current = null
@@ -442,6 +452,8 @@ export function Chat() {
       const to = options?.to ?? (sendTo ? chat : chatToSend(content))
       const sent = options?.approvals ?? approvalsNow.current
       dropHeldMode(to)
+      // A queued message brings its own; without them it goes with the chat's.
+      const using = settingsFor(options ?? {}, { model, effort })
       try {
         await startTurn(
           client,
@@ -449,8 +461,8 @@ export function Chat() {
             ...(sendTo ? { conversationId: sendTo } : { draftId: to }),
             content,
             queued: options?.queued,
-            model,
-            effort: effort === DEFAULT_EFFORT ? undefined : effort,
+            model: using.model,
+            effort: using.effort === DEFAULT_EFFORT ? undefined : using.effort,
             approvals: sent,
             images,
             ...(mode === 'aside' ? { aside: true } : {}),
@@ -465,11 +477,12 @@ export function Chat() {
           {
             choices: { approvals: approvalsNow.current, efforts: { [model]: effort } },
             // Chosen while the message was on its way: a new chat had no id to send it to.
-            onStart: (started) => {
+            onStart: (started, chosenLater) => {
+              if (options?.queued && !chosenLater && (options.model !== undefined || options.effort !== undefined)) keepEffort(using.model, using.effort)
               const later = heldMode(to)
               if (later && later !== sent) pickMode(started, later, modeFailed)
               const chosen = !sendTo && newChat(to)?.model
-              if (chosen && chosen !== model) changeModelOf({ id: started, model: chosen })
+              if (chosen && chosen !== using.model) changeModelOf({ id: started, model: chosen })
             },
           },
         )
@@ -487,7 +500,13 @@ export function Chat() {
         return false
       }
     },
-    [addressNow, chat, chatToSend, changeModelOf, client, giveBack, model, effort, startProject, workdir, toast, write, modeFailed],
+    [addressNow, chat, chatToSend, changeModelOf, client, giveBack, keepEffort, model, effort, startProject, workdir, toast, write, modeFailed],
+  )
+
+  /** A message for the queue, with what it is to be sent with on top: the person and the agent both read it there. */
+  const forQueue = useCallback(
+    (text: string) => joinPrompt({ model, effort: effort === DEFAULT_EFFORT ? undefined : effort, mode: neverAuto && worksAlone(approvalsNow.current) ? 'ask' : approvalsNow.current }, text),
+    [model, effort, neverAuto],
   )
 
   const enqueue = useCallback(
@@ -497,17 +516,17 @@ export function Chat() {
       failedQueued.current = null
       const to = addressNow()
       if (!to) {
-        setQueued((current) => [...current, { id: localRow(), content: text, images }])
+        setQueued((current) => [...current, { id: localRow(), content: forQueue(text), images }])
         return
       }
       // The same row the agent's queue tools can see and reorder. Waiting for
       // the stored row avoids a local copy and a server row both being sent.
       void promptQueueApi
-        .add(to, text, images)
+        .add(to, forQueue(text), images)
         .then((page) => applyServerQueue(to, page))
         .catch((error) => void giveBack(text, error, 'Could not queue that message'))
     },
-    [addressNow, applyServerQueue, giveBack, setQueued],
+    [addressNow, applyServerQueue, forQueue, giveBack, setQueued],
   )
 
   const steer = useCallback(
@@ -560,14 +579,14 @@ export function Chat() {
       if (!text) return void goOn()
       if (!id) {
         setQueued((current) => [
-          { id: localRow(), content: text, images },
+          { id: localRow(), content: forQueue(text), images },
           ...current,
         ])
         pauseQueue(queueKey, false)
         return
       }
       void promptQueueApi
-        .add(id, text, images, 1)
+        .add(id, forQueue(text), images, 1)
         .then((page) => {
           applyServerQueue(id, page)
           return goOn()
@@ -576,23 +595,27 @@ export function Chat() {
           giveBack(text, error, 'Could not queue that message')
         })
     },
-    [applyServerQueue, giveBack, goOn, id, queueKey, setQueued, turn],
+    [applyServerQueue, forQueue, giveBack, goOn, id, queueKey, setQueued, turn],
   )
 
   const editQueued = useCallback(
-    (itemId: string, content: string) => {
+    async (itemId: string, content: string): Promise<boolean> => {
       failedQueued.current = null
       const text = content.trim()
-      if (!text) return
-      setQueued((current) => current.map((item) => (item.id === itemId ? { ...item, content: text, sentIn: undefined } : item)))
-      if (!id || isLocalRow({ id: itemId, content: '' })) return
-      void promptQueueApi
-        .edit(id, itemId, text)
-        .then((page) => applyServerQueue(id, page))
-        .catch((error) => {
-          void client.invalidateQueries({ queryKey: promptQueueKey(id) })
-          toast(error instanceof Error ? error.message : 'Could not edit that queued message', 'danger')
-        })
+      if (!text) return false
+      if (!id || isLocalRow({ id: itemId, content: '' })) {
+        setQueued((current) => current.map((item) => (item.id === itemId ? { ...item, content: text, sentIn: undefined } : item)))
+        return true
+      }
+      try {
+        applyServerQueue(id, await promptQueueApi.edit(id, itemId, text))
+        return true
+      } catch (error) {
+        // A model or effort that does not exist: the words stay open to be put right.
+        void client.invalidateQueries({ queryKey: promptQueueKey(id) })
+        toast(error instanceof Error ? error.message : 'Could not edit that queued message', 'danger')
+        return false
+      }
     },
     [applyServerQueue, client, id, setQueued, toast],
   )
@@ -668,13 +691,22 @@ export function Chat() {
     if (failedQueued.current === next.id) return
     // The server does not know it yet; it comes back with its own id.
     if (id && isLocalRow(next)) return
-    const to = id ? chat : chatToSend(next.content)
+    const own = splitPrompt(next.content)
+    const to = id ? chat : chatToSend(own.text)
     const queueOfIt = () => id ?? newChat(to)?.conversationId ?? newChatQueue(to)
     sendingQueued.current.add(to)
     setSendingIn((all) => ({ ...all, [to]: next.id }))
     const run = async () => {
       if (!id) changeQueue(queueOfIt(), (current) => current.filter((item) => item.id !== next.id))
-      const sent = await send(next.content, next.images, undefined, { keepDraft: true, approvals: next.approvals, queued: id && next.id, to })
+      const sent = await send(own.text, next.images, undefined, {
+        keepDraft: true,
+        // In a saved chat the server gives it the mode it was queued with.
+        approvals: id ? undefined : (own.mode ?? next.approvals),
+        model: own.model,
+        effort: own.effort,
+        queued: id && next.id,
+        to,
+      })
       sendingQueued.current.delete(to)
       setSendingIn((all) => ({ ...all, [to]: null }))
       if (sent) return
@@ -734,8 +766,9 @@ export function Chat() {
 
   const changeModel = (next: string) => {
     // The level goes along when the new model takes it.
-    if (modelList) saveEffort(next, carryEffort(effort, infoOf(next)))
-    if (conversation) setConversationModel.mutate({ id: conversation.id, model: next })
+    const level = modelList ? carryEffort(effort, infoOf(next)) : undefined
+    if (level !== undefined) keepEffort(next, level)
+    if (conversation) setConversationModel.mutate({ id: conversation.id, model: next, effort: level })
     else {
       chooseIn(chat, { model: next })
       setSavedModel(next)
@@ -743,15 +776,10 @@ export function Chat() {
     }
   }
 
-  const saveEffort = (of: string, next: string) => {
-    chooseIn(chat, { efforts: { ...fresh?.choices?.efforts, [of]: next } })
-    setEfforts((all) => {
-      const updated = { ...all, [of]: next }
-      localStorage.setItem(EFFORTS_KEY, JSON.stringify(updated))
-      return updated
-    })
+  const changeEffort = (next: string) => {
+    keepEffort(model, next)
+    if (conversation) setConversationModel.mutate({ id: conversation.id, model, effort: next })
   }
-  const changeEffort = (next: string) => saveEffort(model, next)
 
   const setMode = (next: ApprovalMode) => {
     const target = conversation?.id ?? turn?.conversationId ?? address
