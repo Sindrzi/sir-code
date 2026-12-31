@@ -268,7 +268,7 @@ If the person only asks a question, or the task needs no changes, answer it and 
 /** The body of POST /api/plans/:id, or null when it is not a decision. */
 export function parsePlanDecision(body: unknown): { decision: PlanDecision; feedback: string } | null {
   const { decision, feedback } = inputRecord(body) ?? {}
-  if (decision !== 'auto' && decision !== 'ask' && decision !== 'keep') return null
+  if (decision !== 'all' && decision !== 'auto' && decision !== 'ask' && decision !== 'keep') return null
   return { decision, feedback: typeof feedback === 'string' ? feedback.trim().slice(0, 4_000) : '' }
 }
 
@@ -281,7 +281,9 @@ export function planDecisionForModel(decision: PlanDecision, feedback = ''): str
       : 'The person chose "Not now". You are still in plan mode: change nothing, and do not present the same plan again. End your reply with one short line saying the plan is ready when they are, and wait for them.'
   }
   const mode =
-    decision === 'auto'
+    decision === 'all'
+      ? 'Plan mode is over and the chat is in Auto mode: nothing is asked.'
+      : decision === 'auto'
       ? 'Plan mode is over and the chat is in Guarded mode: tools run without asking.'
       : 'Plan mode is over: the app now asks the person before each tool that changes something.'
   return `The person approved the plan. ${mode} The plan mode rules no longer apply. Carry out the plan now, in this reply, from the first step; for several steps keep a todo_write checklist.${note ? `\n\nThey added this, which wins over the plan:\n\n${note}` : ''}`

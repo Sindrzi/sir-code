@@ -406,8 +406,8 @@ export interface PlanRequest {
   plan: string
 }
 
-/** Carry the plan out in auto mode, carry it out but ask before changes, or stay in plan mode. */
-export type PlanDecision = 'auto' | 'ask' | 'keep'
+/** Carry the plan out in Auto mode (`all`), in Guarded mode (`auto`), asking before changes, or stay in plan mode. */
+export type PlanDecision = 'all' | 'auto' | 'ask' | 'keep'
 
 /** An image travelling with a message, encoded so the API can read it. */
 export interface InputImage {

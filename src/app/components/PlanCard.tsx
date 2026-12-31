@@ -9,7 +9,7 @@ import { useNeverAuto } from '../remote/session'
 
 /**
  * Shown above the composer while plan mode waits: the plan is written, and the
- * person chooses whether to switch to auto mode and have it carried out.
+ * person chooses the mode it is carried out in, or to stay in plan mode.
  */
 export function PlanCard({
   request,
@@ -49,7 +49,7 @@ export function PlanCard({
         </span>
         <div className="min-w-0 flex-1">
           <p className="break-words text-[13.5px] font-medium">Plan ready: {request.title}</p>
-          <p className="mt-0.5 text-[12.5px] leading-snug text-muted">{neverAuto ? 'Carry it out?' : 'Switch to Guarded mode and carry it out?'} Nothing has been changed yet.</p>
+          <p className="mt-0.5 text-[12.5px] leading-snug text-muted">Carry it out? Nothing has been changed yet.</p>
         </div>
         <button
           type="button"
@@ -82,15 +82,20 @@ export function PlanCard({
           Ask before changes
         </button>
         {!neverAuto && (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void act('auto')}
-            title="Switch to auto mode and carry out the plan now"
-            className="h-8 rounded-control bg-fg px-3 text-[12.5px] font-medium text-bg transition-colors hover:bg-fg/90 disabled:opacity-50"
-          >
-            Use auto mode
-          </button>
+          <>
+            <button type="button" disabled={busy} onClick={() => void act('auto')} title="Carry out the plan now: tools run, a few things are still asked" className={quiet}>
+              Guarded mode
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void act('all')}
+              title="Carry out the plan now: nothing is asked"
+              className="h-8 rounded-control bg-fg px-3 text-[12.5px] font-medium text-bg transition-colors hover:bg-fg/90 disabled:opacity-50"
+            >
+              Auto mode
+            </button>
+          </>
         )}
       </div>
       <PlanReader title={request.title} plan={request.plan} open={reading} onClose={close} />
