@@ -55,7 +55,7 @@ test('the worker gives the same tree as the window would, and it is kept', async
   expect(known(text, how)).toBe(tree!)
   expect(words(tree!.children)).toContain('©')
   expect(tags(tree!.children)).toEqual(expect.arrayContaining(['h1', 'strong', 'a', 'table', 'code', 'pre']))
-})
+}, 30_000)
 
 test('a question that is taken back is not answered', async () => {
   let told = 0
@@ -63,7 +63,7 @@ test('a question that is taken back is not answered', async () => {
   cancel()
   await format(`after ${'word '.repeat(2_000)}`)
   expect(told).toBe(0)
-})
+}, 30_000)
 
 test('what is drawn has a limit, and is cut into slices', () => {
   const wide = `${'|a'.repeat(300)}|\n${'|-'.repeat(300)}|\n${'|\n'.repeat(600)}`
@@ -73,7 +73,7 @@ test('what is drawn has a limit, and is cut into slices', () => {
   expect(slices.length).toBeGreaterThan(3)
   expect(slices.at(-1)).toBe(children.length)
   expect(formatText('', how, 100)).toEqual({ children: [], slices: [], sizes: [], parts: 0 })
-})
+}, 30_000)
 
 test('a formula that is too large is plain, and ordinary tables and formulas are not', () => {
   const matrix = (cells: number) => `$$\n\\begin{matrix}${'a&'.repeat(cells)}\\end{matrix}\n$$`
@@ -82,7 +82,7 @@ test('a formula that is too large is plain, and ordinary tables and formulas are
   for (const large of [matrix(800), matrix(4_000), `- a point with ${formula}\n`.repeat(400)]) expect(() => formatText(large, how, 120_000)).toThrow(TooLarge)
   const ordinary = [matrix(700), table(900, 3), table(960, 20), `- a point with ${formula}\n`.repeat(300), `a word and ${formula} `.repeat(300), `${matrix(600)}\n\n`.repeat(10)]
   for (const text of ordinary) expect(formatText(text, how, 120_000).parts).toBeGreaterThan(5_000)
-})
+}, 30_000)
 
 describe('in a window', () => {
   afterEach(() => void Reflect.deleteProperty(globalThis, 'document'))

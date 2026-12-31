@@ -5,7 +5,7 @@ import type { FoundSkill } from '../src/shared/skills'
 import { openToolsResult, searchToolsResult } from '../src/worker/catalogPrompt'
 import { CATEGORIES } from '../src/worker/toolCatalog'
 import { chatPromptLayers } from '../src/worker/prompt'
-import { BUILT_IN, findSkill, resolveSkills, runSkillTool, SKILL_CATEGORIES, skillCategories, skillsGuide, skillsNote } from '../src/worker/skills'
+import { askedSkills, BUILT_IN, findSkill, resolveSkills, runSkillTool, SKILL_CATEGORIES, skillCategories, skillsGuide, skillsNote } from '../src/worker/skills'
 import { noteSkills, parseToolState, serializeToolState } from '../src/worker/toolState'
 
 const COMMIT = 'a'.repeat(40)
@@ -199,7 +199,7 @@ test('a skill only the person may start is left out until they ask', async () =>
   const entries = resolveSkills([found({ name: 'release', userOnly: true })])
   expect(skillsGuide(entries)).not.toContain('yours')
   expect(searchToolsResult({ query: 'release', for: 'skills' }, [], { skills: entries }).output).not.toContain('- release')
-  const read = await runSkillTool({ skills: entries, read: async () => ({ content: 'Tag it.', files: [], path: '/x' }) }, 'read_skill', { name: 'release' })
+  const read = await runSkillTool({ skills: entries, asked: askedSkills(entries, '/release'), read: async () => ({ content: 'Tag it.', files: [], path: '/x' }) }, 'read_skill', { name: 'release' })
   expect(read?.output).toContain('Tag it.')
 })
 

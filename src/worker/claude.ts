@@ -33,9 +33,12 @@ export async function* claudeComplete(_env: Env, target: ModelTarget, input: Inp
   const [body, basis] = bodyFor(target, input)
   const tokens = countTokens()
   const answer: Answer = { blocks: [], stop: null, details: null }
+  /** The service has answered, so what fails from here on broke off an answer. */
+  let answering = false
   try {
     const client = claudeClient(target.apiKey, target.baseUrl, { timeout: TIMEOUT, maxRetries: input.once ? 0 : 2, fetch: sender(input) })
     const stream = await new Messages(client).create(body, { signal })
+    answering = true
     const events = stream[Symbol.asyncIterator]()
     const incoming = readAhead({ read: () => events.next(), cancel: () => stream.controller.abort() }, sizeOf)
     try {
@@ -54,7 +57,9 @@ export async function* claudeComplete(_env: Env, target: ModelTarget, input: Inp
       // What was sent before it broke off is paid for.
       const usage = tokens.piece()
       if (usage) yield usage
-      throw answer.blocks.length && !(error instanceof APIError && error.type) ? interrupted() : problem(error, target, name)
+      // The SDK calls a connection lost in mid-answer a connection error, which also means the service was never reached.
+      const lost = answering && error instanceof APIConnectionError && !(error instanceof APIConnectionTimeoutError)
+      throw lost || (answer.blocks.length && !(error instanceof APIError && error.type)) ? interrupted() : problem(error, target, name)
     }
   }
   const usage = tokens.piece()

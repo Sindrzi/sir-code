@@ -323,6 +323,8 @@ test('each error has a true sentence', async () => {
     [() => answer([{ text: ['Half'] }], { error: { type: 'overloaded_error', message: 'Overloaded' } }), 'busy', 'Claude is overloaded right now. Try again in a moment.'],
     [() => answer([{ text: ['Half'] }], { drop: true }), 'interrupted', 'The reply was interrupted.'],
     [() => answer([{ text: ['Half'] }], { cut: true }), 'interrupted', 'The reply was interrupted.'],
+    // Lost after the answer began and before any of its text: the service was reached.
+    [() => answer([], { drop: true }), 'interrupted', 'The reply was interrupted.'],
   ]
   for (const [respond, code, sentence] of cases) {
     server.asked.length = 0

@@ -79,7 +79,7 @@ import { parseToolQuery, toolSearchSemantic } from '../toolSearch'
 import { catalogPrompt, META_TOOLS, openToolsResult, rankCategories, searchToolsResult } from '../catalogPrompt'
 import { activeTools, afterCall, enableTools, inputOf, normalizePinned, noteSkills, openCategories, parseToolState, serializeToolState, toolUsageCounts, type ToolState } from '../toolState'
 import { carryOutOwn, forgetAllowed, isOwnMaker, listOwn, loadConnected, proposeOwn, testedCall, UNATTENDED } from '../ownTools'
-import { loadSkills, runSkillTool, skillDocs, skillsNote } from '../skills'
+import { askedSkills, loadSkills, runSkillTool, skillDocs, skillsNote } from '../skills'
 import { createSpeedMeter } from '../speed'
 import { PLAN_PROMPT, parsePlan, planAllows, planDecisionForModel, planRefusal, planTools, withoutPlanTool } from '../planMode'
 import { PHONE_APPROVED } from './approvals'
@@ -231,6 +231,8 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
   let chosenAt = now()
   /** The chat's own mode, when the queued message goes in a freer one: the chat has it back after this reply. */
   let modeAfter: ApprovalMode | null = null
+  /** A queued message that an agent wrote: not the person's own words. */
+  let agentQueued = false
   if (queuedId) {
     const row = (await listPromptQueue(db, owner, String(input.conversationId))).find((item) => item.id === queuedId)
     input.clientId = queuedId
@@ -240,6 +242,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
       let mode: ApprovalMode = own.mode ?? (row.approvals ? 'ask' : chatMode)
       if (row.approvals || input.neverAuto === true) mode = stricterMode(mode, 'ask')
       if (row.byAgent) mode = stricterMode(mode, chatMode)
+      agentQueued = Boolean(row.byAgent)
       if (stricterMode(mode, chatMode) !== mode) modeAfter = chatMode
       Object.assign(input, { content: own.text, images: row.images, approvals: mode })
       if (own.model !== undefined) Object.assign(input, { model: own.model, effort: own.effort ?? DEFAULT_EFFORT })
@@ -845,7 +848,10 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
     }
   }
   // Opened skills and a /skill the message starts with: after the messages, so the cached prefix stays.
-  const skillNote = skillsNote(toolState, skills.skills, recent.findLast((message) => message.role === 'user')?.content ?? '')
+  // A skill kept for the person is opened only for their own message or a scheduled one, not for what an agent wrote.
+  const own = !userMessage.kind && !agentQueued && (!internal || Boolean(scheduleId))
+  skills.asked = askedSkills(skills.skills, own ? userMessage.content : '', toolState.read)
+  const skillNote = skillsNote(toolState, skills.skills, recent.findLast((message) => message.role === 'user')?.content ?? '', skills.asked)
   // The clock goes right before the newest question: everything above it stays
   // the same from one message to the next, and is read from the cache.
   const newest = recentMessages.findLastIndex((message) => message.role === 'user')
@@ -1334,6 +1340,8 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
           /* the text still steers */
         }
         const message = mapMessage({ ...row, id: row.message_id, conversation_id: conversation.id, role: 'user', model: null, interrupted: 0 })
+        // "/name" sent into a running reply starts that skill as well.
+        if (!message.kind) skills.asked?.push(...askedSkills(skills.skills, row.content))
         const steered = await expandMentions(c.env, db, owner, {
           text: message.kind ? '' : row.content,
           conversationId: conversation.id,

@@ -67,7 +67,8 @@ export function messageText(from: { kind: Agent['kind']; title: string; address:
 export async function listAgents(db: D1Database, owner: string, from: Pick<Agent, 'kind' | 'conversationId'>): Promise<Agent[]> {
   const [chats, helpers] = await db.batch<Record<string, unknown>>([
     from.kind === 'chat'
-      ? db.prepare(`SELECT id, title FROM conversations WHERE owner_sub = ? AND archived = 0 ORDER BY (id = ?) DESC, updated_at DESC LIMIT 200`).bind(owner, from.conversationId)
+      ? // The caller's own chat is there even when it was archived while it works.
+        db.prepare(`SELECT id, title FROM conversations WHERE owner_sub = ?1 AND (archived = 0 OR id = ?2) ORDER BY (id = ?2) DESC, updated_at DESC LIMIT 200`).bind(owner, from.conversationId)
       : db.prepare(`SELECT id, title FROM conversations WHERE owner_sub = ? AND id = ?`).bind(owner, from.conversationId),
     db.prepare(`SELECT id, title, task, status, parent_id FROM subagents WHERE owner_sub = ? AND conversation_id = ? ORDER BY created_at ASC`).bind(owner, from.conversationId),
   ])

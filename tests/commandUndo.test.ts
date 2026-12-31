@@ -390,6 +390,8 @@ describe('only what a command surely made is deleted', () => {
   test('files from elsewhere, moved or copied with their times', async () => {
     const [moved, copied, over] = ['moved', 'copied', 'over'].map((name) => outside(name, `${name} from elsewhere`))
     put('over.txt', 'mine')
+    // They have to be older than the command, which is told in whole milliseconds.
+    while (Date.now() <= Math.ceil(statSync(over).mtimeMs)) await Bun.sleep(1)
     await command('m1', () => {
       renameSync(moved, at('moved.txt'))
       cpSync(copied, at('copied.txt'), { preserveTimestamps: true })
@@ -791,7 +793,8 @@ describe('what went and cannot come back may be in what the command left', () =>
     run('git stash drop -q')
     await undo('m1')
     expect(run('git --git-dir=backup stash list -p')).toContain('+work')
-    run('rm -rf .git/logs; cp -r backup/. .git/')
+    // -f: git keeps its objects read only, and only the administrator may write over those.
+    run('rm -rf .git/logs; cp -rf backup/. .git/')
     await undo('m1')
     expect(here('backup')).toBe(false)
   })

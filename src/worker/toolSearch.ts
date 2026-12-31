@@ -83,13 +83,23 @@ export type ToolQuery = {
 const DEFAULT_LIMIT = 8
 const MAX_LIMIT = 20
 
+// Every word is compared with every tool, on the thread that serves all chats.
+const MAX_QUERY_CHARS = 500
+const MAX_TERMS = 20
+const MAX_TERM_CHARS = 80
+
 const textList = (value: unknown): string[] =>
-  Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string' && item.trim() !== '').map((item) => item.trim()) : []
+  Array.isArray(value)
+    ? value
+        .filter((item): item is string => typeof item === 'string' && item.trim() !== '')
+        .slice(0, MAX_TERMS)
+        .map((item) => item.trim().slice(0, MAX_TERM_CHARS))
+    : []
 
 /** search_tools input: a description, keywords, guessed names, a limit. */
 export function parseToolQuery(input: unknown): ToolQuery | { error: string } {
   const raw = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
-  const query = typeof raw.query === 'string' ? raw.query.trim() : ''
+  const query = typeof raw.query === 'string' ? raw.query.trim().slice(0, MAX_QUERY_CHARS) : ''
   const keywords = textList(raw.keywords)
   const names = textList(raw.names)
   if (!query && !keywords.length && !names.length) {

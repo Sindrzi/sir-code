@@ -7,9 +7,11 @@ import path from 'node:path'
 // @ts-expect-error plain ESM module of the desktop service
 import { startAgentService } from '../electron/agent-service.mjs'
 import { sourceAddress, type SkillList, type SkillPackage } from '../src/shared/skills'
+import { ensureSchema } from '../src/worker/db'
 import type { AppContext, Env } from '../src/worker/env'
 import { skills } from '../src/worker/routes/skills'
 import { findSkill, loadSkills, runSkillTool, skillsGuide } from '../src/worker/skills'
+import { memoryD1 } from './d1'
 import { archive, COMMIT_A, COMMIT_B, fakeGithub, MIT, skillText } from './skillFixture'
 import { TEST_KEY } from './localKeyFixture'
 
@@ -35,16 +37,9 @@ const github = {
 }
 let service: { port: number; close(): Promise<void> }
 
-/** The two statements the routes use, over one value. */
-let off = '[]'
-const db = {
-  prepare: (sql: string) => ({
-    bind: (...values: unknown[]) => ({
-      first: async () => (sql.includes('skills_off') ? { skills_off: off } : sql.includes('conversations') ? null : sql.includes('projects') ? { path: root } : null),
-      run: async () => void (off = String(values[1])),
-    }),
-  }),
-} as unknown as D1Database
+/** A real database: the switches are one statement that does its own reading. */
+const db = memoryD1()
+const off = async () => (await db.prepare(`SELECT skills_off FROM user_settings WHERE owner_sub = 'me'`).first<{ skills_off: string }>())?.skills_off ?? '[]'
 
 const app = new Hono<AppContext>()
 app.use('*', async (c, next) => {
@@ -59,6 +54,8 @@ const call = async <T>(url: string, method = 'GET', json?: unknown) => {
 }
 
 beforeAll(async () => {
+  await ensureSchema(db)
+  await db.prepare(`INSERT INTO projects (id, owner_sub, name, path, created_at, updated_at) VALUES ('p1', 'me', 'repo', ?, 1, 1)`).bind(root).run()
   for (const [file, text] of [
     [path.join(home, '.sircode/skills/letters/SKILL.md'), '---\ndescription: Writes letters.\ncategory: Creative Writing\nkeywords: [mail, post]\n---\nDear …'],
     [path.join(root, '.sircode/skills/deploy/SKILL.md'), skillText('deploy', 'Ships it.')],
@@ -96,13 +93,13 @@ test('a text opens for reading, a section and a skill in a folder', async () => 
 
 test('off means not in the prompt, not findable and not readable, for the agent too', async () => {
   expect((await call('/skills/state', 'PUT', { id: 'user:letters', on: false })).status).toBe(200)
-  expect(off).toBe('["user:letters"]')
+  expect(await off()).toBe('["user:letters"]')
   const loaded = await loadSkills(env, db, 'me', root)
   expect(findSkill(loaded.skills, 'letters')?.on).toBe(false)
   expect(skillsGuide(loaded.skills)).not.toContain('creative-writing')
   expect((await runSkillTool(loaded, 'read_skill', { name: 'letters' }))?.error).toContain('turned off')
   await call('/skills/state', 'PUT', { id: 'user:letters', on: true })
-  expect(off).toBe('[]')
+  expect(await off()).toBe('[]')
   expect((await call('/skills/state', 'PUT', { id: 7 })).status).toBe(400)
 })
 

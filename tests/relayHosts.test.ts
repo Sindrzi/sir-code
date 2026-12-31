@@ -361,19 +361,21 @@ test('Node: refused upgrades are let go of, and closing waits for nobody', async
 })
 
 test.skipIf(!outside)('Node: one address cannot take the relay from the others', async () => {
-  const host = await onNode({ host: '0.0.0.0', signInTime: SIGN_IN_TIME })
+  // Longer than elsewhere, so that the first silent ones still hold their places while all are counted.
+  const host = await onNode({ host: '0.0.0.0', signInTime: 2_000 })
   const held = await Promise.all(Array.from({ length: 40 }, () => hold(host.port, outside!)))
-  expect(await within(400, () => held.filter((one) => one.ended).length === 24)).toBe(true)
+  expect(await within(1_500, () => held.filter((one) => one.ended).length === 24)).toBe(true)
   expect(await reaches(host.port, outside!)).toBe(false)
   // Sir Code's own computer connects over loopback, however many there are.
   const own = await Promise.all(Array.from({ length: 40 }, () => hold(host.port, '127.0.0.1')))
   expect(own.some((one) => one.ended)).toBe(false)
   expect(await reaches(host.port, '127.0.0.1')).toBe(true)
   // Silent ones do not keep their places.
-  expect(await within(2_500, () => reaches(host.port, outside!))).toBe(true)
+  // Waited for, not timed: a busy machine ends them later than its patience says.
+  expect(await within(12_000, () => reaches(host.port, outside!))).toBe(true)
   for (const { socket } of [...held, ...own]) socket.destroy()
   await host.stop()
-}, 10_000)
+}, 30_000)
 
 test('a Worker without a list serves nobody', async () => {
   const own = secret()

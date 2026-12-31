@@ -333,13 +333,22 @@ function invoked(entries: SkillEntry[], message: string): SkillEntry | null {
 }
 
 /**
+ * The skills kept for the person to start that this reply may open: the one
+ * their own message starts with, and those the chat read when they did before.
+ */
+export function askedSkills(entries: SkillEntry[], message: string, read: string[] = []): string[] {
+  const asked = invoked(entries, message)
+  return [...(asked ? [asked.id] : []), ...entries.filter((entry) => read.includes(entry.call)).map((entry) => entry.id)]
+}
+
+/**
  * What this chat already opened, and the skill its newest message asks for. It
  * goes after the messages: the system prompt stays the same for its cache.
  */
-export function skillsNote(state: ToolState, entries: SkillEntry[], message = ''): string {
+export function skillsNote(state: ToolState, entries: SkillEntry[], message = '', allowed?: string[]): string {
   const lines: string[] = []
   const asked = invoked(entries, message)
-  if (asked) lines.push(`The person started this message with /${asked.call}: open it now, read_skill with name "${asked.call}", and apply it to the rest of the message.`)
+  if (asked && !(asked.userOnly && allowed && !allowed.includes(asked.id))) lines.push(`The person started this message with /${asked.call}: open it now, read_skill with name "${asked.call}", and apply it to the rest of the message.`)
   const opened = skillCategories(entries).filter((category) => state.skills?.includes(category.id))
   if (opened.length) {
     const names = (category: SkillCategory) => {
@@ -357,6 +366,8 @@ type ReadAnswer = { content: string; files: string[]; path: string }
 
 export type SkillContext = {
   skills: SkillEntry[]
+  /** Ids of the user-only skills the person started. Without it none may be opened. */
+  asked?: string[]
   /** Reads a skill from its folder, or one of its files. Throws with a reason. */
   read?: (id: string, file?: string) => Promise<ReadAnswer>
   /** Looks again, for a skill written during the reply. */
@@ -379,6 +390,7 @@ export async function runSkillTool(ctx: SkillContext, name: string, input: unkno
   const skill = findSkill(ctx.skills, wanted) ?? (ctx.reload ? findSkill(await ctx.reload(), wanted) : null)
   if (!skill) return { error: `There is no skill called "${wanted}". Find one with search_tools ({"query": …, "for": "skills"}) or open a category: ${skillCategories(ctx.skills).slice(0, 12).map((category) => category.id).join(', ')}.` }
   if (!skill.on) return { error: `The skill ${skill.call} is turned off. Only the person can turn it on, in Plugins → Skills.` }
+  if (skill.userOnly && !ctx.asked?.includes(skill.id)) return { error: `The skill ${skill.call} is only for the person to start, with a message that begins /${skill.call}.` }
 
   if (skill.builtin) {
     const { sections = [] } = skill.builtin
@@ -411,16 +423,20 @@ export async function runSkillTool(ctx: SkillContext, name: string, input: unkno
 
 type Action = '' | '/read' | '/look' | '/install' | '/remove'
 
-/** One request to the desktop service; null when it does not answer. */
+/** One request to the desktop service; null when it is not there, `error` when it is but the request failed. */
 export async function askSkillService<T>(env: ServiceEnv, action: Action, body: unknown, timeout = 3_000): Promise<(T & { error?: string }) | null> {
   try {
     const response = await callService(env, `/skills${action}`, {
       json: body,
       signal: AbortSignal.timeout(timeout),
     })
-    return response.ok ? ((await response.json()) as T & { error?: string }) : null
-  } catch {
-    return null
+    if (response.ok) return (await response.json()) as T & { error?: string }
+    const said = (await response.json().catch(() => null)) as { error?: unknown; message?: unknown } | null
+    const reason = [said?.message, said?.error].find((value): value is string => typeof value === 'string' && value !== '')
+    return { error: reason ?? `The desktop app could not do that (error ${response.status}).` } as T & { error: string }
+  } catch (error) {
+    const late = error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')
+    return late ? ({ error: 'The desktop app did not answer in time. It may still be working, so look again in a moment.' } as T & { error: string }) : null
   }
 }
 
@@ -439,10 +455,11 @@ type ServiceList = { skills?: FoundSkill[]; skipped?: SkippedSkill[]; home?: str
 /** Every skill for a chat's folder, and how to read them. Never throws: without the service, the built-in ones. */
 export async function loadSkills(env: ServiceEnv, db: D1Database, owner: string, root: string | null): Promise<SkillContext & { service: ServiceList | null }> {
   const find = async () => {
-    const [service, row] = await Promise.all([
+    const [answer, row] = await Promise.all([
       askSkillService<ServiceList>(env, '', { root }),
       db.prepare(`SELECT skills_off FROM user_settings WHERE owner_sub = ?`).bind(owner).first<{ skills_off: string }>(),
     ])
+    const service = answer?.error ? null : answer
     return { service, skills: resolveSkills(Array.isArray(service?.skills) ? service.skills : [], parseOff(row?.skills_off)) }
   }
   const { service, skills } = await find()
