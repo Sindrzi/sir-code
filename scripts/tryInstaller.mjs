@@ -10,6 +10,13 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
+// Shown on the pull request, beside the failed check.
+process.on('uncaughtException', (error) => {
+  console.log(`::error::${String(error.message).split('\n')[0]}`)
+  console.error(error)
+  process.exit(1)
+})
+
 if (process.platform !== 'win32' || !process.env.CI) throw new Error('This runs on Windows in GitHub Actions only: it installs, updates and removes Sir Code.')
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
@@ -79,7 +86,7 @@ const me = await api('/me')
 check('the page server and its database work', me.status === 200, `${me.status} ${await me.text()}`)
 check('a stranger without the key is turned away', (await fetch(`${APP}/api/me`)).status === 401)
 check('the page is there', /<div id="root"/.test(await (await fetch(APP)).text()))
-const made = await fetch(`${APP}/api/profile`, { method: 'PUT', headers: { 'x-sircode-key': key(), origin: APP, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Installer Test' }) })
+const made = await fetch(`${APP}/api/profile`, { method: 'PUT', headers: { 'x-sircode-key': key(), origin: APP, 'content-type': 'application/json' }, body: JSON.stringify({ fullName: 'Installer Test' }) })
 check('it saves', made.ok, `${made.status} ${await made.text()}`)
 await close()
 
