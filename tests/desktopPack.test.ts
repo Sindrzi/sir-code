@@ -9,6 +9,7 @@ import { APP_USER_MODEL_ID } from '../electron/notifications.mjs'
 import { backupBefore, bringChats, bringSettings, countChats, findSourceFolder, noteSourceFolder, sourceState } from '../electron/moveData.mjs'
 import { KINDS, removalAsked, removeData } from '../electron/uninstallData.mjs'
 import { createUpdates, isNewer } from '../electron/updates.mjs'
+import { versionLabel } from '../src/app/lib/updates'
 
 let base = ''
 let count = 0
@@ -245,4 +246,18 @@ test('a copy that runs from its source folder only looks', async () => {
 
 test('the installer files things under the name notifications use', () => {
   expect(readFileSync(path.join(import.meta.dir, '..', 'build', 'electron-builder.mjs'), 'utf8')).toContain(`appId: '${APP_USER_MODEL_ID}'`)
+})
+
+test('a version is shown as people write it', () => {
+  expect(versionLabel('1.0.0-alpha')).toBe('1.0 alpha')
+  expect(versionLabel('1.0.0-alpha.2')).toBe('1.0 alpha 2')
+  expect(versionLabel('1.2.3-beta')).toBe('1.2.3 beta')
+  expect(versionLabel('1.0.0')).toBe('1.0.0')
+})
+
+test('the phone app has the version of the computer app', () => {
+  const read = (file: string) => readFileSync(path.join(import.meta.dir, '..', file), 'utf8')
+  const { version } = JSON.parse(read('package.json'))
+  expect(JSON.parse(read('mobile/package.json')).version).toBe(version)
+  expect(read('mobile/android/app/build.gradle')).toContain(`versionName "${version}"`)
 })
