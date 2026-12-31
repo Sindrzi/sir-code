@@ -40,9 +40,9 @@ context.get('/:id/context', async (c) => {
           .first<{ name: string; path: string; instructions: string }>()
       : null,
     db
-      .prepare(`SELECT instructions, compact_tokens, subagent_depth, subagent_limit, pinned_tools FROM user_settings WHERE owner_sub = ?`)
+      .prepare(`SELECT instructions, compact_tokens, subagent_depth, subagent_limit, pinned_tools, share_location FROM user_settings WHERE owner_sub = ?`)
       .bind(owner)
-      .first<{ instructions: string; compact_tokens: number; subagent_depth: number; subagent_limit: number; pinned_tools: string }>(),
+      .first<{ instructions: string; compact_tokens: number; subagent_depth: number; subagent_limit: number; pinned_tools: string; share_location: number }>(),
     loadFacts(db, owner),
     loadNotes(db, owner),
     db
@@ -104,6 +104,7 @@ context.get('/:id/context', async (c) => {
         context: undefined,
         network: (c.req.raw as Request & { cf?: unknown }).cf,
         acceptLanguage: c.req.header('accept-language') ?? '',
+        shareLocation: Number(settings?.share_location ?? 1) !== 0,
         instructions: (settings?.instructions ?? '').trim(),
         project: project ?? null,
         projectMemory: projectMemoryPrompt(memory),

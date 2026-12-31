@@ -566,6 +566,8 @@ const MIGRATIONS = [
   // What the models of a connection can do, as JSON by id, when their list says
   // it only to the key (claudeModels.ts); '' for the others.
   `ALTER TABLE ai_connections ADD COLUMN details TEXT NOT NULL DEFAULT ''`,
+  // Whether the model is told where the person is.
+  `ALTER TABLE user_settings ADD COLUMN share_location INTEGER NOT NULL DEFAULT 1`,
 ]
 
 const ready = new WeakMap<D1Database, Promise<void>>()

@@ -1,4 +1,4 @@
-import { AudioLines, Bell, Brain, Check, ChevronRight, Database, Folder, Gauge, Globe, Keyboard, KeyRound, Laptop, Link2, Monitor, Moon, Plus, Search, Server, ShieldCheck, SlidersHorizontal, Smartphone, Sparkles, Sun, Trash2, UserRound, Users } from 'lucide-react'
+import { AudioLines, Bell, Brain, Check, ChevronRight, Database, Folder, Gauge, Globe, Keyboard, KeyRound, Laptop, Link2, MapPin, Monitor, Moon, Plus, Search, Server, ShieldCheck, SlidersHorizontal, Smartphone, Sparkles, Sun, Trash2, UserRound, Users } from 'lucide-react'
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 
@@ -32,6 +32,7 @@ import { ComputerSettings } from '../remote/ComputerSettings'
 import { SettingsIntro } from '../components/SettingsIntro'
 import { VoiceSettings } from '../components/VoiceSettings'
 import { Avatar, Badge, Button, ConfirmDialog, Spinner, useToast } from '../components/ui'
+import { Switch } from '../components/McpView'
 import { useConversations, useDeleteAllConversations, useMe, useModels, useProjects, useSaveSettings, useSettings } from '../lib/api'
 import { readApprovalMode, writeApprovalMode } from '../lib/approvals'
 import { mayUseMode } from '../lib/platform'
@@ -506,6 +507,21 @@ export function Settings() {
           </div>
           <p className="mt-2 text-[11.5px] text-faint">The same choice sits in the composer, next to the model picker.</p>
           {tab === 'security' && <PermissionRules />}
+          <div className="mt-8">
+            <SettingsIntro Icon={MapPin} title="Privacy" description="With each message the model is told its own name and the date and time. It can also be told roughly where you are." />
+            <div className="mt-3 flex items-center gap-4 rounded-card bg-surface p-4 shadow-card">
+              <div className="min-w-0 flex-1">
+                <p className="text-[13.5px] font-medium">Share approximate location</p>
+                <p className="mt-0.5 text-[12.5px] leading-relaxed text-faint">Time zone, country and, where the network tells it, city. Never your address. Off: the model gets none of these.</p>
+              </div>
+              <Switch
+                label="Share approximate location"
+                on={settings?.shareLocation !== false}
+                disabled={saveSettings.isPending}
+                onChange={(shareLocation) => saveSettings.mutate({ shareLocation }, { onError: (error) => toast(error instanceof Error ? error.message : 'Could not save this', 'danger') })}
+              />
+            </div>
+          </div>
         </section>
 
         <div className={cx(tab !== 'notifications' && 'hidden')}>
