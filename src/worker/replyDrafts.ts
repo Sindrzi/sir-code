@@ -5,7 +5,7 @@
 
 import type { ActivityStep, TokenUsage } from '../shared/types'
 import { bootId } from './backgroundTasks'
-import { now, saveActivity, saveUsage, type ReplyWork } from './db'
+import { now, saveActivity, saveUsage, uncountReply, type ReplyWork } from './db'
 import { scopedValue } from './scope'
 
 export type ReplyDraft = { text: string; steps: ActivityStep[]; durationMs: number; model: string; usage: TokenUsage; cost: number; work: ReplyWork }
@@ -95,7 +95,7 @@ export async function recoverReplies(db: D1Database, owner: string): Promise<voi
       const steps = parse<ActivityStep[]>(row.steps, []).map(ended)
       // Nothing came of an attempt to replace an answer: that answer stands. Neither is ever removed here.
       if (row.replaces && !row.text.trim() && !steps.length) {
-        await db.batch([db.prepare(`DELETE FROM messages WHERE owner_sub = ? AND id = ?`).bind(owner, row.id), dropDraft(db, owner, row.id)])
+        await db.batch([db.prepare(`DELETE FROM messages WHERE owner_sub = ? AND id = ?`).bind(owner, row.id), uncountReply(db, owner, row.id), dropDraft(db, owner, row.id)])
         continue
       }
       await saveActivity(db, owner, row.id, steps, row.duration_ms)

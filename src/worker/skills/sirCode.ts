@@ -227,7 +227,7 @@ Change the model with /model or the picker, for the next message on, also while 
     id: 'usage',
     title: 'Limits, usage and price',
     about: 'the daily limit, what a reply costs, where to see it',
-    content: () => `- ${DAILY_MESSAGE_LIMIT} replies a day, counted from midnight UTC. Regenerated and stopped replies count; one the API refused does not. Settings → General → Usage shows how many are left. Helpers do not use this allowance, but they cost tokens.
+    content: () => `- ${DAILY_MESSAGE_LIMIT} replies a day, counted from midnight UTC. Regenerated and stopped replies count; one the API refused does not. Copying, importing or deleting a chat changes nothing. Settings → General → Usage shows how many are left. Helpers do not use this allowance, but they cost tokens.
 - **/usage** shows this chat, today, this week and this month, what uses the most and how to use less, most of it one click. chat_usage with explain returns the same report.
 - A provider has limits of its own (its plan, credits or requests per minute). /usage shows them for an OpenCode Go plan; others are not seen until the provider refuses.
 - Each reply pays for the whole context it sends: system text, tools, summary, recent messages. Long chats, big files and many open tools make every next message dearer. Text the provider has cached is cheaper.
@@ -240,7 +240,7 @@ Change the model with /model or the picker, for the next message on, also while 
     about: 'what the model sees, the summary, /autocompact, starting fresh',
     content: () => `- The model sees the system text, a summary of older messages and the newest messages. The newest ${CONTEXT_TRACE_MESSAGES} keep their thinking and tool results; older ones are plain text.
 - When the request grows past the size in Settings → Personalization → Context, older messages are folded into the summary, between turns. Up to ${CONTEXT_KEEP_MESSAGES} of the newest stay word for word. The size is ${compactLabel(DEFAULT_COMPACT_TOKENS)} tokens by default; the slider has ${COMPACT_STOPS.map(compactLabel).join(', ')}, and /autocompact takes any size from ${compactLabel(MIN_COMPACT_TOKENS)}, or off. A model with a smaller window compacts a little below it.
-- /context, or the meter beside the message box, shows what fills it. /compact folds now, /cut 4 keeps the last four messages, /clear starts fresh.
+- /context, or the meter beside the message box, shows what fills it. /compact folds now, /cut 4 keeps the last four messages, /clear starts fresh. None of them brings back what an earlier one took out, and an aside (/btw) is never part of it.
 - The chat itself keeps everything: read_history finds what the context lost.
 - Switching to another topic? A new chat, or /clear, is better than a long summary of the old one.`,
   },

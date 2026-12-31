@@ -34,8 +34,9 @@ import { takesLevel } from '../modelCatalog'
 import { AiError, aiConfigured, capabilitiesOf, complete, costOf, missingChatgptModel, multiplierAt, onOwnNetwork, resolveModel, upkeepModel, type ChatMessage, type ModelCall, type ModelTarget, type Piece } from '../ai'
 import { cutAside, endedShort, rejection, toldAgent, unusableCalls } from '../modelStream'
 import { MODEL_REFUSED } from '../chatgpt'
-import { id, isClientId, mapConversation, mapMessage, now, repliesToday, saveActivity, saveUsage, scheduledRepliesToday, titleFrom, utcDay } from '../db'
+import { countReply, id, isClientId, mapConversation, mapMessage, now, repliesToday, saveActivity, saveUsage, scheduledRepliesToday, titleFrom, uncountReply, utcDay } from '../db'
 import { hasWork, messageForModel, summaryLine } from '../context'
+import { sweepDeleted } from '../conversationOps'
 import { messageNeedsApproval, runMessageTool } from '../agentMessages'
 import { judgeCall } from '../rules'
 import { noticeFor, notifyPerson, type PersonNotice } from '../notify'
@@ -548,18 +549,19 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
     history.push(userMessage)
     opening = content
   }
-  // The reply's row exists from the start (empty), so it counts toward today's
-  // limit while streaming and the app knows its id before the first token.
+  // The reply's row exists from the start (empty), so the app knows its id
+  // before the first token. It counts toward today's limit while streaming.
   const replyAt = Math.max(t, userMessage.createdAt) + 1
   statements.push(
     db
       .prepare(`INSERT INTO messages (id, owner_sub, conversation_id, role, content, model, created_at, aside, scheduled) VALUES (?, ?, ?, 'assistant', '', ?, ?, ?, ?)`)
       .bind(assistantMessageId, owner, conversation.id, model, replyAt, aside ? 1 : 0, scheduledReply ? 1 : 0),
+    countReply(db, owner, assistantMessageId, t, scheduledReply),
     openDraft(db, owner, { id: assistantMessageId, conversationId: conversation.id, replaces: rewrite }),
   )
   await db.batch(statements)
   if (entry.overtaken) {
-    await db.batch([db.prepare(`DELETE FROM messages WHERE owner_sub = ? AND id = ?`).bind(owner, assistantMessageId), dropDraft(db, owner, assistantMessageId)])
+    await db.batch([db.prepare(`DELETE FROM messages WHERE owner_sub = ? AND id = ?`).bind(owner, assistantMessageId), uncountReply(db, owner, assistantMessageId), dropDraft(db, owner, assistantMessageId)])
     return c.json({ error: 'goal', message: 'The person came first.' }, 410)
   }
   // From here on it is the reply of this chat, and what comes now joins it.
@@ -759,12 +761,13 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
       return null
     })
     if (!text) break
+    // Not over a /clear or /cut made meanwhile: that holds for the next reply.
+    await db
+      .prepare(`UPDATE conversations SET summary = ?, summary_up_to = ? WHERE owner_sub = ? AND id = ? AND summary_up_to = ?`)
+      .bind(text, covered.createdAt, owner, conversation.id, summary.upTo)
+      .run()
     summary.text = text
     summary.upTo = covered.createdAt
-    await db
-      .prepare(`UPDATE conversations SET summary = ?, summary_up_to = ? WHERE owner_sub = ? AND id = ?`)
-      .bind(text, covered.createdAt, owner, conversation.id)
-      .run()
   }
   const recent = history.filter((message) => message.createdAt > summary.upTo)
   const summaryNote = noteOf(summary.text)
@@ -981,6 +984,8 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
     }
     const discard = async () => {
       await db.prepare(`DELETE FROM messages WHERE owner_sub = ? AND id = ?`).bind(owner, assistantMessageId).run()
+      // Refused, or stopped before anything was asked.
+      if (!totalUsage.prompt && !totalUsage.completion && !unknown) await uncountReply(db, owner, assistantMessageId).run()
       await saveSideUsage(db, owner, { id: assistantMessageId, conversationId: conversation.id, kind: 'discarded', ...(gone ? { title: STOPPED } : {}), model, effort }, totalUsage, costNow(), requests.length + unknown, unknown)
     }
     /** Removes the branch the new answer replaces, once the answer exists. */
@@ -1907,6 +1912,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
       await wakeForLeftovers(tasks, conversation.id, assistantMessageId, ended === 'done', entry.nth).catch((error) => console.error('Could not wake a chat', error))
       // The window's connection does not wait for the judge.
       c.executionCtx.waitUntil(afterReply(tasks, conversation.id, { how: limited ? 'limit' : good ? 'done' : unusableEnd ? 'unusable' : ended, why: failed ?? '', usedTools: tools.size > 0, aside, removed: replies.isBarred(starter) ? starter : '' }).catch((error) => console.error('Could not go on with a goal', error)))
+      await sweepDeleted(c.env, db, owner, conversation.id).catch((error) => console.error('Could not clear a deleted chat', error))
       hold.name?.()
     }
   }

@@ -118,7 +118,7 @@ async function createChats(ctx: ChatToolContext, input: unknown): Promise<ToolOu
   const drafts = await planChats(ctx, input)
   if (typeof drafts === 'string') return { error: drafts }
   const launches = drafts.filter((chat) => chat.task)
-  // The reply being written now already has its assistant row, so repliesToday
+  // The reply being written now is counted from its start, so repliesToday
   // includes it. Refuse the whole batch rather than starting some chats and
   // failing the rest.
   const used = await repliesToday(ctx.db, ctx.owner)
@@ -281,14 +281,16 @@ async function updateChat(ctx: ChatToolContext, input: unknown): Promise<ToolOut
     title = value.title.replace(/\s+/g, ' ').trim().slice(0, 80)
     if (!title) return { error: 'Give the chat a non-empty title.' }
   }
+  const newModel = value.model !== undefined && value.model !== null
+  const newEffort = value.effort !== undefined && value.effort !== null
   let model = row.model
-  if (value.model !== undefined && value.model !== null) {
+  if (newModel) {
     const known = await resolveModel(ctx.env, ctx.owner, value.model)
     if (!known) return { error: `Unknown model ${String(value.model)}.` }
     model = known.id
   }
   let effort = row.effort
-  if ((value.model !== undefined && value.model !== null) || (value.effort !== undefined && value.effort !== null)) {
+  if (newModel || newEffort) {
     const picked = await pickEffort(ctx, model, value.effort, row.effort)
     if ('error' in picked) return { error: picked.error }
     effort = picked.effort ?? ''
@@ -315,10 +317,10 @@ async function updateChat(ctx: ChatToolContext, input: unknown): Promise<ToolOut
   if (value.title === undefined && value.model === undefined && value.effort === undefined && value.pinned === undefined && value.projectId === undefined && value.archived === undefined) {
     return { error: 'Give at least one change: title, model, effort, pinned, projectId or archived.' }
   }
-  // Without a title of its own the change leaves the name alone: the chat may be getting it right now.
+  // What is not given stays as it is in the database by now: the chat may be getting its name, or the person may be changing it.
   await ctx.db
-    .prepare(`UPDATE conversations SET title = COALESCE(?, title), model = ?, effort = ?, pinned = ?, titled = MAX(titled, ?), project_id = ?, archived = ? WHERE owner_sub = ? AND id = ?`)
-    .bind(value.title === undefined ? null : title, model, effort, pinned ? 1 : 0, value.title === undefined ? 0 : 1, projectId, archived ? 1 : 0, ctx.owner, conversationId)
+    .prepare(`UPDATE conversations SET title = COALESCE(?, title), model = COALESCE(?, model), effort = COALESCE(?, effort), pinned = COALESCE(?, pinned), titled = MAX(titled, ?), project_id = CASE WHEN ? THEN ? ELSE project_id END, archived = COALESCE(?, archived) WHERE owner_sub = ? AND id = ?`)
+    .bind(value.title === undefined ? null : title, newModel ? model : null, newModel || newEffort ? effort : null, value.pinned === undefined ? null : Number(pinned), value.title === undefined ? 0 : 1, value.projectId === undefined ? 0 : 1, projectId, value.archived === undefined ? null : Number(archived), ctx.owner, conversationId)
     .run()
   if (archived && !row.archived && (await pauseGoal(ctx.db, ctx.owner, conversationId, 'archived')) && conversationId !== ctx.conversationId) replies.stop(conversationId)
   if (value.title !== undefined) tellName(conversationId, title)

@@ -14,9 +14,10 @@ import { dropSecrets } from './secrets'
 import { abortSubagentRun } from './subagents'
 
 /**
- * Copies a chat and its visible history. Pending queue items, subagents and
- * steering directions stay with the original; a copy is a fresh chat with the
- * same messages, marks and per-message usage, not a second running session.
+ * Copies a chat and its visible history. Pending queue items, subagents and a
+ * reply that is being written stay with the original; a copy is a fresh chat
+ * with the same messages, marks and per-message usage, not a second running
+ * session. Directions come along as done, for the pictures sent with them.
  */
 export async function duplicateConversation(env: Env, db: D1Database, owner: string, conversationId: string): Promise<Conversation | null> {
   const row = await db
@@ -29,7 +30,7 @@ export async function duplicateConversation(env: Env, db: D1Database, owner: str
     await db
       .prepare(
         `SELECT id, role, content, model, interrupted, created_at, aside, kind, meta, files_changed
-         FROM messages WHERE owner_sub = ? AND conversation_id = ? ORDER BY created_at ASC, rowid ASC`,
+         FROM messages WHERE owner_sub = ? AND conversation_id = ? AND NOT (role = 'assistant' AND content = '' AND interrupted = 0) ORDER BY created_at ASC, rowid ASC`,
       )
       .bind(owner, conversationId)
       .all<{
@@ -47,7 +48,8 @@ export async function duplicateConversation(env: Env, db: D1Database, owner: str
   ).results ?? []
   const oldIds = messages.map((message) => message.id)
   const ids = new Map(oldIds.map((oldId) => [oldId, id()]))
-  const at = now()
+  // Newer than all it brings, which is how the usage reports tell it apart.
+  const at = messages.reduce((newest, message) => Math.max(newest, Number(message.created_at) + 1), now())
   const nextId = id()
   // Its messages name the files by their path, which is another one in the copy.
   const [from, to] = [chatPlace(conversationId), chatPlace(nextId)]
@@ -89,10 +91,37 @@ export async function duplicateConversation(env: Env, db: D1Database, owner: str
         .bind(ids.get(message.id), owner, nextId, message.role, moved(message.content), message.model, message.interrupted, message.created_at, message.aside, message.kind, message.meta, message.files_changed),
     ),
   ]
+  // The database copies their pictures itself.
+  const directions = await db
+    .prepare(`SELECT id, reply_id, message_id FROM turn_steering WHERE owner_sub = ? AND conversation_id = ? ORDER BY created_at ASC, rowid ASC`)
+    .bind(owner, conversationId)
+    .all<{ id: string; reply_id: string; message_id: string }>()
+  for (const direction of directions.results ?? []) {
+    const messageId = ids.get(direction.message_id)
+    if (!messageId) continue
+    // Its reply may still be running, and then is not in the copy.
+    if (!ids.has(direction.reply_id)) ids.set(direction.reply_id, id())
+    statements.push(
+      db
+        .prepare(`INSERT INTO turn_steering (id, owner_sub, conversation_id, reply_id, message_id, images, created_at, taken, kind) SELECT ?, owner_sub, ?, ?, ?, images, created_at, 1, kind FROM turn_steering WHERE owner_sub = ? AND id = ?`)
+        .bind(id(), nextId, ids.get(direction.reply_id), messageId, owner, direction.id),
+    )
+  }
+  const marks = await db
+    .prepare(`SELECT kind, text, created_at FROM conversation_marks WHERE owner_sub = ? AND conversation_id = ? ORDER BY created_at ASC, rowid ASC`)
+    .bind(owner, conversationId)
+    .all<{ kind: string; text: string; created_at: number }>()
+  for (const mark of marks.results ?? []) {
+    statements.push(
+      db
+        .prepare(`INSERT INTO conversation_marks (id, owner_sub, conversation_id, kind, text, created_at) VALUES (?, ?, ?, ?, ?, ?)`)
+        .bind(id(), owner, nextId, mark.kind, mark.text, mark.created_at),
+    )
+  }
   if (oldIds.length) {
     // One value for all: D1 takes at most 100 of them.
     const those = JSON.stringify(oldIds)
-    const [meta, activity, usage, conversationMarks] = await Promise.all([
+    const [meta, activity, usage] = await Promise.all([
       db
         .prepare(`SELECT message_id, reasoning, tools FROM message_meta WHERE owner_sub = ? AND message_id IN (SELECT value FROM json_each(?))`)
         .bind(owner, those)
@@ -121,10 +150,6 @@ export async function duplicateConversation(env: Env, db: D1Database, owner: str
           cost: number
           speed: string
         }>(),
-      db
-        .prepare(`SELECT id, kind, text, created_at FROM conversation_marks WHERE owner_sub = ? AND conversation_id = ? ORDER BY created_at ASC, rowid ASC`)
-        .bind(owner, conversationId)
-        .all<{ id: string; kind: string; text: string; created_at: number }>(),
     ])
     for (const item of meta.results ?? []) {
       statements.push(
@@ -159,13 +184,6 @@ export async function duplicateConversation(env: Env, db: D1Database, owner: str
             item.cost,
             item.speed,
           ),
-      )
-    }
-    for (const mark of conversationMarks.results ?? []) {
-      statements.push(
-        db
-          .prepare(`INSERT INTO conversation_marks (id, owner_sub, conversation_id, kind, text, created_at) VALUES (?, ?, ?, ?, ?, ?)`)
-          .bind(id(), owner, nextId, mark.kind, mark.text, mark.created_at),
       )
     }
   }
@@ -208,8 +226,18 @@ export const chatRows = (db: D1Database, owner: string, conversationId: string):
 export async function deleteConversation(env: Env, db: D1Database, owner: string, conversationId: string): Promise<void> {
   // Before its reply ends, which would start the next one.
   await dropGoals(db, owner, conversationId)
-  // Its last save would otherwise write rows for a chat that is gone.
+  // One that does not stop in time clears up after itself (sweepDeleted).
   await stopAndWait(conversationId)
+  await clearChat(env, db, owner, conversationId)
+}
+
+/** For a reply that ended after its chat was deleted: removes what it has written since. */
+export async function sweepDeleted(env: Env, db: D1Database, owner: string, conversationId: string): Promise<void> {
+  if (await db.prepare(`SELECT 1 FROM conversations WHERE owner_sub = ? AND id = ?`).bind(owner, conversationId).first()) return
+  await clearChat(env, db, owner, conversationId)
+}
+
+async function clearChat(env: Env, db: D1Database, owner: string, conversationId: string): Promise<void> {
   await dropTasks(env, db, owner, conversationId)
   await askCheckpoints(env, 'forget', { chat: conversationId }, 5_000)
   const helpers = await db

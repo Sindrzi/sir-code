@@ -9,6 +9,7 @@ import { startAgentService } from '../electron/agent-service.mjs'
 import { startScheduleTicker } from '../electron/schedule-ticker.mjs'
 import { DAILY_MESSAGE_LIMIT, DEFAULT_MODEL, needsApproval } from '../src/shared/config'
 import type { Schedule } from '../src/shared/schedules'
+import { countReply } from '../src/worker/db'
 import type { Env } from '../src/worker/env'
 import app from '../src/worker/index'
 import { replies } from '../src/worker/replyRegistry'
@@ -427,11 +428,11 @@ test('a reply that fails counts too, and a good one starts the count again', asy
 test('scheduled runs leave half of the day’s replies to the person', async () => {
   const { id } = await create()
   await call('POST', `/schedules/${id}/run`)
-  const first = (await settled('done')).lastConversationId!
+  await settled('done')
   const share = Math.floor(DAILY_MESSAGE_LIMIT / 2)
   // Several at once must not slip past the limit together.
   for (let n = 0; n < share - 2; n++) {
-    await db.prepare(`INSERT INTO messages (id, owner_sub, conversation_id, role, content, created_at, scheduled) VALUES (?, ?, ?, 'assistant', 'x', ?, 1)`).bind(`m${n}`, OWNER, first, Date.now()).run()
+    await countReply(db, OWNER, `m${n}`, Date.now(), true).run()
   }
   await create({ name: 'Two' })
   await create({ name: 'Three' })

@@ -165,17 +165,18 @@ conversations.patch('/:id', async (c) => {
     effort = level === DEFAULT_EFFORT ? '' : level
   }
   const chosenAt = input.model !== undefined || input.effort !== undefined ? now() : Number(existing.model_at ?? 0)
-  let pinned = Boolean(existing.pinned)
+  // Null leaves these too: another request may be changing them.
+  let pinned: boolean | null = null
   if (input.pinned !== undefined) {
     if (typeof input.pinned !== 'boolean') return c.json({ error: 'pinned', message: 'Pinned must be true or false.' }, 400)
     pinned = input.pinned
   }
-  let archived = Boolean(existing.archived)
+  let archived: boolean | null = null
   if (input.archived !== undefined) {
     if (typeof input.archived !== 'boolean') return c.json({ error: 'archived', message: 'Archived must be true or false.' }, 400)
     archived = input.archived
   }
-  let projectId = (existing.project_id as string | null) ?? null
+  let projectId: string | null = null
   if (input.projectId !== undefined) {
     if (input.projectId === null) projectId = null
     else if (typeof input.projectId === 'string') {
@@ -186,7 +187,7 @@ conversations.patch('/:id', async (c) => {
   }
   // The folder this chat works in. Null clears it, which means the project's
   // folder, and with no project the whole computer.
-  let workdir = typeof existing.workdir === 'string' && existing.workdir.trim() ? existing.workdir.trim() : null
+  let workdir: string | null = null
   if (input.workdir !== undefined) {
     if (input.workdir === null) workdir = null
     else if (typeof input.workdir === 'string') {
@@ -196,8 +197,8 @@ conversations.patch('/:id', async (c) => {
     } else return c.json({ error: 'workdir', message: 'Invalid folder.' }, 400)
   }
   await db
-    .prepare(`UPDATE conversations SET title = COALESCE(?, title), titled = MAX(titled, ?), model = CASE WHEN ? THEN ? ELSE model END, effort = CASE WHEN ? THEN ? ELSE effort END, model_at = MAX(model_at, ?), pinned = ?, project_id = ?, archived = ?, workdir = ? WHERE owner_sub = ? AND id = ?`)
-    .bind(title, title === null ? 0 : 1, input.model === undefined ? 0 : 1, model, input.effort === undefined ? 0 : 1, effort, chosenAt, pinned ? 1 : 0, projectId, archived ? 1 : 0, workdir, owner, conversationId)
+    .prepare(`UPDATE conversations SET title = COALESCE(?, title), titled = MAX(titled, ?), model = CASE WHEN ? THEN ? ELSE model END, effort = CASE WHEN ? THEN ? ELSE effort END, model_at = MAX(model_at, ?), pinned = COALESCE(?, pinned), project_id = CASE WHEN ? THEN ? ELSE project_id END, archived = COALESCE(?, archived), workdir = CASE WHEN ? THEN ? ELSE workdir END WHERE owner_sub = ? AND id = ?`)
+    .bind(title, title === null ? 0 : 1, input.model === undefined ? 0 : 1, model, input.effort === undefined ? 0 : 1, effort, chosenAt, pinned === null ? null : Number(pinned), input.projectId === undefined ? 0 : 1, projectId, archived === null ? null : Number(archived), input.workdir === undefined ? 0 : 1, workdir, owner, conversationId)
     .run()
   if (title !== null) tellName(conversationId, title)
   // Put away with its goal: the reply that works on it stops too.
@@ -238,7 +239,10 @@ conversations.post('/:id/context', async (c) => {
   const messages = messageRows.map(mapMessage)
   const summaryText = typeof row.summary === 'string' ? row.summary : ''
   const summaryUpTo = Number(row.summary_up_to ?? 0)
-  const before = sizeOf([summaryText, ...messages.map((message) => messageForModel(message))])
+  // What the model still sees word for word: not what was summed up, cut or
+  // cleared, and no asides.
+  const active = messages.filter((message) => !message.aside && message.createdAt > summaryUpTo)
+  const before = sizeOf([summaryText, ...active.map((message) => messageForModel(message))])
   const mark = (kind: string, text: string) =>
     db
       .prepare(`INSERT INTO conversation_marks (id, owner_sub, conversation_id, kind, text, created_at) VALUES (?, ?, ?, ?, ?, ?)`)
@@ -248,34 +252,35 @@ conversations.post('/:id/context', async (c) => {
   if (action === 'clear') {
     await clearGoal(db, owner, conversationId)
     // Everything said so far leaves the prompt; the newest of it is the floor.
-    const floor = Math.max(now(), ...messages.map((message) => message.createdAt)) + 1
+    const floor = messages.reduce((newest, message) => Math.max(newest, message.createdAt), Math.max(now(), summaryUpTo)) + 1
     await db.prepare(`UPDATE conversations SET summary = '', summary_up_to = ? WHERE owner_sub = ? AND id = ?`).bind(floor, owner, conversationId).run()
     await mark('clear', `Context cleared · ${short(before)} in → 0 out`)
     const updated = await db.prepare(`SELECT * FROM conversations WHERE owner_sub = ? AND id = ?`).bind(owner, conversationId).first<Record<string, unknown>>()
-    return privateJson(c, { conversation: mapConversation(updated!), cleared: messages.length })
+    return privateJson(c, { conversation: mapConversation(updated!), cleared: active.length })
   }
 
   if (action === 'cut') {
     const keep = typeof input.keep === 'number' && Number.isFinite(input.keep) ? Math.trunc(input.keep) : NaN
     if (!Number.isFinite(keep) || keep < 1) return c.json({ error: 'usage', message: 'Use /cut <n>, where n is 1 or more.' }, 400)
-    if (keep >= messages.length) {
-      return privateJson(c, { conversation: mapConversation(row), cut: 0, kept: messages.length })
+    if (keep >= active.length) {
+      return privateJson(c, { conversation: mapConversation(row), cut: 0, kept: active.length })
     }
     // The newest dropped message becomes the floor: everything up to it leaves.
-    const boundary = messages[messages.length - keep - 1]
+    const boundary = active[active.length - keep - 1]
     const floor = boundary.createdAt
-    await db.prepare(`UPDATE conversations SET summary = '', summary_up_to = ? WHERE owner_sub = ? AND id = ?`).bind(floor, owner, conversationId).run()
-    const after = sizeOf(messages.slice(-keep).map((message) => messageForModel(message)))
-    await mark('cut', `Cut ${messages.length - keep} messages · ${short(before)} in → ${short(after)} out`)
+    // Another window may have moved it further.
+    const cut = await db.prepare(`UPDATE conversations SET summary = '', summary_up_to = ? WHERE owner_sub = ? AND id = ? AND summary_up_to = ?`).bind(floor, owner, conversationId, summaryUpTo).run()
+    if (!cut.meta.changes) return c.json({ error: 'changed', message: 'Nothing was cut, because the context changed meanwhile. Try again.' }, 409)
+    const after = sizeOf(active.slice(-keep).map((message) => messageForModel(message)))
+    await mark('cut', `Cut ${active.length - keep} messages · ${short(before)} in → ${short(after)} out`)
     const updated = await db.prepare(`SELECT * FROM conversations WHERE owner_sub = ? AND id = ?`).bind(owner, conversationId).first<Record<string, unknown>>()
-    return privateJson(c, { conversation: mapConversation(updated!), cut: messages.length - keep, kept: keep })
+    return privateJson(c, { conversation: mapConversation(updated!), cut: active.length - keep, kept: keep })
   }
 
   // compact: fold everything older than the newest few messages into the summary.
-  const pending = messages.filter((message) => message.createdAt > summaryUpTo)
-  const older = pending.slice(0, Math.max(0, pending.length - COMPACT_KEEP))
+  const older = active.slice(0, Math.max(0, active.length - COMPACT_KEEP))
   if (!older.length) {
-    return privateJson(c, { conversation: mapConversation(row), summarized: 0, kept: pending.length })
+    return privateJson(c, { conversation: mapConversation(row), summarized: 0, kept: active.length })
   }
   const own = await resolveModel(c.env, owner, row.model)
   if (!own) return c.json({ error: 'summary', message: (await missingChatgptModel(c.env, owner, row.model)) ?? 'This chat\'s model is no longer connected. Choose another model, then compact.' }, 400)
@@ -305,11 +310,24 @@ conversations.post('/:id/context', async (c) => {
     if (!(error instanceof AiError)) throw error
     return c.json({ error: 'summary', message: `The chat was not compacted. ${error.message}` }, 502)
   }
-  await db.prepare(`UPDATE conversations SET summary = ?, summary_up_to = ? WHERE owner_sub = ? AND id = ?`).bind(previous, covered, owner, conversationId).run()
-  const after = sizeOf([previous, ...pending.slice(summarized).map((message) => messageForModel(message))])
+  // Writing the summary takes a while. A context cleared, cut or compacted
+  // meanwhile stands, and so does an edit of what was summed up.
+  const still = new Map(
+    (
+      await db
+        .prepare(`SELECT id, content FROM messages WHERE owner_sub = ? AND id IN (SELECT value FROM json_each(?))`)
+        .bind(owner, JSON.stringify(older.map((message) => message.id)))
+        .all<{ id: string; content: string }>()
+    ).results.map((message) => [message.id, message.content]),
+  )
+  const written =
+    older.every((message) => still.get(message.id) === message.content) &&
+    (await db.prepare(`UPDATE conversations SET summary = ?, summary_up_to = ? WHERE owner_sub = ? AND id = ? AND summary = ? AND summary_up_to = ?`).bind(previous, covered, owner, conversationId, summaryText, summaryUpTo).run()).meta.changes
+  if (!written) return c.json({ error: 'changed', message: 'The chat was not compacted. Its context changed while the summary was being written, and that change stands.' }, 409)
+  const after = sizeOf([previous, ...active.slice(summarized).map((message) => messageForModel(message))])
   await mark('compact', `${short(before)} in → ${short(after)} out`)
   const updated = await db.prepare(`SELECT * FROM conversations WHERE owner_sub = ? AND id = ?`).bind(owner, conversationId).first<Record<string, unknown>>()
-  return privateJson(c, { conversation: mapConversation(updated!), summarized, kept: pending.length - summarized })
+  return privateJson(c, { conversation: mapConversation(updated!), summarized, kept: active.length - summarized })
 })
 
 conversations.delete('/:id', async (c) => {

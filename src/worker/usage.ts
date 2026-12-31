@@ -125,8 +125,9 @@ export async function runUsageTool(
     if (!known) return { error: 'There is no chat with that id. list_chats shows the ids.' }
   }
 
-  // What an imported chat brought was spent somewhere else.
-  const mainWhere = [`c.owner_sub = ?`, `m.role = 'assistant'`, `m.created_at >= c.imported_at`]
+  // What an imported chat brought was spent somewhere else, and what a copy
+  // brought is counted where it was spent.
+  const mainWhere = [`c.owner_sub = ?`, `m.role = 'assistant'`, `m.created_at >= MAX(c.created_at, c.imported_at)`]
   const mainBinds: unknown[] = [owner]
   if (id) {
     mainWhere.push('c.id = ?')
@@ -192,7 +193,7 @@ export async function runUsageTool(
   // their tools are still in message_meta. Those rows are folded in here, so a
   // report over old chats is not blank. COALESCE also covers replies whose
   // usage row is missing.
-  const metaWhere = [`m.owner_sub = ?`, `m.role = 'assistant'`, `COALESCE(u.tool_calls, 0) = 0`, `NOT EXISTS (SELECT 1 FROM conversations c WHERE c.id = m.conversation_id AND m.created_at < c.imported_at)`]
+  const metaWhere = [`m.owner_sub = ?`, `m.role = 'assistant'`, `COALESCE(u.tool_calls, 0) = 0`, `NOT EXISTS (SELECT 1 FROM conversations c WHERE c.id = m.conversation_id AND m.created_at < MAX(c.created_at, c.imported_at))`]
   const metaBinds: unknown[] = [owner]
   if (id) {
     metaWhere.push('m.conversation_id = ?')
@@ -455,11 +456,13 @@ export async function conversationUsage(
   windowOf: (model: string) => Promise<number>,
 ): Promise<ConversationUsage | null> {
   const chat = await db
-    .prepare(`SELECT model, tokens, cost, summary, summary_up_to, imported_at FROM conversations WHERE owner_sub = ? AND id = ?`)
+    .prepare(`SELECT model, tokens, cost, summary, summary_up_to, created_at, imported_at FROM conversations WHERE owner_sub = ? AND id = ?`)
     .bind(owner, conversationId)
-    .first<{ model: string; tokens: number; cost: number; summary: string; summary_up_to: number; imported_at: number }>()
+    .first<{ model: string; tokens: number; cost: number; summary: string; summary_up_to: number; created_at: number; imported_at: number }>()
   if (!chat) return null
   const importedAt = Number(chat.imported_at ?? 0)
+  // What is older came with a copy or an import, and was spent in another chat.
+  const since = Math.max(importedAt, Number(chat.created_at))
   const [replies, sizes, newest, settings, side, replaced] = await db.batch<Record<string, unknown>>([
     // A reply still being written is an empty row, and is not counted yet.
     // Replies from before tool accounting have their tools in message_meta.
@@ -475,7 +478,7 @@ export async function conversationUsage(
          WHERE m.owner_sub = ? AND m.conversation_id = ? AND m.role = 'assistant' AND m.created_at >= ? AND NOT (m.content = '' AND m.interrupted = 0)
          ORDER BY m.created_at ASC, m.rowid ASC`,
       )
-      .bind(owner, conversationId, importedAt),
+      .bind(owner, conversationId, since),
     db
       .prepare(
         `SELECT id, LENGTH(content) AS chars FROM messages
@@ -503,10 +506,10 @@ export async function conversationUsage(
                 COALESCE(SUM(CASE WHEN kind = 'helper' THEN cost ELSE 0 END), 0) AS helperCost
          FROM side_usage WHERE owner_sub = ? AND conversation_id = ? AND created_at >= ?`,
       )
-      .bind(owner, conversationId, importedAt),
+      .bind(owner, conversationId, since),
     db
       .prepare(`SELECT COALESCE(SUM(prompt_tokens + completion_tokens), 0) AS tokens, COALESCE(SUM(cost), 0) AS cost FROM message_usage WHERE owner_sub = ? AND conversation_id = ? AND spent_at >= ? AND spent_at > 0`)
-      .bind(owner, conversationId, importedAt),
+      .bind(owner, conversationId, since),
   ])
   const withWork = new Map(newest.results.map((row) => [String(row.id), messageForModel(mapMessage(row)).length]))
   const chars = sizes.results.map((row) => withWork.get(String(row.id)) ?? Number(row.chars ?? 0))
