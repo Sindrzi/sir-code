@@ -262,6 +262,7 @@ export function AssistantMessage({
   streaming,
   replyId,
   interrupted,
+  unfinished,
   onRegenerate,
   onContinue,
   error,
@@ -291,6 +292,8 @@ export function AssistantMessage({
   /** The live reply, when its running tools can be moved to the background. */
   replyId?: string | null
   interrupted?: boolean
+  /** Only a part: the reply goes on after the next message. */
+  unfinished?: boolean
   onRegenerate?: () => void
   /** Pick the stopped reply up from where it ended. */
   onContinue?: () => void
@@ -392,7 +395,7 @@ export function AssistantMessage({
         )}
         {!streaming && !error && (
           <div className={cx('mt-1.5 flex h-7 items-center gap-0.5 transition-opacity group-hover:opacity-100 focus-within:opacity-100 max-md:h-11 max-md:opacity-100', !stopped && 'max-md:-ml-3.5', stopped ? 'opacity-100' : 'opacity-0')}>
-            {stopped && <span className="mr-2 text-[12px] text-faint">Stopped</span>}
+            {stopped && <span className="mr-2 text-[12px] text-faint">{unfinished ? 'Not finished' : content ? 'Stopped' : 'Ended without an answer'}</span>}
             <button type="button" onClick={copy} aria-label={copied ? 'Copied' : 'Copy'} className="grid size-7 place-items-center rounded-[8px] text-faint transition-colors hover:bg-surface-2 hover:text-fg [&_svg]:size-3.5">
               {copied ? <Check /> : <Copy />}
             </button>

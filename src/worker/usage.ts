@@ -15,7 +15,7 @@ import { compactLabel, CONTEXT_TRACE_MESSAGES, DEFAULT_COMPACT_TOKENS } from '..
 import type { UsageAction, UsageInsights } from '../shared/usageTypes'
 import type { ActivityStep, ConversationUsage, ToolCall } from '../shared/types'
 import { messageForModel } from './context'
-import { mapMessage } from './db'
+import { mapMessage, UNFINISHED_PART } from './db'
 import type { Env } from './env'
 import { planLimits } from './planLimits'
 import { countedSince, usageReport } from './usageReport'
@@ -475,7 +475,7 @@ export async function conversationUsage(
          FROM messages m
          LEFT JOIN message_usage u ON u.message_id = m.id AND u.owner_sub = m.owner_sub
          LEFT JOIN message_meta meta ON meta.message_id = m.id AND meta.owner_sub = m.owner_sub
-         WHERE m.owner_sub = ? AND m.conversation_id = ? AND m.role = 'assistant' AND m.created_at >= ? AND NOT (m.content = '' AND m.interrupted = 0)
+         WHERE m.owner_sub = ? AND m.conversation_id = ? AND m.role = 'assistant' AND m.meta <> '${UNFINISHED_PART}' AND m.created_at >= ? AND NOT (m.content = '' AND m.interrupted = 0)
          ORDER BY m.created_at ASC, m.rowid ASC`,
       )
       .bind(owner, conversationId, since),

@@ -3,6 +3,7 @@ import { afterAll, beforeEach, describe, expect, test } from 'bun:test'
 
 import { DEFAULT_MODEL } from '../src/shared/config'
 import type { Goal, GoalNoticeMeta } from '../src/shared/goal'
+import { UNFINISHED_PART } from '../src/worker/db'
 import type { Env } from '../src/worker/env'
 import app from '../src/worker/index'
 import { replies } from '../src/worker/replyRegistry'
@@ -655,11 +656,11 @@ describe('the order of a direction, Stop, the removal of a phone and the end of 
   const HEARD = /^UPDATE goals SET reason = CASE/
   const LOOKED_UP = /^SELECT id, role, content, interrupted FROM messages/
   const PAUSES = /^UPDATE goals SET status = 'paused'/
-  const FINISHES = /^UPDATE messages SET content = \?, interrupted/
+  const FINISHES = /^BATCH[\s\S]*UPDATE messages SET content = \?, interrupted/
   const WOKEN = /^SELECT \* FROM messages WHERE owner_sub = \? AND conversation_id = \? AND id = \?/
   let askedAtStop = 0
-  /** Saved before the reply's last look, a direction gives it one more round; what counts is a reply of its own. */
-  const repliesIn = async (id: string) => (await db.prepare(`SELECT COUNT(*) AS n FROM messages WHERE conversation_id = ? AND role = 'assistant'`).bind(id).first<{ n: number }>())!.n
+  /** Saved before the reply's last look, a direction gives it one more round; what counts is a reply of its own, not the text it had written by then. */
+  const repliesIn = async (id: string) => (await db.prepare(`SELECT COUNT(*) AS n FROM messages WHERE conversation_id = ? AND role = 'assistant' AND meta <> '${UNFINISHED_PART}'`).bind(id).first<{ n: number }>())!.n
   /** A reply under way that waits for its end, with a judge who waits too. */
   const begin = async (first: object = { goal: true }) => {
     const judge = held()

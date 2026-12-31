@@ -2,8 +2,8 @@
 // server-sent event stream of ChatEvent JSON (shared/types.ts). The browser
 // never talks to the model API directly; this route does, with the server key.
 
-import { dropDraft, keepDraft, openDraft } from '../replyDrafts'
-import { keepStoppedReply } from '../replyOutcome'
+import { askAgain, dropDraft, keepDraft, openDraft } from '../replyDrafts'
+import { gaveAnswer, keepStoppedReply } from '../replyOutcome'
 import { Hono, type Context } from 'hono'
 import { streamSSE, type SSEStreamingApi } from 'hono/streaming'
 
@@ -34,7 +34,7 @@ import { takesLevel } from '../modelCatalog'
 import { AiError, aiConfigured, capabilitiesOf, complete, costOf, missingChatgptModel, multiplierAt, onOwnNetwork, resolveModel, upkeepModel, type ChatMessage, type ModelCall, type ModelTarget, type Piece } from '../ai'
 import { cutAside, endedShort, rejection, toldAgent, unusableCalls } from '../modelStream'
 import { MODEL_REFUSED } from '../chatgpt'
-import { countReply, id, isClientId, mapConversation, mapMessage, now, repliesToday, saveActivity, saveUsage, scheduledRepliesToday, titleFrom, uncountReply, utcDay } from '../db'
+import { countReply, id, isClientId, mapConversation, mapMessage, now, repliesToday, saveActivity, saveUsage, scheduledRepliesToday, titleFrom, uncountReply, UNFINISHED_PART, utcDay } from '../db'
 import { hasWork, messageForModel, summaryLine } from '../context'
 import { sweepDeleted } from '../conversationOps'
 import { messageNeedsApproval, runMessageTool } from '../agentMessages'
@@ -143,6 +143,30 @@ const isInputImage = (value: unknown): value is InputImage => {
   if (!value || typeof value !== 'object') return false
   const { name, dataUrl } = value as Record<string, unknown>
   return typeof name === 'string' && typeof dataUrl === 'string' && /^data:image\/(png|jpe?g|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(dataUrl)
+}
+
+/** The pictures saved beside a direction. */
+const imagesOf = (saved: string): InputImage[] => {
+  try {
+    const parsed = JSON.parse(saved) as unknown
+    return Array.isArray(parsed) ? parsed.filter(isInputImage) : []
+  } catch {
+    // The text still steers.
+    return []
+  }
+}
+
+/** What an answer written again takes the place of, once there is something of it. */
+type Replacing = {
+  questionId: string
+  /** The new words of an edited question. */
+  content: string | null
+  /** The messages after the question, and the lines commands left there. */
+  ids: string[]
+  marks: string[]
+  /** How far the summary reached, and the one that fits what stays, when that is another one. */
+  covered: number
+  summary: { text: string; upTo: number } | null
 }
 
 /**
@@ -283,7 +307,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
   let approvals = isApprovalMode(input.approvals) ? input.approvals : DEFAULT_APPROVALS
   // Pictures ride with the message as data URLs.
   if (input.images !== undefined && !Array.isArray(input.images)) return c.json({ error: 'images', message: 'Invalid images.' }, 400)
-  const aside = input.aside === true
+  let aside = input.aside === true
   const newGoal = input.goal === true && !internal && !rewrite && !aside
   const wrongGoal = newGoal && goalError(content)
   if (wrongGoal) return c.json({ error: 'goal', message: wrongGoal }, 400)
@@ -459,6 +483,32 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
   else modeAfter = null
   const modeChoice = chosenMode.n
 
+  // The question to answer again, wherever it stands in the chat. Rows of one
+  // time stand in the order they were written, here as in every other list.
+  let again: (Record<string, unknown> & { place: number }) | null = null
+  if (rewrite) {
+    const find = (where: string, ...values: unknown[]) =>
+      db
+        .prepare(`SELECT *, rowid AS place FROM messages WHERE owner_sub = ? AND conversation_id = ? AND ${where} ORDER BY created_at DESC, rowid DESC LIMIT 1`)
+        .bind(owner, conversation.id, ...values)
+        .first<Record<string, unknown> & { place: number }>()
+    const reply = replyId && !editMessageId ? await find(`id = ? AND role = 'assistant'`, replyId) : null
+    if (replyId && !editMessageId && !reply) return c.json({ error: 'not_found', message: 'That reply is no longer here.' }, 404)
+    if (reply) {
+      // A question that still waits for its answer would go with what is replaced.
+      const last = await find(`((role = 'user' AND kind = '') OR (role = 'assistant' AND NOT (content = '' AND interrupted = 0)))`)
+      if (last?.role === 'user') return c.json({ error: 'unanswered', message: 'There is a newer question without an answer. Get an answer to that one first.' }, 409)
+    }
+    again = editMessageId
+      ? await find(`id = ? AND role = 'user' AND kind = ''`, editMessageId)
+      : reply
+        ? await find(`role = 'user' AND (created_at < ? OR (created_at = ? AND rowid < ?))`, reply.created_at, reply.created_at, reply.place)
+        : await find(`role = 'user'`)
+    if (editMessageId && !again) return c.json({ error: 'not_found', message: 'That message is not here any more.' }, 404)
+    if (!again) return c.json({ error: 'conversation', message: 'Nothing to regenerate.' }, 400)
+    aside = Number(again.aside) === 1 || Number(reply?.aside ?? 0) === 1
+  }
+
   // The messages this reply can build on, oldest first. A generous window: the
   // context sent to the model is bounded below, by summarising what does not fit.
   const historyRows = (
@@ -469,10 +519,10 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
          FROM messages msg
          LEFT JOIN message_meta meta ON meta.message_id = msg.id AND meta.owner_sub = msg.owner_sub
          LEFT JOIN message_activity act ON act.message_id = msg.id AND act.owner_sub = msg.owner_sub
-         WHERE msg.owner_sub = ? AND msg.conversation_id = ?
-         ORDER BY msg.created_at DESC LIMIT ?`,
+         WHERE msg.owner_sub = ? AND msg.conversation_id = ?${again ? ' AND (msg.created_at < ? OR (msg.created_at = ? AND msg.rowid < ?))' : ''}
+         ORDER BY msg.created_at DESC, msg.rowid DESC LIMIT ?`,
       )
-      .bind(owner, conversation.id, MAX_STORED_HISTORY)
+      .bind(owner, conversation.id, ...(again ? [again.created_at, again.created_at, again.place] : []), MAX_STORED_HISTORY)
       .all()
   ).results as Record<string, unknown>[]
   // A reply row is empty while it streams; an orphan can linger after a lost
@@ -498,20 +548,21 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
   // Only the person's own words open files: not a notice, which may quote anyone, and not what stood in the file.
   let opening = ''
   let userMessage: Message
-  // Rows the new answer replaces. They stay in the database until the new reply
-  // is written (or the person stops it), so retrying or editing never makes the
-  // old answer vanish before there is a replacement. Steering messages created
-  // during this run are newer than these ids and are kept.
-  let replacedIds: string[] = []
-  if (rewrite) {
-    const reply = replyId ? all.find((message) => message.id === replyId && message.role === 'assistant') : undefined
-    if (replyId && !reply) return c.json({ error: 'not_found', message: 'That reply is no longer here.' }, 404)
-    const lastUser = [...all].reverse().find((message) => message.role === 'user' && (!reply || message.createdAt < reply.createdAt))
-    const edited = editMessageId ? all.find((message) => message.id === editMessageId && message.role === 'user' && !message.kind) : undefined
-    if (editMessageId && !edited) return c.json({ error: 'not_found', message: 'That message is not here any more.' }, 404)
-    const target = edited ?? lastUser
-    if (!target) return c.json({ error: 'conversation', message: 'Nothing to regenerate.' }, 400)
-    userMessage = edited ? { ...edited, content } : target
+  // What the new answer takes the place of. All of it stays in the database as
+  // it is, the words of an edited question and the summary too, and changes in
+  // one step with the new reply being saved. A try that comes to nothing changes
+  // nothing. What is written during this run is not among it, and is kept.
+  let replacing: Replacing | null = null
+  /** The question with its new words, or as asked further up: it is repeated above a reply that broke off and stands last. */
+  let askedAgain = ''
+  let mayStandLast = true
+  /** Pictures that came with earlier directions of the reply that is answered again. */
+  const shownBefore = new Map<string, InputImage[]>()
+  /** After everything in the chat, also when its times come from a clock that is ahead. */
+  let lastAt = 0
+  if (again) {
+    const target = mapMessage(again)
+    userMessage = editMessageId ? { ...target, content } : target
     if (target.createdAt >= importedAt) opening = userMessage.content
     else {
       const before = new Set(parseMentions(target.content).map((mention) => `${mention.kind}:${mention.ref}`))
@@ -519,23 +570,51 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
       const opens = (mention: Mention) => mention.ref.startsWith('local-') || !before.has(`${mention.kind}:${mention.ref}`)
       opening = parseMentions(userMessage.content).filter(opens).map((mention) => userMessage.content.slice(mention.start, mention.end)).join(' ')
     }
-    if (edited) {
-      statements.push(db.prepare(`UPDATE messages SET content = ?, aside = ? WHERE owner_sub = ? AND id = ?`).bind(content, target.aside ? 1 : 0, owner, target.id))
+    const later = (
+      await db
+        .prepare(`SELECT id, role, created_at FROM messages WHERE owner_sub = ? AND conversation_id = ? AND (created_at > ? OR (created_at = ? AND rowid > ?)) ORDER BY created_at ASC, rowid ASC`)
+        .bind(owner, conversation.id, target.createdAt, target.createdAt, again.place)
+        .all<{ id: string; role: string; created_at: number }>()
+    ).results
+    // An undo changed files, and they stay as they are.
+    const marks = (
+      await db
+        .prepare(`SELECT id FROM conversation_marks WHERE owner_sub = ? AND conversation_id = ? AND kind <> 'undo' AND created_at >= ?`)
+        .bind(owner, conversation.id, target.createdAt)
+        .all<{ id: string }>()
+    ).results
+    replacing = { questionId: target.id, content: editMessageId ? content : null, ids: later.map((row) => row.id), marks: marks.map((row) => row.id), covered: summary.upTo, summary: null }
+    lastAt = Number(later.at(-1)?.created_at ?? target.createdAt)
+    if (editMessageId || later.some((row) => row.role === 'user')) {
+      // A copy of an imported question would count as written here, and open the files it names.
+      if (target.createdAt >= importedAt) askedAgain = userMessage.content
+      else mayStandLast = false
     }
-    const at = historyRows.map((row) => mapMessage(row))
-    replacedIds = at.filter((message) => message.createdAt > target.createdAt).map((message) => message.id)
-    // Keep the conversation up to and including the prompt. The prompt itself
-    // is the edited copy, and an aside is present for this answer only.
-    const kept = history.filter((message) => message.createdAt < target.createdAt)
-    history.length = 0
-    history.push(...kept.filter((message) => !asides.has(message.id)))
     history.push(userMessage)
     // If the summary already swallowed the prompt being answered again, its
-    // coverage no longer matches the remaining messages: build it afresh.
+    // coverage no longer matches the remaining messages: build it afresh. What
+    // was cleared before the prompt stays out.
     if (summary.upTo >= target.createdAt) {
+      const cleared = await db
+        .prepare(`SELECT MAX(created_at) AS at FROM conversation_marks WHERE owner_sub = ? AND conversation_id = ? AND kind = 'clear' AND created_at < ?`)
+        .bind(owner, conversation.id, target.createdAt)
+        .first<{ at: number | null }>()
       summary.text = ''
-      summary.upTo = 0
-      statements.push(db.prepare(`UPDATE conversations SET summary = '', summary_up_to = 0 WHERE owner_sub = ? AND id = ?`).bind(owner, conversation.id))
+      summary.upTo = Number(cleared?.at ?? 0)
+      replacing.summary = summary
+    }
+    // The pictures that came with a direction are kept beside it. The model
+    // sees again those of the reply that is answered anew.
+    if (modelInfo?.images !== false) {
+      const directions = await db
+        .prepare(`SELECT message_id, images FROM turn_steering WHERE owner_sub = ? AND conversation_id = ? AND images <> '[]' AND (message_id = ? OR reply_id IN (SELECT value FROM json_each(?)))`)
+        .bind(owner, conversation.id, target.id, JSON.stringify(replacing.ids))
+        .all<{ message_id: string; images: string }>()
+      for (const row of directions.results) {
+        const sent = imagesOf(row.images)
+        if (row.message_id === target.id) images.push(...sent)
+        else shownBefore.set(row.message_id, sent)
+      }
     }
   } else if (noticeRow) {
     // The row is saved already, and the history above ends with it.
@@ -554,13 +633,13 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
   }
   // The reply's row exists from the start (empty), so the app knows its id
   // before the first token. It counts toward today's limit while streaming.
-  const replyAt = Math.max(t, userMessage.createdAt) + 1
+  const replyAt = Math.max(t, userMessage.createdAt, lastAt) + 1
   statements.push(
     db
       .prepare(`INSERT INTO messages (id, owner_sub, conversation_id, role, content, model, created_at, aside, scheduled) VALUES (?, ?, ?, 'assistant', '', ?, ?, ?, ?)`)
       .bind(assistantMessageId, owner, conversation.id, model, replyAt, aside ? 1 : 0, scheduledReply ? 1 : 0),
     countReply(db, owner, assistantMessageId, t, scheduledReply),
-    openDraft(db, owner, { id: assistantMessageId, conversationId: conversation.id, replaces: rewrite }),
+    openDraft(db, owner, { id: assistantMessageId, conversationId: conversation.id, replaces: rewrite, asked: askedAgain }),
   )
   await db.batch(statements)
   if (entry.overtaken) {
@@ -765,12 +844,15 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
     })
     if (!text) break
     // Not over a /clear or /cut made meanwhile: that holds for the next reply.
-    await db
-      .prepare(`UPDATE conversations SET summary = ?, summary_up_to = ? WHERE owner_sub = ? AND id = ? AND summary_up_to = ?`)
-      .bind(text, covered.createdAt, owner, conversation.id, summary.upTo)
-      .run()
+    // One made while an answer is written again waits for that answer.
+    if (!replacing)
+      await db
+        .prepare(`UPDATE conversations SET summary = ?, summary_up_to = ? WHERE owner_sub = ? AND id = ? AND summary_up_to = ?`)
+        .bind(text, covered.createdAt, owner, conversation.id, summary.upTo)
+        .run()
     summary.text = text
     summary.upTo = covered.createdAt
+    if (replacing) replacing.summary = summary
   }
   const recent = history.filter((message) => message.createdAt > summary.upTo)
   const summaryNote = noteOf(summary.text)
@@ -781,13 +863,14 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
     const lastReply = await db
       .prepare(
         `SELECT id, content, interrupted, created_at FROM messages
-         WHERE owner_sub = ? AND conversation_id = ? AND role = 'assistant'
-         ORDER BY created_at DESC LIMIT 1`,
+         WHERE owner_sub = ? AND conversation_id = ? AND role = 'assistant' AND id <> ?
+         ORDER BY created_at DESC, rowid DESC LIMIT 1`,
       )
-      .bind(owner, conversation.id)
+      .bind(owner, conversation.id, assistantMessageId)
       .first<{ id: string; content: string; interrupted: number; created_at: number }>()
     // An imported one is in the messages below, and does not get the weight of a system message.
-    if (lastReply && Number(lastReply.interrupted) === 1 && Number(lastReply.created_at) >= importedAt) {
+    // One that was cleared from the context stays out of it.
+    if (lastReply && Number(lastReply.interrupted) === 1 && Number(lastReply.created_at) > summary.upTo && Number(lastReply.created_at) >= importedAt) {
       const activity = await db
         .prepare(`SELECT steps FROM message_activity WHERE owner_sub = ? AND message_id = ?`)
         .bind(owner, lastReply.id)
@@ -832,9 +915,12 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
   const traceStart = Math.max(0, recent.length - CONTEXT_TRACE_MESSAGES)
   const undone = await undoNotes(db, owner, conversation.id, recent)
   const recentMessages: ChatMessage[] = recent
-    .map((message, index) => ({ message, content: [undone.get(message.id), index >= traceStart ? messageForModel(message) : message.content].filter(Boolean).join('\n\n') }))
+    .map((message, index) => ({ message, content: [undone.get(message.id), messageForModel(message, index >= traceStart)].filter(Boolean).join('\n\n') }))
     .filter(({ message, content }) => content.trim().length > 0 || message.role === 'user')
-    .map(({ message, content }) => ({ role: message.role, content }))
+    .map(({ message, content }) => {
+      const before = shownBefore.get(message.id)
+      return { role: message.role, content: before?.length ? [{ type: 'text' as const, text: content }, ...imageParts(before)] : content }
+    })
   const pictures = [...images, ...mentioned.images]
   if (pictures.length || mentioned.note) {
     // The pictures and the note belong to the question just asked, which is the
@@ -977,42 +1063,59 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
       const activity = activityNow()
       return { text, steps: activity, durationMs: Date.now() - startedAt, model, usage: totalUsage, cost: costNow(), work: workOf(activity) }
     })
-    const save = async (interrupted: boolean) => {
-      endThought()
-      const activity = activityNow()
-      // The reply is placed where it finished, so directions sent while it ran
-      // stay before it when the conversation is read back.
-      const at = Date.now()
-      await db.prepare(`UPDATE messages SET content = ?, interrupted = ?, created_at = ? WHERE owner_sub = ? AND id = ?`).bind(text, interrupted ? 1 : 0, at, owner, assistantMessageId).run()
-      await saveActivity(db, owner, assistantMessageId, activity, at - startedAt)
-      await saveUsage(db, owner, assistantMessageId, model, totalUsage, costNow(), workOf(activity))
-      return at
-    }
-    const discard = async () => {
-      await db.prepare(`DELETE FROM messages WHERE owner_sub = ? AND id = ?`).bind(owner, assistantMessageId).run()
-      // Refused, or stopped before anything was asked.
-      if (!totalUsage.prompt && !totalUsage.completion && !unknown) await uncountReply(db, owner, assistantMessageId).run()
-      await saveSideUsage(db, owner, { id: assistantMessageId, conversationId: conversation.id, kind: 'discarded', ...(gone ? { title: STOPPED } : {}), model, effort }, totalUsage, costNow(), requests.length + unknown, unknown)
-    }
-    /** Removes the branch the new answer replaces, once the answer exists. */
-    const dropReplaced = async () => {
-      if (!replacedIds.length) return
-      const ids = replacedIds
-      const marks = ids.map(() => '?').join(', ')
-      await db.batch([
+    /** When the newest direction it took was sent: the reply stands after it. */
+    let directedAt = 0
+    /** Whether text it wrote stands in the chat already, before a direction. */
+    let partSaved = false
+    /** Puts the new answer in the place of the old branch. Goes in one batch with the row of the reply. */
+    const replacement = (): D1PreparedStatement[] => {
+      if (!replacing) return []
+      const { questionId, content, summary, covered } = replacing
+      // One value for all: D1 takes at most 100 of them.
+      const [ids, marks] = [JSON.stringify(replacing.ids), JSON.stringify(replacing.marks)]
+      const those = `IN (SELECT value FROM json_each(?))`
+      return [
+        ...(content === null ? [] : [db.prepare(`UPDATE messages SET content = ? WHERE owner_sub = ? AND id = ?`).bind(content, owner, questionId)]),
+        // Unless the person cleared or compacted the chat meanwhile.
+        ...(summary ? [db.prepare(`UPDATE conversations SET summary = ?, summary_up_to = ? WHERE owner_sub = ? AND id = ? AND summary_up_to = ?`).bind(summary.text, summary.upTo, owner, conversation.id, covered)] : []),
         // What they spent stays spent, dated by the rows that go now.
         db
           .prepare(
             `UPDATE message_usage SET conversation_id = ?, spent_at = COALESCE((SELECT m.created_at FROM messages m WHERE m.id = message_usage.message_id), 0)
-             WHERE owner_sub = ? AND message_id IN (${marks})`,
+             WHERE owner_sub = ? AND message_id ${those}`,
           )
-          .bind(conversation.id, owner, ...ids),
-        db.prepare(`DELETE FROM message_meta WHERE owner_sub = ? AND message_id IN (${marks})`).bind(owner, ...ids),
-        db.prepare(`DELETE FROM message_activity WHERE owner_sub = ? AND message_id IN (${marks})`).bind(owner, ...ids),
-        db.prepare(`DELETE FROM messages WHERE owner_sub = ? AND id IN (${marks})`).bind(owner, ...ids),
-      ])
-      replacedIds = []
+          .bind(conversation.id, owner, ids),
+        // The directions that stay belong to the new answer.
+        db.prepare(`DELETE FROM turn_steering WHERE owner_sub = ? AND message_id ${those}`).bind(owner, ids),
+        db.prepare(`UPDATE turn_steering SET reply_id = ? WHERE owner_sub = ? AND (message_id = ? OR reply_id ${those})`).bind(assistantMessageId, owner, questionId, ids),
+        db.prepare(`DELETE FROM conversation_marks WHERE owner_sub = ? AND id ${those}`).bind(owner, marks),
+        db.prepare(`DELETE FROM message_meta WHERE owner_sub = ? AND message_id ${those}`).bind(owner, ids),
+        db.prepare(`DELETE FROM message_activity WHERE owner_sub = ? AND message_id ${those}`).bind(owner, ids),
+        db.prepare(`DELETE FROM messages WHERE owner_sub = ? AND id ${those}`).bind(owner, ids),
+      ]
     }
+    /** `along`: what else changes in the moment the reply is there. */
+    const save = async (interrupted: boolean, along = replacement()) => {
+      endThought()
+      const activity = activityNow()
+      // The reply is placed where it finished, so directions sent while it ran
+      // stay before it when the conversation is read back.
+      const at = Math.max(Date.now(), replyAt, directedAt + 1)
+      const ms = Date.now() - startedAt
+      await db.batch([...along, db.prepare(`UPDATE messages SET content = ?, interrupted = ?, created_at = ? WHERE owner_sub = ? AND id = ?`).bind(text, interrupted ? 1 : 0, at, owner, assistantMessageId)])
+      replacing = null
+      await saveActivity(db, owner, assistantMessageId, activity, ms)
+      await saveUsage(db, owner, assistantMessageId, model, totalUsage, costNow(), workOf(activity))
+      return at
+    }
+    const discard = async (along: D1PreparedStatement[] = []) => {
+      // Refused, or stopped before anything was asked. Text that stands in the chat was generated.
+      const nothing = !totalUsage.prompt && !totalUsage.completion && !unknown && !partSaved
+      await db.batch([...along, db.prepare(`DELETE FROM messages WHERE owner_sub = ? AND id = ?`).bind(owner, assistantMessageId), ...(nothing ? [uncountReply(db, owner, assistantMessageId)] : [])])
+      await saveSideUsage(db, owner, { id: assistantMessageId, conversationId: conversation.id, kind: 'discarded', ...(gone ? { title: STOPPED } : {}), model, effort }, totalUsage, costNow(), requests.length + unknown, unknown)
+    }
+    /** Whether what there is of the reply is worth keeping. In the place of an older answer it has to be more than thoughts. */
+    const worthKeeping = () => (replacing?.ids.length ? gaveAnswer(text, tools.size) : keepStoppedReply(text, steps, tools.size))
     /** Tells the person on their desktop, when they are not looking at this chat. */
     const announce = (kind: PersonNotice['kind'], detail: string) =>
       c.executionCtx.waitUntil(notifyPerson(c.env, { kind, conversationId: conversation.id, ...noticeFor(kind, conversation.title, detail) }))
@@ -1164,14 +1267,10 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
       let timer: ReturnType<typeof setTimeout> | undefined
       await Promise.race([asking, new Promise((resolve) => (timer = setTimeout(resolve, LAST_WORDS)))])
       clearTimeout(timer)
-      if (keepStoppedReply(text, steps, tools.size)) {
-        await save(true)
-        // A stopped retry keeps its partial answer in place of the old one;
-        // an empty one leaves the old answer untouched.
-        await dropReplaced()
-      } else {
-        await discard()
-      }
+      // A stopped retry keeps its partial answer in place of the old one;
+      // an empty one leaves the old answer untouched.
+      if (worthKeeping()) await save(true)
+      else await discard(partSaved ? replacement() : [])
     }
     // A stop comes from another request, which may only leave a flag: the
     // runtime does not let it touch this one's work.
@@ -1310,9 +1409,9 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
     /**
      * Takes the directions the person sent into this reply while it runs. The
      * message rows already exist; here they join the model's conversation and
-     * the app is told the model has seen them.
+     * the app is told the model has seen them. `first` runs before the first of them joins.
      */
-    const pendingSteering = async (): Promise<{ added: boolean; gone: boolean }> => {
+    const pendingSteering = async (first?: (direction: Message) => Promise<boolean>): Promise<{ added: boolean; gone: boolean }> => {
       const rows = (
         await db
           .prepare(
@@ -1332,14 +1431,10 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
         if (!(await claimSteer(db, owner, row.steering_id))) continue
         // Saved before this reply read the chat, so the model already has it.
         if (history.some((message) => message.id === row.message_id)) continue
-        let images: InputImage[] = []
-        try {
-          const parsed = JSON.parse(row.images) as unknown
-          if (Array.isArray(parsed)) images = parsed.filter(isInputImage)
-        } catch {
-          /* the text still steers */
-        }
+        const images = imagesOf(row.images)
         const message = mapMessage({ ...row, id: row.message_id, conversation_id: conversation.id, role: 'user', model: null, interrupted: 0 })
+        directedAt = Math.max(directedAt, message.createdAt)
+        if (first && !added && !(await first(message))) return { added, gone: true }
         // "/name" sent into a running reply starts that skill as well.
         if (!message.kind) skills.asked?.push(...askedSkills(skills.skills, row.content))
         const steered = await expandMentions(c.env, db, owner, {
@@ -1368,6 +1463,29 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
         if (!(await send({ type: 'steer', message }))) return { added, gone: true }
       }
       return { added, gone: false }
+    }
+    /**
+     * A direction came while text was being written. The person has read that
+     * text, so it stays as a part of its own, before the direction, and the
+     * model has it in front of it too.
+     */
+    const keepPart = async (direction: Message): Promise<boolean> => {
+      if (!roundText) return true
+      const part: Message | null = roundText.trim()
+        ? { id: id(), conversationId: conversation.id, role: 'assistant', content: roundText, model, interrupted: true, unfinished: true, ...(aside ? { aside: true } : {}), createdAt: direction.createdAt - 1 }
+        : null
+      if (part) {
+        await db
+          .prepare(`INSERT INTO messages (id, owner_sub, conversation_id, role, content, model, interrupted, created_at, aside, meta) VALUES (?, ?, ?, 'assistant', ?, ?, 1, ?, ?, ?)`)
+          .bind(part.id, owner, conversation.id, part.content, model, part.createdAt, aside ? 1 : 0, UNFINISHED_PART)
+          .run()
+        partSaved = true
+        messages.push({ role: 'assistant', content: messageForModel(part) })
+      }
+      text = text.slice(0, text.length - roundText.length)
+      const withdrawn = roundText
+      roundText = ''
+      return send({ type: 'withdraw', text: withdrawn, ...(part ? { kept: part, before: direction.id } : {}) })
     }
     /** Whether the person sent a direction this reply has not taken yet. */
     const steeringWaiting = () =>
@@ -1470,7 +1588,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
     }
 
     try {
-      if (!(await send({ type: 'start', conversation, userMessage, assistantMessageId, startedAt, approvals, ...(chosenLater ? { chosenLater } : {}), ...(replacedIds.length ? { replacedIds } : {}) }))) return await abandon()
+      if (!(await send({ type: 'start', conversation, userMessage, assistantMessageId, startedAt, approvals, ...(chosenLater ? { chosenLater } : {}), ...(replacing?.ids.length ? { replacedIds: replacing.ids } : {}), ...(editMessageId ? { edited: true as const } : {}) }))) return await abandon()
       // /think: the first pass is a draft the person never sees. It is saved,
       // then the reply is written again with the draft in front of the model so
       // it can check, correct and only then answer.
@@ -1525,21 +1643,12 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
         const calls = await round()
         if (gone) return
         if (!calls.length) {
-          // A direction that arrived while the model was answering means its
-          // text was a draft of the old direction: park it in the timeline and
-          // let the model answer again with the instruction in front of it.
+          // A direction that arrived while the model was answering: the model
+          // answers again with it in front of it.
           unusable([])
-          const late = await pendingSteering()
+          const late = await pendingSteering(keepPart)
           if (late.gone) return await abandon()
           if (!late.added) break
-          if (roundText) {
-            // The direction arrived before this round finished: the text was a
-            // draft of the old answer, not commentary. Withdraw it from the
-            // chat instead of keeping it in the activity timeline.
-            text = text.slice(0, text.length - roundText.length)
-            if (!(await send({ type: 'withdraw', text: roundText }))) return await abandon()
-            roundText = ''
-          }
           continue
         }
         if (roundText) {
@@ -1812,7 +1921,6 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
           if (gone) {
             await stopping
             await save(true)
-            await dropReplaced()
             return
           }
           if (!(await send({ type: 'tool', tool: finished }))) return await abandon()
@@ -1839,14 +1947,15 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
       if (gone) return
       // Woken by a notice, the agent may have nothing to say; a person who
       // asked must not be left with no answer and no reason.
-      if (!internal && !keepStoppedReply(text, steps, tools.size)) throw new AiError('unavailable', 'The model sent an empty answer. Try again.', 502)
-      const finishedAt = await save(false)
+      if (!internal && !worthKeeping()) throw new AiError('unavailable', 'The model sent an empty answer. Try again.', 502)
+      // One that ended without a word is marked like a stopped one: an empty row
+      // without the mark is a reply that never came, and is not shown. Of one
+      // that a notice woke for nothing there is nothing to show.
+      const wordless = !text.trim() && !(noticeRow && !tools.size)
+      const finishedAt = await save(wordless)
       // It may have been named, or renamed by the person, while the reply was written.
       const named = await db.prepare(`SELECT title FROM conversations WHERE owner_sub = ? AND id = ?`).bind(owner, conversation.id).first<{ title: string }>()
       if (named) conversation.title = named.title
-      // The old branch is replaced only now, after the new answer is safely
-      // stored. Until this point the previous answer stayed in the chat.
-      await dropReplaced()
       const cost = costNow()
       const message: Message = {
         id: assistantMessageId,
@@ -1854,7 +1963,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
         role: 'assistant',
         content: text,
         model,
-        interrupted: false,
+        interrupted: wordless,
         ...(aside ? { aside: true } : {}),
         createdAt: finishedAt,
         ...(steps.length ? { activity: steps, durationMs: Date.now() - startedAt } : {}),
@@ -1871,22 +1980,28 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
         await send({ type: 'withdraw', text: roundText })
       }
       if (!(error instanceof AiError)) console.error(error)
-      // A failed retry must not take the previous answer with it: drop the new
-      // failed row and leave the old branch exactly as it was.
-      // One that ended at a limit is work that was paid for, and takes its place.
-      const replaces = replacedIds.length > 0
-      const kept = replaces ? endedShort(failure, text) || failure.code === 'unusable_calls' : keepStoppedReply(text, steps, tools.size)
-      if (kept) {
-        await save(true)
-        await dropReplaced()
-      } else await discard()
+      // A failed retry must not take the previous answer with it: the old branch
+      // stays exactly as it was. One that ended at a limit is work that was paid
+      // for, and takes its place. One that broke off after the person saw some
+      // of it stands after the old branch, below its question.
+      const [replaces, older] = [replacing !== null, (replacing?.ids.length ?? 0) > 0]
+      const kept = older ? endedShort(failure, text) || failure.code === 'unusable_calls' : worthKeeping() || (replaces && partSaved)
+      const below = older && !kept && mayStandLast && (gaveAnswer(text, tools.size) || partSaved)
+      let question: Message | null = null
+      if (below) {
+        if (askedAgain) question = { id: id(), conversationId: conversation.id, role: 'user', content: askedAgain, model: null, interrupted: false, ...(aside ? { aside: true } : {}), createdAt: replyAt - 1 }
+        const along = question ? [askAgain(db, owner, assistantMessageId, question.id, askedAgain)] : []
+        if (gaveAnswer(text, tools.size)) await save(true, along)
+        else await discard(along)
+      } else if (kept && worthKeeping()) await save(true)
+      else await discard(kept ? replacement() : [])
       told = toldAgent(failure, text)
       if (aside) failure = cutAside(failure)
       failed = failure.message
       short = failure.code === 'cut_off' && Boolean(text.trim())
       unusableEnd = failure.code === 'unusable_calls'
       limited = isLimit(failure.code)
-      await send({ type: 'error', code: failure.code, message: failure.message, ...(kept && replaces ? { kept: true as const } : {}) })
+      await send({ type: 'error', code: failure.code, message: failure.message, ...(kept && replaces ? { kept: true as const } : {}), ...(below ? { below: true as const } : {}), ...(question ? { question } : {}) })
     } finally {
       clearInterval(watch)
       try {

@@ -187,7 +187,7 @@ test('a copy made during a reply has neither its row nor a count of it, but the 
   )
   expect(direction).toMatchObject({ reply: 'assistant', words: 'look' })
   const file = readChatFile(await new Response((await exportChat(app.env, app.db, 'me', done.id))!.file).text())
-  expect(file.messages.find((item) => item.content === 'look')).toMatchObject({ joined: file.messages.find((item) => item.role === 'assistant')!.id, pictures: [{ dataUrl: PIXEL }] })
+  expect(file.messages.find((item) => item.content === 'look')).toMatchObject({ joined: file.messages.findLast((item) => item.role === 'assistant')!.id, pictures: [{ dataUrl: PIXEL }] })
 })
 
 test('a copy of an empty chat keeps its marks', async () => {

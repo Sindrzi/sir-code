@@ -249,6 +249,8 @@ export interface Message {
   model: string | null
   /** True when generation stopped before the model finished. */
   interrupted: boolean
+  /** The part of a reply that was on screen when a direction changed its course: the reply goes on after the direction. */
+  unfinished?: true
   /** The name the app gave it, see clientIds.ts. */
   clientId?: string
   /** An aside (/btw): shown in the chat but never sent with later replies. */
@@ -554,15 +556,16 @@ export type NewName = { conversationId: string; was?: string; title: string }
 /** Server-sent events on POST /api/chat. */
 export type ChatEvent =
   /** `replacedIds` are the saved rows this answer takes the place of. */
-  | { type: 'start'; conversation: Conversation; userMessage: Message; assistantMessageId: string; startedAt?: number; replacedIds?: string[]; approvals?: ApprovalMode; /** The person chose another model or effort since: the chat keeps that, not this reply's. */ chosenLater?: boolean }
+  | { type: 'start'; conversation: Conversation; userMessage: Message; assistantMessageId: string; startedAt?: number; replacedIds?: string[]; /** `userMessage` is a saved question with new words, which are saved with the answer. */ edited?: true; approvals?: ApprovalMode; /** The person chose another model or effort since: the chat keeps that, not this reply's. */ chosenLater?: boolean }
   | { type: 'delta'; text: string }
   /** The model's reasoning, as it thinks. `part` says which thought it belongs to. */
   | { type: 'reasoning'; text: string; part?: number }
   /** Text that turned out to be commentary, not the answer: `at` is where it
    *  belongs in the timeline. */
   | { type: 'note'; text: string; at?: number; notice?: true }
-  /** Text already streamed was withdrawn: a steer replaced that draft. */
-  | { type: 'withdraw'; text: string }
+  /** Text already streamed is taken out of the answer: the model declined after it, or a
+   *  direction came. Then it stays in the chat as `kept`, before the message `before`. */
+  | { type: 'withdraw'; text: string; kept?: Message; before?: string }
   /** A dangerous tool is waiting for the person's OK before it runs. */
   | { type: 'approval'; approval: ApprovalRequest }
   /** The reply works in another mode from here on. */
@@ -585,5 +588,6 @@ export type ChatEvent =
   | { type: 'chats_changed'; changed: ChatsChanged }
   /** `conversation` has the chat's name as it is now; the rest of it is as it was before the reply. */
   | { type: 'done'; message: Message; usage: Me['usage']; conversation?: Conversation }
-  /** `kept`: what there is of the reply took the place of the one it was to replace. */
-  | { type: 'error'; code: string; message: string; kept?: true }
+  /** `kept`: what there is of the reply took the place of the one it was to replace. `below`: it
+   *  stands at the end of the chat instead, after `question` when that is repeated there. */
+  | { type: 'error'; code: string; message: string; kept?: true; below?: true; question?: Message }
