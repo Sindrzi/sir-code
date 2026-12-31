@@ -1,7 +1,7 @@
 // Whole chats as files, from the app's side: what a file is called, handing it
 // over, and looking at files before they are imported.
 
-import { CHAT_FILE_ENDING, ChatFileError, MAX_CHAT_FILE, readChatFile, STARTS_AS_CHAT, TOO_LARGE } from '../../shared/chatFile'
+import { CHAT_FILE_ENDING, ChatFileError, MAX_CHAT_FILE, readChatFile, STARTS_AS_CHAT, tooLargeFile } from '../../shared/chatFile'
 import type { Conversation } from '../../shared/types'
 import { MAX_UPLOAD } from '../remote/connection'
 import { api, readError } from './api'
@@ -115,7 +115,7 @@ export const isKnown = async (id: string) => (await api<{ here: boolean }>(`/con
 
 /** Reads a file only to say what is in it; nothing of it is kept. */
 export async function lookAt(file: File, known: (id: string) => Promise<boolean> = isKnown): Promise<Look> {
-  if (file.size > MAX_CHAT_FILE) return { problem: TOO_LARGE }
+  if (file.size > MAX_CHAT_FILE) return { problem: tooLargeFile() }
   if (isPhone() && file.size > MAX_UPLOAD) return { problem: 'This file is over 25 MB, the most a phone can send. Import it on your computer.' }
   let text: string
   try {

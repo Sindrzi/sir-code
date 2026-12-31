@@ -2,8 +2,8 @@
 // database (shared/chatFile.ts has the format). What comes in is content by
 // others: it gets new ids, no folder, no project and no permission.
 
-import { ChatFileError, MAX_CHAT_FILE, MAX_CHAT_ROWS, noticeOf, pictureData, speedOf, stepOf, toolOf, withoutFileKey, writeChatFile } from '../shared/chatFile'
-import type { ChatFile, ChatFileAttachment, ChatFileHelper, ChatFileMessage, ChatFilePicture, ChatFileSpent, ChatFileTool, ChatFileUsage } from '../shared/chatFile'
+import { ChatFileError, chatOf, helperOf, markOf, MAX_CHAT_FILE, MAX_CHAT_ROWS, MAX_CLOUD_CHAT_FILE, MAX_HELPERS, messageOf, pictureData, strictTimes, TOO_MANY_IN_CHAT, tooLargeChat, writeChatFile } from '../shared/chatFile'
+import type { ChatFile, ChatFileHelper, ChatFileMessage, ChatFilePicture, ChatFileTool, ChatFileUsage } from '../shared/chatFile'
 import type { CheckpointList } from '../shared/checkpoints'
 import { DEFAULT_MODEL, MODELS } from '../shared/config'
 import { cleanLabel, replaceMentions } from '../shared/mentions'
@@ -23,14 +23,14 @@ type Row = Record<string, unknown>
 const num = (value: unknown) => Number(value ?? 0) || 0
 const str = (value: unknown) => (typeof value === 'string' ? value : '')
 
+/** Characters read or written at once. The database takes them as one text beside those here. */
+const BATCH = 4_000_000
+
 // ---------------------------------------------------------------------------
 // Out
 
-/** Every text in it, also inside a tool's input. */
-const clean = <T>(value: T): T => {
-  const text = JSON.stringify(value)
-  return text?.includes('/preview/') ? (JSON.parse(withoutFileKey(text)) as T) : value
-}
+/** The most a chat file can be here. Only the cloud brings a SERVICE of its own (env.ts). */
+export const mostChatFile = (env: Pick<Env, 'SERVICE'>) => (env.SERVICE ? MAX_CLOUD_CHAT_FILE : MAX_CHAT_FILE)
 
 const KEPT = 'kept:'
 /** Finds the pictures of a chat, and keeps count of those it could not get or that no longer fit. */
@@ -85,48 +85,52 @@ type Pictures = ReturnType<typeof pictureSource>
 const isPicture = (name: string) => /\.(?:png|jpe?g|gif|webp)$/i.test(name)
 const PICTURES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
 
-async function toolToFile(tool: ToolCall, pictures: Pictures): Promise<ChatFileTool[]> {
-  const [call] = toolOf(clean({ ...tool, attachments: undefined }))
-  if (!call) return []
-  const attachments: ChatFileAttachment[] = []
-  for (const item of Array.isArray(tool.attachments) ? tool.attachments : []) {
-    if (!item || typeof item !== 'object') continue
-    const { name, kind, bytes, mediaType, caption } = item
-    const dataUrl = PICTURES.has(mediaType) ? await pictures.attached(item) : null
-    attachments.push({ name, kind, bytes, mediaType, ...(caption ? { caption } : {}), ...(dataUrl ? { dataUrl } : {}) })
-  }
-  return [attachments.length ? { ...call, attachments } : call]
+/** A tool call with its pictures in it. What else a file does not take, messageOf leaves out. */
+async function withPictures(tool: ToolCall, pictures: Pictures): Promise<unknown> {
+  if (!Array.isArray(tool?.attachments)) return tool
+  const attachments = []
+  for (const item of tool.attachments) attachments.push(item && PICTURES.has(item.mediaType) ? { ...item, dataUrl: await pictures.attached(item) } : item)
+  return { ...tool, attachments }
 }
 
-/** A text of the person, with its attachments named `local-1`, `local-2`… instead of by their place on this computer. */
-async function attachmentsToFile(content: string, steered: { name: string; dataUrl?: string; picture?: string }[], pictures: Pictures): Promise<{ content: string; pictures: ChatFilePicture[] }> {
+const named = (label: string, ref: string) => `@[${cleanLabel(label).replace(/[\\[\]]/g, '\\$&')}](attachment:${ref})`
+
+/** A text of the person, with its attachments named `local-1`, `local-2`… instead of by their place on this computer. One that nothing names stands beside a direction, and under any other text. */
+async function attachmentsToFile(content: string, steered: { name: string; dataUrl?: string; picture?: string }[], pictures: Pictures, joins: boolean): Promise<{ content: string; pictures: ChatFilePicture[] }> {
   const refs = new Map<string, { ref: string; label: string; name: string }>()
   const text = replaceMentions(content, (mention, token) => {
     if (mention.kind !== 'attachment') return token
-    const named = refs.get(mention.ref) ?? { ref: mention.ref, label: mention.label, name: `local-${refs.size + 1}` }
-    refs.set(mention.ref, named)
-    return `${token.slice(0, token.lastIndexOf('](attachment:'))}](attachment:${named.name})`
+    const known = refs.get(mention.ref) ?? { ref: mention.ref, label: mention.label, name: `local-${refs.size + 1}` }
+    refs.set(mention.ref, known)
+    return named(mention.label, known.name)
   })
   const found: ChatFilePicture[] = []
   for (const { ref, label, name } of refs.values()) {
     if (ref.startsWith(KEPT_REF)) {
       const dataUrl = await pictures.kept(ref.slice(KEPT_REF.length))
-      if (dataUrl) found.push({ ref: name, name: label, dataUrl })
+      if (dataUrl) found.push({ ref: name, name: cleanLabel(label), dataUrl })
+    } else if (ref.startsWith(GONE_REF)) {
+      // Its file did not come with the import. A picture of the same name beside the text is another one.
+      continue
     } else if (ref.startsWith('local-')) {
       const at = steered.findIndex((picture) => picture.name === label)
       const [picture] = at < 0 ? [] : steered.splice(at, 1)
       const dataUrl = picture?.dataUrl ? pictures.give(picture.dataUrl) : null
-      if (dataUrl) found.push({ ref: name, name: label, dataUrl })
+      if (dataUrl) found.push({ ref: name, name: cleanLabel(label), dataUrl })
     } else if (isPicture(label)) {
       const dataUrl = await pictures.mentioned(ref, label)
-      if (dataUrl) found.push({ ref: name, name: label, dataUrl })
+      if (dataUrl) found.push({ ref: name, name: cleanLabel(label), dataUrl })
     }
   }
+  const under: string[] = []
   for (const picture of steered) {
     const dataUrl = picture.picture ? await pictures.kept(picture.picture) : pictures.give(picture.dataUrl ?? null)
-    if (dataUrl) found.push({ ref: '', name: picture.name, dataUrl })
+    if (!dataUrl) continue
+    const ref = joins ? '' : `local-${refs.size + under.length + 1}`
+    found.push({ ref, name: joins ? picture.name : cleanLabel(picture.name), dataUrl })
+    if (ref) under.push(named(picture.name, ref))
   }
-  return { content: text, pictures: found }
+  return { content: [text, under.join(' ')].filter(Boolean).join('\n\n'), pictures: found }
 }
 
 const usageColumns = (row: Row) => ({
@@ -158,32 +162,53 @@ const parsed = (value: unknown): unknown => {
   }
 }
 
-/** The bytes a text takes, counted in pieces: a Blob holds at most 128 MB in the Worker, and one buffer would double a large file. */
-export function utf8Size(text: string, piece = 4_000_000): number {
+/** Keeps a text as the bytes it is sent in, which take the least memory, and says as soon as they are too many. */
+function byteStore(most: number) {
   const encoder = new TextEncoder()
+  const parts: Uint8Array[] = []
+  let waiting: string[] = []
+  let length = 0
   let size = 0
-  for (let at = 0; at < text.length; ) {
-    let end = Math.min(text.length, at + piece)
-    // The two halves of one character stay together.
-    if (end < text.length && (text.charCodeAt(end) & 0xfc00) === 0xdc00) end++
-    size += encoder.encode(text.slice(at, end)).length
-    at = end
+  const pack = () => {
+    const part = encoder.encode(waiting.join(''))
+    waiting = []
+    length = 0
+    size += part.byteLength
+    if (size > most) throw new ChatFileError(tooLargeChat(most))
+    parts.push(part)
   }
-  return size
+  return {
+    add(text: string) {
+      waiting.push(text)
+      length += text.length
+      if (length > 1_000_000) pack()
+    },
+    /** All of it, let go piece by piece. */
+    stream(): ReadableStream<Uint8Array> {
+      pack()
+      parts.reverse()
+      return new ReadableStream({
+        pull(controller) {
+          const part = parts.pop()
+          if (part) controller.enqueue(part)
+          else controller.close()
+        },
+      })
+    },
+  }
 }
 
-export const TOO_LARGE_CHAT = 'This chat is over 200 MB, too large for a file. Export it as Markdown instead.'
-
-/** The whole chat as the text of a file. Null when the person has no such chat. */
-export async function exportChat(env: Env, db: D1Database, owner: string, conversationId: string): Promise<{ title: string; text: string; missingPictures: number } | null> {
+/** The whole chat as a file. Null when the person has no such chat. */
+export async function exportChat(env: Env, db: D1Database, owner: string, conversationId: string, most = mostChatFile(env)): Promise<{ file: ReadableStream<Uint8Array>; missingPictures: number } | null> {
   const chat = await db.prepare(`SELECT * FROM conversations WHERE owner_sub = ? AND id = ?`).bind(owner, conversationId).first<Row>()
   if (!chat) return null
   const those = [owner, conversationId] as const
-  const [sizes, marks, steered, spent, helpers, changes] = await Promise.all([
+  const [sizes, marks, steered, spent, helpers, told, changes] = await Promise.all([
     // A reply that is being written is an empty row, and is left out.
     db
       .prepare(
-        `SELECT msg.rowid AS n, LENGTH(msg.content) + COALESCE(LENGTH(act.steps), LENGTH(meta.tools) + LENGTH(meta.reasoning), 0) AS size
+        `SELECT msg.rowid AS n, msg.id, msg.created_at AS at,
+                LENGTH(CAST(msg.content AS BLOB)) + COALESCE(LENGTH(CAST(act.steps AS BLOB)), LENGTH(CAST(meta.tools AS BLOB)) + LENGTH(CAST(meta.reasoning AS BLOB)), 0) AS size
          FROM messages msg
          LEFT JOIN message_meta meta ON meta.message_id = msg.id AND meta.owner_sub = msg.owner_sub
          LEFT JOIN message_activity act ON act.message_id = msg.id AND act.owner_sub = msg.owner_sub
@@ -191,23 +216,30 @@ export async function exportChat(env: Env, db: D1Database, owner: string, conver
          ORDER BY msg.created_at ASC, msg.rowid ASC`,
       )
       .bind(...those)
-      .all<{ n: number; size: number }>(),
+      .all<{ n: number; id: string; at: number; size: number }>(),
     db.prepare(`SELECT kind, text, created_at FROM conversation_marks WHERE owner_sub = ? AND conversation_id = ? ORDER BY created_at ASC, rowid ASC`).bind(...those).all<Row>(),
     db.prepare(`SELECT reply_id, message_id, images FROM turn_steering WHERE owner_sub = ? AND conversation_id = ? AND kind = ''`).bind(...those).all<Row>(),
     db.prepare(`SELECT * FROM side_usage WHERE owner_sub = ? AND conversation_id = ? ORDER BY created_at ASC, rowid ASC`).bind(...those).all<Row>(),
     db.prepare(`SELECT * FROM subagents WHERE owner_sub = ? AND conversation_id = ? ORDER BY created_at ASC, rowid ASC`).bind(...those).all<Row>(),
+    db
+      .prepare(`SELECT COUNT(*) AS n, SUM(LENGTH(CAST(content AS BLOB))) AS size FROM subagent_messages WHERE owner_sub = ? AND subagent_id IN (SELECT id FROM subagents WHERE owner_sub = ? AND conversation_id = ?)`)
+      .bind(owner, ...those)
+      .first<{ n: number; size: number | null }>(),
     askCheckpoints<CheckpointList>(env, 'list', { chat: conversationId }),
   ])
-  const total = sizes.results.reduce((sum, row) => sum + num(row.size), 0)
-  if (total > MAX_CHAT_FILE || sizes.results.length > MAX_CHAT_ROWS) throw new ChatFileError(TOO_LARGE_CHAT)
-  // Characters and bytes are not the same, so the pictures leave some room.
-  const pictures = pictureSource(env, db, owner, conversationId, Math.max(0, MAX_CHAT_FILE * 0.95 - total * 1.3))
+  const total = sizes.results.reduce((sum, row) => sum + num(row.size), num(told?.size))
+  if (total > most) throw new ChatFileError(tooLargeChat(most))
+  // Counted as readChatFile counts them, or the file could not be imported.
+  if (sizes.results.length + marks.results.length + spent.results.length + num(told?.n) > MAX_CHAT_ROWS || helpers.results.length > MAX_HELPERS) throw new ChatFileError(TOO_MANY_IN_CHAT)
+  // Quotes and line breaks take more room in the file, so the pictures leave some.
+  const pictures = pictureSource(env, db, owner, conversationId, Math.max(0, most * 0.95 - total * 1.3))
+  const { times, place } = strictTimes(sizes.results.map((row) => num(row.at)))
+  const timeOf = new Map(sizes.results.map((row, at) => [row.id, times[at]!]))
   const joined = new Map(steered.results.map((row) => [str(row.message_id), row]))
   const changed = new Map((changes?.messages ?? []).filter((entry) => entry.kind === 'reply').map((entry) => [entry.messageId, entry.files]))
 
-  const messages: ChatFileMessage[] = []
-  const load = async (rows: number[]) => {
-    const found = await db
+  const load = (rows: number[]) =>
+    db
       .prepare(
         `SELECT msg.*, meta.reasoning AS reasoning, meta.tools AS tools, act.steps AS activity_steps, act.duration_ms AS activity_duration,
                 (SELECT json_object('model', u.model, 'prompt_tokens', u.prompt_tokens, 'completion_tokens', u.completion_tokens, 'cached_tokens', u.cached_tokens, 'cache_write_tokens', u.cache_write_tokens,
@@ -222,110 +254,86 @@ export async function exportChat(env: Env, db: D1Database, owner: string, conver
       )
       .bind(owner, JSON.stringify(rows))
       .all<Row>()
-    for (const row of found.results) messages.push(await messageToFile(row))
-  }
   const messageToFile = async (row: Row): Promise<ChatFileMessage> => {
     const message = mapMessage(row)
     const direction = joined.get(message.id)
     const images = direction ? parsed(direction.images) : null
-    const own = message.role === 'user' && !message.kind ? await attachmentsToFile(message.content, Array.isArray(images) ? (images as { name: string; dataUrl?: string; picture?: string }[]) : [], pictures) : { content: message.content, pictures: [] }
-    const activity = []
-    for (const step of message.activity ?? []) {
-      if (step.kind !== 'tool') activity.push(...stepOf(clean(step)))
-      else for (const tool of await toolToFile(step.tool, pictures)) activity.push({ kind: 'tool' as const, tool, startedAt: num(step.startedAt), ms: num(step.ms) })
-    }
-    const tools: ChatFileTool[] = []
-    if (!activity.length) for (const tool of message.tools ?? []) tools.push(...(await toolToFile(tool, pictures)))
+    // The reply may be gone, or still being written.
+    const reply = timeOf.has(str(direction?.reply_id)) ? str(direction?.reply_id) : ''
+    const own = message.role === 'user' && !message.kind ? await attachmentsToFile(message.content, Array.isArray(images) ? (images as { name: string; dataUrl?: string; picture?: string }[]) : [], pictures, Boolean(reply)) : { content: message.content, pictures: [] }
+    const activity: unknown[] = []
+    for (const step of message.activity ?? []) activity.push(step.kind === 'tool' ? { ...step, tool: await withPictures(step.tool, pictures) } : step)
+    const tools: unknown[] = []
+    if (!activity.length) for (const tool of message.tools ?? []) tools.push(await withPictures(tool, pictures))
     const usage = parsed(row.spent) as Row | null
-    const speed = speedOf(usage ? parsed(usage.speed) : null)
-    const filesChanged = changed.get(message.id) ?? message.filesChanged
-    return {
-      id: message.id,
-      role: message.role,
-      content: withoutFileKey(own.content),
-      model: message.model,
-      createdAt: message.createdAt,
-      ...(message.interrupted ? { interrupted: true } : {}),
-      ...(message.aside ? { aside: true } : {}),
-      ...clean(noticeOf(message.kind, message.meta)),
-      ...(activity.length ? { activity } : {}),
-      ...(activity.length && message.durationMs ? { durationMs: message.durationMs } : {}),
-      ...(!activity.length && message.reasoning ? { reasoning: clean(message.reasoning) } : {}),
-      ...(tools.length ? { tools } : {}),
-      ...(usage ? { usage: usageToFile(usage) } : {}),
-      ...(speed ? { speed } : {}),
-      ...(direction ? { joined: str(direction.reply_id) } : {}),
-      ...(own.pictures.length ? { pictures: own.pictures } : {}),
-      ...(filesChanged ? { filesChanged } : {}),
-    }
+    // Read like a file, so that the next import and export find nothing to change.
+    return messageOf({
+      ...message,
+      ...own,
+      createdAt: timeOf.get(message.id) ?? message.createdAt,
+      activity,
+      tools,
+      usage: usage ? usageToFile(usage) : null,
+      speed: usage ? parsed(usage.speed) : null,
+      joined: reply,
+      filesChanged: changed.get(message.id) ?? message.filesChanged,
+    })
   }
   // A few at a time, however large they are.
-  let rows: number[] = []
-  let size = 0
-  for (const row of sizes.results) {
-    rows.push(row.n)
-    size += num(row.size)
-    if (rows.length < 500 && size < 8_000_000) continue
-    await load(rows)
-    rows = []
-    size = 0
+  async function* messages() {
+    let rows: number[] = []
+    let size = 0
+    for (const [at, row] of sizes.results.entries()) {
+      rows.push(row.n)
+      size += num(row.size)
+      if (rows.length < 500 && size < BATCH && at < sizes.results.length - 1) continue
+      for (const found of (await load(rows)).results) yield await messageToFile(found)
+      rows = []
+      size = 0
+    }
   }
-  if (rows.length) await load(rows)
-
-  const told: ChatFileHelper[] = []
-  for (const row of helpers.results) {
-    const said = await db.prepare(`SELECT role, content, meta, created_at FROM subagent_messages WHERE owner_sub = ? AND subagent_id = ? ORDER BY created_at ASC, rowid ASC`).bind(owner, str(row.id)).all<Row>()
-    told.push(
-      clean({
-        id: str(row.id),
-        parentId: str(row.parent_id) || null,
-        title: str(row.title),
-        task: str(row.task),
-        model: str(row.model),
-        effort: str(row.effort),
+  async function* helpersToFile() {
+    for (const row of helpers.results) {
+      const said = await db.prepare(`SELECT role, content, meta, created_at FROM subagent_messages WHERE owner_sub = ? AND subagent_id = ? ORDER BY created_at ASC, rowid ASC`).bind(owner, str(row.id)).all<Row>()
+      yield helperOf({
+        id: row.id,
+        parentId: row.parent_id,
+        title: row.title,
+        task: row.task,
+        model: row.model,
+        effort: row.effort,
         // One that works now is a record in the file, like a reply that was stopped.
-        status: row.status === 'idle' || row.status === 'error' ? row.status : ('stopped' as const),
-        result: str(row.result),
-        error: str(row.error),
-        createdAt: num(row.created_at),
-        updatedAt: num(row.updated_at),
+        status: row.status,
+        result: row.result,
+        error: row.error,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
         messages: said.results.map((message) => {
-          const meta = (parsed(message.meta) ?? {}) as { tools?: { name: string; status: string; error?: string }[]; interrupted?: boolean; note?: string; notice?: { kind?: string; meta?: unknown } }
-          return {
-            role: message.role === 'assistant' ? ('assistant' as const) : ('user' as const),
-            content: str(message.content),
-            createdAt: num(message.created_at),
-            ...(meta.tools?.length ? { tools: meta.tools.map(({ name, status, error }) => ({ name, status, ...(error ? { error } : {}) })) } : {}),
-            ...(meta.interrupted ? { interrupted: true } : {}),
-            ...(meta.note ? { note: meta.note } : {}),
-            ...noticeOf(meta.notice?.kind, meta.notice?.meta),
-          }
+          const meta = (parsed(message.meta) ?? {}) as { tools?: unknown; interrupted?: boolean; note?: string; notice?: { kind?: string; meta?: unknown } }
+          return { role: message.role === 'assistant' ? 'assistant' : 'user', content: str(message.content), createdAt: message.created_at, tools: meta.tools, interrupted: meta.interrupted, note: meta.note, ...meta.notice }
         }),
-      }),
-    )
+      })
+    }
   }
-  const text = writeChatFile({
+  const file = byteStore(most)
+  const parts = writeChatFile({
     exportedAt: now(),
-    chat: {
-      id: conversationId,
-      title: str(chat.title),
-      model: str(chat.model),
-      effort: str(chat.effort),
-      createdAt: num(chat.created_at),
-      updatedAt: num(chat.updated_at),
-      summary: withoutFileKey(str(chat.summary)),
-      summaryUpTo: num(chat.summary_up_to),
-      tokens: num(chat.tokens),
-      cost: num(chat.cost),
-      spent: spent.results.map((row) => ({ kind: row.kind as ChatFileSpent['kind'], title: str(row.title), helper: str(row.ref_id), createdAt: num(row.created_at), ...usageColumns(row) })),
-    },
-    messages,
-    marks: marks.results.map((mark) => ({ kind: mark.kind as ChatFile['marks'][number]['kind'], text: withoutFileKey(str(mark.text)), createdAt: num(mark.created_at) })),
-    helpers: told,
+    chat: chatOf(
+      {
+        ...chat,
+        createdAt: chat.created_at,
+        updatedAt: chat.updated_at,
+        summaryUpTo: chat.summary_up_to,
+        spent: spent.results.map((row) => ({ kind: row.kind, title: row.title, helper: row.ref_id, createdAt: row.created_at, ...usageColumns(row) })),
+      },
+      place,
+    ),
+    messages: messages(),
+    marks: marks.results.flatMap((mark) => markOf({ kind: mark.kind, text: mark.text, createdAt: mark.created_at }, place)),
+    helpers: helpersToFile(),
   })
-  // In UTF-8 a character takes up to three bytes.
-  if (text.length > MAX_CHAT_FILE || (text.length > MAX_CHAT_FILE / 3 && utf8Size(text) > MAX_CHAT_FILE)) throw new ChatFileError(TOO_LARGE_CHAT)
-  return { title: str(chat.title), text, missingPictures: pictures.missing() }
+  for await (const part of parts) file.add(part)
+  return { file: file.stream(), missingPictures: pictures.missing() }
 }
 
 // ---------------------------------------------------------------------------
@@ -373,23 +381,22 @@ function rowWriter(db: D1Database, limits: { rows?: number; size?: number }): Ro
       const columns = Object.keys(row)
       batch.push(db.prepare(`INSERT INTO ${table} (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`).bind(...Object.values(row)))
       for (const value of Object.values(row)) if (typeof value === 'string') size += value.length
-      if (batch.length >= (limits.rows ?? 500) || size >= (limits.size ?? 8_000_000)) await flush()
+      if (batch.length >= (limits.rows ?? 500) || size >= (limits.size ?? BATCH)) await flush()
     },
   }
 }
 
-/** New ids for the names in a file: an id of the file is only a name inside it. */
-function newIds(file: ChatFile, chatId: string) {
+/** New ids for the names in a file: an id of the file is only a name inside it, and only among its own kind. */
+function newIds(entries: { id: string }[]) {
   const names = new Map<string, string>()
-  for (const { id: known } of [...file.messages, ...file.helpers]) if (known && !names.has(known)) names.set(known, id())
-  if (file.chat.id) names.set(file.chat.id, chatId)
+  for (const { id: known } of entries) if (known && !names.has(known)) names.set(known, id())
   const used = new Set<string>()
   return {
     of: (known: string | null | undefined) => (known ? names.get(known) : undefined),
     /** The id of a row. A second one of the same name gets an id of its own. */
     row(known: string) {
       const wanted = names.get(known)
-      if (!wanted || used.has(wanted) || wanted === chatId) return id()
+      if (!wanted || used.has(wanted)) return id()
       used.add(wanted)
       return wanted
     },
@@ -399,15 +406,18 @@ function newIds(file: ChatFile, chatId: string) {
 /** What the parts of an import share. */
 type Import = {
   rows: Rows
-  ids: ReturnType<typeof newIds>
+  ids: { messages: ReturnType<typeof newIds>; helpers: ReturnType<typeof newIds>; chat: (known: string) => string | undefined }
   owner: string
   own: { owner_sub: string; conversation_id: string }
   /** Everything in the file is older than its import, so that the two can be told apart. */
   before: (time: number) => number
 }
 
-const noticeIn = ({ ids }: Import, { kind, meta }: Pick<ChatFileMessage, 'kind' | 'meta'>) =>
-  kind ? { kind, meta: meta && 'from' in meta ? { ...meta, from: { ...meta.from, id: ids.of(meta.from.id) ?? '' } } : meta } : null
+const noticeIn = ({ ids }: Import, { kind, meta }: Pick<ChatFileMessage, 'kind' | 'meta'>) => {
+  if (!kind || !meta || !('from' in meta)) return kind ? { kind, meta } : null
+  const { from } = meta
+  return { kind, meta: { ...meta, from: { ...from, id: (from.kind === 'subagent' ? ids.helpers.of(from.id) : ids.chat(from.id)) ?? '' } } }
+}
 
 async function writePicture({ rows, own }: Import, dataUrl: string): Promise<string | null> {
   const picture = pictureData(dataUrl)
@@ -460,15 +470,15 @@ async function readPictures(into: Import, message: ChatFileMessage): Promise<{ a
 
 /** The words of the person, where an attachment is only what the file itself holds, never a file of this computer. */
 function readText(content: string, { all, shown, beside }: Awaited<ReturnType<typeof readPictures>>, joins: boolean): string {
-  const named = (label: string, ref: string) => `@[${cleanLabel(label).replace(/[\\[\]]/g, '\\$&')}](attachment:${ref})`
   // One that the text does not name goes under it. Beside a direction it has its own place.
   const placed = new Set(joins ? beside.map(({ picture }) => picture) : [])
-  let gone = 0
+  const gone = new Map<string, number>()
   const text = replaceMentions(content, (mention, token) => {
     if (mention.kind !== 'attachment') return token
     const kept = shown.get(mention.ref)
     if (kept) placed.add(kept)
-    return named(mention.label, kept ? `${KEPT_REF}${kept}` : `${GONE_REF}${++gone}`)
+    if (!kept && !gone.has(mention.ref)) gone.set(mention.ref, gone.size + 1)
+    return named(mention.label, kept ? `${KEPT_REF}${kept}` : `${GONE_REF}${gone.get(mention.ref)}`)
   })
   const loose = all.filter(({ picture }) => !placed.has(picture)).map(({ name, picture }) => named(name, `${KEPT_REF}${picture}`))
   return [text, loose.join(' ')].filter(Boolean).join('\n\n')
@@ -476,12 +486,12 @@ function readText(content: string, { all, shown, beside }: Awaited<ReturnType<ty
 
 async function writeMessage(into: Import, message: ChatFileMessage): Promise<void> {
   const { rows, ids, owner, own, before } = into
-  const messageId = ids.row(message.id)
+  const messageId = ids.messages.row(message.id)
   const { steps, tools, reasoning } = await readWork(into, message, messageId)
   const pictures = await readPictures(into, message)
   const card = noticeIn(into, message)
   const typed = message.role === 'user' && !card
-  const joins = typed ? ids.of(message.joined) : undefined
+  const joins = typed ? ids.messages.of(message.joined) : undefined
   const content = typed ? readText(message.content, pictures, Boolean(joins)) : message.content
   await rows.insert('messages', {
     id: messageId,
@@ -528,12 +538,12 @@ async function writeHelpers(into: Import, helpers: ChatFileHelper[]): Promise<vo
     return depth
   }
   for (const helper of helpers) {
-    const helperId = ids.row(helper.id)
+    const helperId = ids.helpers.row(helper.id)
     const depth = depthOf(helper)
     await rows.insert('subagents', {
       id: helperId,
       ...own,
-      parent_id: depth > 1 ? (ids.of(helper.parentId) ?? null) : null,
+      parent_id: depth > 1 ? (ids.helpers.of(helper.parentId) ?? null) : null,
       depth: depth || 1,
       title: helper.title,
       task: helper.task,
@@ -594,14 +604,15 @@ export async function importChat(env: Env, db: D1Database, owner: string, file: 
   const chatId = id()
   const at = now()
   const rows = rowWriter(db, limits)
-  const into: Import = { rows, ids: newIds(file, chatId), owner, own: { owner_sub: owner, conversation_id: chatId }, before: (time) => Math.min(time, at - 1) }
+  const ids = { messages: newIds(file.messages), helpers: newIds(file.helpers), chat: (known: string) => (known && known === file.chat.id ? chatId : undefined) }
+  const into: Import = { rows, ids, owner, own: { owner_sub: owner, conversation_id: chatId }, before: (time) => Math.min(time, at - 1) }
   const { own, before } = into
   try {
     await db.prepare(`INSERT INTO chat_imports (id, owner_sub, started_at) VALUES (?, ?, ?)`).bind(chatId, owner, at).run()
     for (const message of file.messages) await writeMessage(into, message)
     for (const mark of file.marks) await rows.insert('conversation_marks', { id: id(), ...own, kind: mark.kind, text: mark.text, created_at: before(mark.createdAt) })
     for (const { kind, title, helper, createdAt, ...usage } of file.chat.spent) {
-      await rows.insert('side_usage', { id: id(), ...own, kind, ref_id: into.ids.of(helper) ?? '', title, ...spentColumns(usage), created_at: before(createdAt) })
+      await rows.insert('side_usage', { id: id(), ...own, kind, ref_id: into.ids.helpers.of(helper) ?? '', title, ...spentColumns(usage), created_at: before(createdAt) })
     }
     await writeHelpers(into, file.helpers)
 

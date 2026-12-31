@@ -7,7 +7,7 @@ import type { ReplySpeed } from '../src/shared/types'
 import { deleteConversation, duplicateConversation } from '../src/worker/conversationOps'
 import { ensureSchema, repliesToday, saveActivity, saveUsage } from '../src/worker/db'
 import type { AppContext, Env } from '../src/worker/env'
-import { importChat, sweepImports, utf8Size } from '../src/worker/chatFiles'
+import { exportChat, importChat, sweepImports } from '../src/worker/chatFiles'
 import { chatFiles } from '../src/worker/routes/chatFiles'
 import { listSubagents } from '../src/worker/subagents'
 import { usageReport } from '../src/worker/usageReport'
@@ -235,10 +235,16 @@ describe('a whole chat in a file', () => {
     expect(before.chat).toMatchObject({ summary: 'They want a trip.', tokens: 1_020, cost: 0.75, spent: [{ kind: 'helper', prompt: 11, helper: '#8' }] })
   })
 
-  test('its size in bytes is counted without a Blob, which holds only 128 MB in the Worker', () => {
-    const text = 'aé€😀'.repeat(500)
-    for (const piece of [1_000, 1_001, 1 << 20]) expect(utf8Size(text, piece)).toBe(new TextEncoder().encode(text).length)
-    expect(utf8Size('')).toBe(0)
+  test('its size is counted in bytes, and one that is too large is refused', async () => {
+    const { db, env, exported, send } = await world()
+    // Long enough for several pieces, with characters of two halves at every place.
+    const content = 'aé€😀'.repeat(400_000)
+    const { conversation } = (await (await send(JSON.stringify(small({ messages: [{ role: 'user', content, createdAt: OLD }, { role: 'user', content: `b${content}`, createdAt: OLD + 1 }] })))).json()) as { conversation: { id: string } }
+    const text = await exported(conversation.id)
+    expect(readChatFile(text).messages.map((message) => message.content)).toEqual([content, `b${content}`])
+    const size = new TextEncoder().encode(text).length
+    expect(await exportChat(env, db, 'me', conversation.id, size)).not.toBeNull()
+    await expect(exportChat(env, db, 'me', conversation.id, size - 1)).rejects.toThrow('too large for a file')
   })
 
   test('a picture the text does not name is shown under it, not dropped', async () => {
@@ -423,7 +429,7 @@ describe('a file that is not good', () => {
     expect(problem(text)).toContain('more than')
   })
 
-  test('odd values are made harmless, not believed', () => {
+  test('odd values are made harmless, not believed', async () => {
     let deep: unknown = 'end'
     for (let n = 0; n < 5_000; n++) deep = { a: deep }
     const text = JSON.stringify(
@@ -455,7 +461,9 @@ describe('a file that is not good', () => {
     expect(JSON.stringify(input).length).toBeLessThan(2_000)
     expect(file.marks).toEqual([])
     // What was read can be written and read again.
-    expect(readChatFile(writeChatFile(file))).toEqual(file)
+    let written = ''
+    for await (const part of writeChatFile(file)) written += part
+    expect(readChatFile(written)).toEqual(file)
   })
 
   test('a speed is read as the numbers it is made of', () => {

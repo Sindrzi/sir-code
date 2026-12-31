@@ -5,10 +5,10 @@
 
 import { Hono } from 'hono'
 
-import { ChatFileError, MAX_CHAT_FILE, pictureData, readChatFile, TOO_LARGE } from '../../shared/chatFile'
+import { ChatFileError, pictureData, readChatFile, tooLargeFile } from '../../shared/chatFile'
 import { fromBase64 } from '../apiTools'
 import { privateJson } from '../auth'
-import { exportChat, importChat } from '../chatFiles'
+import { exportChat, importChat, mostChatFile } from '../chatFiles'
 import { keptPicture } from '../mentionSources'
 import type { AppContext } from '../env'
 
@@ -24,7 +24,7 @@ chatFiles.get('/:id/file', async (c) => {
   try {
     const found = await exportChat(c.env, c.get('db'), c.get('user').sub, c.req.param('id'))
     if (!found) return c.json({ error: 'not_found', message: 'This chat no longer exists.' }, 404)
-    return c.body(found.text, 200, {
+    return c.body(found.file, 200, {
       'content-type': 'application/json; charset=utf-8',
       'content-disposition': 'attachment',
       'cache-control': 'private, no-store',
@@ -38,8 +38,8 @@ chatFiles.get('/:id/file', async (c) => {
 })
 
 /** The body as text, read only as far as a file may go. Null when it is longer. */
-async function bodyText(request: Request): Promise<string | null> {
-  if (Number(request.headers.get('content-length') ?? 0) > MAX_CHAT_FILE) return null
+async function bodyText(request: Request, most: number): Promise<string | null> {
+  if (Number(request.headers.get('content-length') ?? 0) > most) return null
   if (!request.body) return ''
   const reader = request.body.getReader()
   const decoder = new TextDecoder()
@@ -49,7 +49,7 @@ async function bodyText(request: Request): Promise<string | null> {
     const { done, value } = await reader.read()
     if (done) break
     size += value.byteLength
-    if (size > MAX_CHAT_FILE) {
+    if (size > most) {
       await reader.cancel()
       return null
     }
@@ -61,8 +61,9 @@ async function bodyText(request: Request): Promise<string | null> {
 
 chatFiles.post('/import', async (c) => {
   try {
-    const text = await bodyText(c.req.raw)
-    if (text === null) return c.json({ error: 'too_large', message: TOO_LARGE }, 413)
+    const most = mostChatFile(c.env)
+    const text = await bodyText(c.req.raw, most)
+    if (text === null) return c.json({ error: 'too_large', message: tooLargeFile(most) }, 413)
     return privateJson(c, { conversation: await importChat(c.env, c.get('db'), c.get('user').sub, readChatFile(text)) })
   } catch (error) {
     if (error instanceof ChatFileError) return c.json({ error: 'file', message: error.message }, 400)

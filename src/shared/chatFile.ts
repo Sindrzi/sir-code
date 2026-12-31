@@ -13,11 +13,13 @@ export const CHAT_FILE_VERSION = 1
 export const CHAT_FILE_ENDING = '.sircode-chat.json'
 /** How the text of a chat file begins, whatever the file is called. */
 export const STARTS_AS_CHAT = /^\uFEFF?\s*\{\s*"format"\s*:\s*"sir-code-chat"/
-/** The most a file can be, in bytes, on the way out as on the way in. */
+/** The most a file can be, in bytes, on the way out as on the way in. On a computer the app's server may use the memory this takes. */
 export const MAX_CHAT_FILE = 200 * 1024 * 1024
+/** The same in the cloud, where a Worker is ended at 128 MB of memory and a file takes several times its size. */
+export const MAX_CLOUD_CHAT_FILE = 25 * 1024 * 1024
 /** Messages, marks and the messages of helpers together. */
 export const MAX_CHAT_ROWS = 100_000
-const MAX_HELPERS = 1_000
+export const MAX_HELPERS = 1_000
 /** What a tool was given is kept to this depth; real calls stay far above it. */
 const MAX_DEPTH = 64
 
@@ -152,9 +154,9 @@ const MARKS = ['compact', 'cut', 'clear', 'undo', 'import'] as const
 const SOURCES = ['task', 'message', 'goal', 'launch', 'schedule']
 const ATTACHMENTS = ['image', 'video', 'audio', 'pdf', 'file'] as const
 
-/** The key in the address of the desktop service's files. It opens them without another, so no file may have it. */
-const FILE_KEY = /\/preview\/[a-f0-9]{16,}\//gi
-export const withoutFileKey = (text: string) => (text.includes('/preview/') ? text.replace(FILE_KEY, '/preview/…/') : text)
+/** The key in the address of the desktop service's files, also where the address is escaped. It opens them without another, so no file may have it. */
+const FILE_KEY = /((?:\/|%2f)preview(?:\\{0,8}\/|%2f))[a-f0-9]{16,}/gi
+export const withoutFileKey = (text: string) => text.replace(FILE_KEY, '$1…')
 
 type Fields = Record<string, unknown>
 const isFields = (value: unknown): value is Fields => typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -174,8 +176,33 @@ const MOST_TOKENS = 1_000_000_000
 const MOST_COST = 1_000_000
 const tokens = (value: unknown): number => Math.min(count(value), MOST_TOKENS)
 const cost = (value: unknown): number => Math.min(amount(value), MOST_COST)
-/** No time of a file is in the future: what is written next has to come after it. */
+/** No time of a file is in the future: what is written next has to come after it. Messages also stay apart (strictTimes). */
 const time = (value: unknown): number => Math.min(count(value), Date.now())
+
+/**
+ * The times of messages, which come in order, as times that each lie after the
+ * one before and before now. Equal ones, and those of a clock that was ahead,
+ * move back as little as that takes: "everything after this message" has to
+ * mean the same messages here as there. `place` moves another time of the chat
+ * along, so that it stays between the same two messages.
+ */
+export function strictTimes(raw: number[], now = Date.now()): { times: number[]; place: (time: number) => number } {
+  const times = Array<number>(raw.length)
+  let next = now
+  for (let at = raw.length - 1; at >= 0; at--) next = times[at] = Math.min(Math.max(raw[at]!, at + 1), next - 1)
+  const place = (time: number) => {
+    if (!time) return 0
+    let [before, end] = [0, raw.length]
+    while (before < end) {
+      const middle = (before + end) >> 1
+      if (raw[middle]! <= time) before = middle + 1
+      else end = middle
+    }
+    return Math.max(times[before - 1] ?? 0, Math.min(time, (times[before] ?? now) - 1))
+  }
+  return { times, place }
+}
+
 const oneOf = <T extends string>(all: readonly T[], value: unknown): T | undefined => all.find((entry) => entry === value)
 
 /** Any JSON, without what an object must not be given and without endless depth. */
@@ -247,20 +274,21 @@ export function speedOf(value: unknown): ChatFileSpeed | undefined {
 const attachmentOf = (value: unknown): ChatFileAttachment[] => {
   if (!isFields(value)) return []
   const caption = text(value.caption, 2_000)
+  const picture = pictureData(value.dataUrl)
   return [
     {
       name: line(value.name, 200) || 'file',
       kind: oneOf(ATTACHMENTS, value.kind) ?? 'file',
       bytes: count(value.bytes),
-      mediaType: line(value.mediaType, 100),
+      mediaType: picture?.mediaType ?? line(value.mediaType, 100),
       ...(caption ? { caption } : {}),
-      ...(pictureData(value.dataUrl) ? { dataUrl: value.dataUrl as string } : {}),
+      ...(picture ? { dataUrl: value.dataUrl as string } : {}),
     },
   ]
 }
 
 /** A tool call as a record. One that was not over when it was saved will never be. */
-export const toolOf = (value: unknown): ChatFileTool[] => {
+const toolOf = (value: unknown): ChatFileTool[] => {
   if (!isFields(value) || typeof value.name !== 'string') return []
   const status = oneOf(['completed', 'error', 'declined'] as const, value.status)
   const error = text(value.error) || (status ? '' : 'It had not finished.')
@@ -278,7 +306,7 @@ export const toolOf = (value: unknown): ChatFileTool[] => {
   ]
 }
 
-export const stepOf = (value: unknown): ChatFileStep[] => {
+const stepOf = (value: unknown): ChatFileStep[] => {
   if (!isFields(value)) return []
   const when = { startedAt: time(value.startedAt), ms: count(value.ms) }
   if (value.kind === 'tool') return toolOf(value.tool).map((tool) => ({ kind: 'tool', tool, ...when }))
@@ -288,9 +316,9 @@ export const stepOf = (value: unknown): ChatFileStep[] => {
 }
 
 /** What makes a row a notice; nothing when it does not say what one has to say. */
-export function noticeOf(kind: unknown, meta: unknown): Pick<ChatFileMessage, 'kind' | 'meta'> {
+function noticeOf(kind: unknown, meta: unknown): Pick<ChatFileMessage, 'kind' | 'meta'> {
   if (kind !== 'task' && kind !== 'message' && kind !== 'goal') return {}
-  if (!isFields(meta)) return { kind }
+  if (!isFields(meta) || !Object.keys(meta).length) return { kind }
   const undelivered = oneOf(['limit', 'error'] as const, meta.undelivered)
   const late = undelivered ? { undelivered } : {}
   if (kind === 'message') {
@@ -318,28 +346,32 @@ export function noticeOf(kind: unknown, meta: unknown): Pick<ChatFileMessage, 'k
 
 const damaged = (what: string) => new ChatFileError(`This chat file is damaged: ${what}. Export the chat again.`)
 
-function messageOf(value: unknown, at: number): ChatFileMessage {
+/** A message of a file. The app writes one through this too, so that a file says the same after an import. */
+export function messageOf(value: unknown, at = 0): ChatFileMessage {
   if (!isFields(value) || (value.role !== 'user' && value.role !== 'assistant') || typeof value.content !== 'string') throw damaged(`message ${at + 1} cannot be read`)
   const activity = list(value.activity).flatMap(stepOf)
   const reasoning = activity.length ? [] : list(value.reasoning).filter((part): part is string => typeof part === 'string' && part !== '')
   const tools = activity.length ? [] : list(value.tools).flatMap(toolOf)
-  const pictures = list(value.pictures).flatMap((picture) =>
+  const notice = value.role === 'user' ? noticeOf(value.kind, value.meta) : {}
+  // Only the words of the person show pictures.
+  const typed = value.role === 'user' && !notice.kind
+  const pictures = list(typed ? value.pictures : null).flatMap((picture) =>
     isFields(picture) && pictureData(picture.dataUrl) ? [{ ref: line(picture.ref, 100), name: line(picture.name, 200) || 'picture', dataUrl: picture.dataUrl as string }] : [],
   )
   const usage = usageOf(value.usage)
   const speed = speedOf(value.speed)
   const durationMs = count(value.durationMs)
   const filesChanged = count(value.filesChanged)
-  const joined = line(value.joined, 100)
+  const joined = typed ? line(value.joined, 100) : ''
   return {
     id: line(value.id, 100),
     role: value.role,
     content: value.content,
     model: line(value.model, 200) || null,
-    createdAt: time(value.createdAt),
+    createdAt: count(value.createdAt),
     ...(value.interrupted === true ? { interrupted: true } : {}),
     ...(value.aside === true ? { aside: true } : {}),
-    ...(value.role === 'user' ? noticeOf(value.kind, value.meta) : {}),
+    ...notice,
     ...(activity.length ? { activity } : {}),
     ...(activity.length && durationMs ? { durationMs } : {}),
     ...(reasoning.length ? { reasoning } : {}),
@@ -352,7 +384,7 @@ function messageOf(value: unknown, at: number): ChatFileMessage {
   }
 }
 
-function helperOf(value: unknown, at: number): ChatFileHelper {
+export function helperOf(value: unknown, at = 0): ChatFileHelper {
   if (!isFields(value) || !Array.isArray(value.messages)) throw damaged(`helper ${at + 1} cannot be read`)
   return {
     id: line(value.id, 100),
@@ -384,9 +416,40 @@ function helperOf(value: unknown, at: number): ChatFileHelper {
   }
 }
 
+/** The chat itself. `place` is that of the times of its messages. */
+export const chatOf = (chat: Record<string, unknown>, place: (time: number) => number): ChatFile['chat'] => ({
+  id: line(chat.id, 100),
+  title: line(chat.title, 80) || 'Imported chat',
+  model: line(chat.model, 200),
+  effort: isEffortLevel(chat.effort) ? chat.effort : '',
+  createdAt: time(chat.createdAt),
+  updatedAt: time(chat.updatedAt),
+  summary: text(chat.summary),
+  // Also without a summary: what was cleared or cut stays out of the prompt.
+  summaryUpTo: place(count(chat.summaryUpTo)),
+  tokens: Math.min(count(chat.tokens), MOST_TOKENS * 1_000),
+  cost: cost(chat.cost),
+  spent: list(chat.spent).flatMap((entry) => {
+    const kind = isFields(entry) ? oneOf(SPENT_KINDS, entry.kind) : undefined
+    const usage = usageOf(entry)
+    if (!isFields(entry) || !kind || !usage) return []
+    const { model, prompt, completion, cached, cacheWrite, reasoning, cost, requests, effort } = usage
+    return [{ kind, title: line(entry.title, 120), helper: line(entry.helper, 100), createdAt: time(entry.createdAt), model, prompt, completion, cached, cacheWrite, reasoning, cost, requests, effort }]
+  }),
+})
+
+export const markOf = (mark: unknown, place: (time: number) => number): ChatFile['marks'] => {
+  const kind = isFields(mark) ? oneOf(MARKS, mark.kind) : undefined
+  return isFields(mark) && kind && typeof mark.text === 'string' ? [{ kind, text: text(mark.text, 4_000), createdAt: place(count(mark.createdAt)) }] : []
+}
+
 const NOT_ONE = `This is not a Sir Code chat. Choose a file that ends in ${CHAT_FILE_ENDING}.`
 
-export const TOO_LARGE = 'This file is over 200 MB, the most a chat file can be.'
+const megabytes = (size: number) => `${size / 1024 / 1024} MB`
+export const tooLargeFile = (most = MAX_CHAT_FILE) => `This file is over ${megabytes(most)}, the most a chat file can be.`
+export const tooLargeChat = (most = MAX_CHAT_FILE) => `This chat is over ${megabytes(most)}, too large for a file. Export it as Markdown instead.`
+const TOO_MANY = `more than ${MAX_CHAT_ROWS.toLocaleString('en-US')} messages or ${MAX_HELPERS.toLocaleString('en-US')} helpers`
+export const TOO_MANY_IN_CHAT = `This chat has ${TOO_MANY}, too many for a file. Export it as Markdown instead.`
 
 /** Reads a file into the parts of a chat, or throws a ChatFileError that says what is wrong with it. */
 export function readChatFile(source: string): ChatFile {
@@ -412,42 +475,39 @@ export function readChatFile(source: string): ChatFile {
   const spent = list(chat.spent)
   const rows = helpers.reduce((total: number, helper) => total + (isFields(helper) ? list(helper.messages).length : 0), messages.length + marks.length + spent.length)
   if (rows > MAX_CHAT_ROWS || helpers.length > MAX_HELPERS) {
-    throw new ChatFileError(`This chat has more than ${MAX_CHAT_ROWS.toLocaleString('en-US')} messages or ${MAX_HELPERS.toLocaleString('en-US')} helpers, too many for the app.`)
+    throw new ChatFileError(`This chat has ${TOO_MANY}, too many for the app.`)
   }
+  const read = messages.map((message, at) => messageOf(message, at)).sort((a, b) => a.createdAt - b.createdAt)
+  const { times, place } = strictTimes(read.map((message) => message.createdAt))
   return {
     format: CHAT_FILE_FORMAT,
     version: CHAT_FILE_VERSION,
     exportedAt: time(file.exportedAt),
-    chat: {
-      id: line(chat.id, 100),
-      title: line(chat.title, 80) || 'Imported chat',
-      model: line(chat.model, 200),
-      effort: isEffortLevel(chat.effort) ? chat.effort : '',
-      createdAt: time(chat.createdAt),
-      updatedAt: time(chat.updatedAt),
-      summary: text(chat.summary),
-      summaryUpTo: typeof chat.summary === 'string' && chat.summary ? time(chat.summaryUpTo) : 0,
-      tokens: Math.min(count(chat.tokens), MOST_TOKENS * 1_000),
-      cost: cost(chat.cost),
-      spent: spent.flatMap((entry) => {
-        const kind = isFields(entry) ? oneOf(SPENT_KINDS, entry.kind) : undefined
-        const usage = usageOf(entry)
-        if (!isFields(entry) || !kind || !usage) return []
-        const { model, prompt, completion, cached, cacheWrite, reasoning, cost, requests, effort } = usage
-        return [{ kind, title: line(entry.title, 120), helper: line(entry.helper, 100), createdAt: time(entry.createdAt), model, prompt, completion, cached, cacheWrite, reasoning, cost, requests, effort }]
-      }),
-    },
-    messages: messages.map(messageOf),
-    marks: marks.flatMap((mark) => {
-      const kind = isFields(mark) ? oneOf(MARKS, mark.kind) : undefined
-      return isFields(mark) && kind && typeof mark.text === 'string' ? [{ kind, text: text(mark.text, 4_000), createdAt: time(mark.createdAt) }] : []
-    }),
-    helpers: helpers.map(helperOf),
+    chat: chatOf(chat, place),
+    messages: read.map((message, at) => ({ ...message, createdAt: times[at]! })),
+    marks: marks.flatMap((mark) => markOf(mark, place)),
+    helpers: helpers.map((helper, at) => helperOf(helper, at)),
   }
 }
 
-/** The text of the file. `format` stands first, so a file that was cut off is still known for what it is. */
-export function writeChatFile(file: Omit<ChatFile, 'format' | 'version'>): string {
-  const { exportedAt, chat, messages, marks, helpers } = file
-  return JSON.stringify({ format: CHAT_FILE_FORMAT, version: CHAT_FILE_VERSION, exportedAt, chat, messages, marks, helpers })
+type Many<T> = Iterable<T> | AsyncIterable<T>
+
+/**
+ * The text of the file, in pieces, so that it is never in memory twice.
+ * `format` stands first, so a file that was cut off is still known for what it
+ * is. Every text of it passes through here, and loses the key of this computer.
+ */
+export async function* writeChatFile({ exportedAt, chat, ...lists }: { exportedAt: number; chat: ChatFile['chat']; messages: Many<ChatFileMessage>; marks: Many<ChatFile['marks'][number]>; helpers: Many<ChatFileHelper> }): AsyncGenerator<string> {
+  const written = (value: unknown) => withoutFileKey(JSON.stringify(value))
+  yield written({ format: CHAT_FILE_FORMAT, version: CHAT_FILE_VERSION, exportedAt, chat }).slice(0, -1)
+  for (const name of ['messages', 'marks', 'helpers'] as const) {
+    yield `,"${name}":[`
+    let comma = ''
+    for await (const entry of lists[name]) {
+      yield comma + written(entry)
+      comma = ','
+    }
+    yield ']'
+  }
+  yield '}'
 }
