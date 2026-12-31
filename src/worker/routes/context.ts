@@ -57,14 +57,14 @@ context.get('/:id/context', async (c) => {
          LEFT JOIN message_activity act ON act.message_id = msg.id AND act.owner_sub = msg.owner_sub
          LEFT JOIN message_usage usage ON usage.message_id = msg.id AND usage.owner_sub = msg.owner_sub
          WHERE msg.owner_sub = ? AND msg.conversation_id = ?
-         ORDER BY msg.created_at DESC LIMIT ?`,
+         ORDER BY msg.created_at DESC, msg.rowid DESC LIMIT ?`,
       )
       .bind(owner, conversationId, MAX_STORED_HISTORY)
       .all<Record<string, unknown>>(),
     db
       .prepare(
         `SELECT 1 FROM turn_steering WHERE owner_sub = ? AND taken = 1 AND reply_id =
-           (SELECT id FROM messages WHERE owner_sub = ? AND conversation_id = ? ORDER BY created_at DESC LIMIT 1) LIMIT 1`,
+           (SELECT id FROM messages WHERE owner_sub = ? AND conversation_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1) LIMIT 1`,
       )
       .bind(owner, owner, conversationId)
       .first(),

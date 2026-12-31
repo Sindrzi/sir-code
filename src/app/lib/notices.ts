@@ -19,6 +19,9 @@ export const isNotice = (message: Pick<Message, 'kind'>): boolean => message.kin
 /** The messages the person wrote; notices stand as their rows too. */
 export const writtenMessages = (messages: Message[]) => messages.filter((message) => message.role === 'user' && !isNotice(message))
 
+/** Whether the chat ends with a question of the person's. Notices are neither questions nor answers. */
+export const isUnanswered = (messages: Message[]): boolean => messages.findLast((message) => !isNotice(message))?.role === 'user'
+
 /** What the person can do with a message. Notices are records: nothing. */
 export function messageActions(message: Message): MessageAction[] {
   if (isNotice(message)) return []

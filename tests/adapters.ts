@@ -137,6 +137,7 @@ export async function adapterApp() {
     env,
     context,
     models,
+    request,
     post,
     settled,
     start,

@@ -95,7 +95,7 @@ conversations.get('/:id', async (c) => {
          LEFT JOIN message_usage usage ON usage.message_id = msg.id AND usage.owner_sub = msg.owner_sub
          WHERE msg.owner_sub = ? AND msg.conversation_id = ?
            AND NOT (msg.role = 'assistant' AND msg.content = '' AND msg.interrupted = 0)
-         ORDER BY msg.created_at ASC`,
+         ORDER BY msg.created_at ASC, msg.rowid ASC`,
       )
       .bind(owner, conversationId),
   ])

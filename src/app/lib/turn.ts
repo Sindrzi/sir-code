@@ -55,6 +55,8 @@ export type Turn = {
   /** The plan the model keeps for this reply, newest version. */
   todos: TodoItem[] | null
   status: 'waiting' | 'streaming' | 'error'
+  /** Set on a failed one when the chat on the server has something of it: the question stands there as it was asked. */
+  saved: boolean
   error: string | null
   model: string
   /** Ends the reply on the server; it keeps what it had. One that failed is over, and goes to the saved messages. */
@@ -179,10 +181,13 @@ export async function startTurn(
     : []
   let replacedIds: string[] = []
   let editedUser: Message | null = null
+  // An answer to a side question stays one when it is written again.
+  let aside = request.aside === true
   if (request.editMessageId) {
     const target = cached.find((message) => message.id === request.editMessageId)
     if (target) {
       editedUser = { ...target, content: request.content ?? target.content }
+      aside = target.aside === true
       replacedIds = cached.filter((message) => message.createdAt > target.createdAt).map((message) => message.id)
     }
   } else if (request.regenerate) {
@@ -190,6 +195,7 @@ export async function startTurn(
     const lastUser = [...cached]
       .reverse()
       .find((message) => message.role === 'user' && (!reply || message.createdAt < reply.createdAt))
+    aside = (reply?.aside ?? lastUser?.aside) === true
     if (lastUser) replacedIds = cached.filter((message) => message.createdAt > lastUser.createdAt).map((message) => message.id)
   }
   const optimisticUser: Message | null = editedUser
@@ -212,7 +218,7 @@ export async function startTurn(
     key,
     conversationId: request.conversationId ?? null,
     draftId,
-    aside: request.aside === true,
+    aside,
     userMessage: optimisticUser,
     editMessageId: request.editMessageId ?? null,
     replacedIds,
@@ -228,6 +234,7 @@ export async function startTurn(
     todos: null,
     mode: null,
     status: 'waiting',
+    saved: false,
     error: null,
     model: request.model ?? '',
     ...(options.shown && { ...options.shown, key }),
@@ -240,11 +247,17 @@ export async function startTurn(
   let stopped = false
   const waiting = new AbortController()
   let failedAt = 0
-  let failedKept = false
+  let failed: { kept: boolean; below: boolean; question?: Message } = { kept: false, below: false }
   const stop = async () => {
-    // As the server ends it: a new try that failed is dropped, and the answer it was to replace stays,
-    // unless the server kept the new one.
-    if (failedAt) return finish(current()?.replacedIds.length && !failedKept ? null : partial(current() ?? null))
+    // As the server ends it: a new try that failed is dropped, and the question and the answer it was
+    // to replace stay as they were, unless the server kept something of the new one.
+    if (failedAt) {
+      const turn = current() ?? null
+      const again = Boolean(turn?.replacedIds.length || turn?.editMessageId)
+      finish(again && !failed.kept && !failed.below ? null : partial(turn))
+      if (again && turn?.conversationId) void client.invalidateQueries({ queryKey: ['conversation', turn.conversationId] })
+      return
+    }
     stopped = true
     waiting.abort()
     const id = turns.get(key)?.conversationId
@@ -279,9 +292,11 @@ export async function startTurn(
         let messages = old.messages
         // With no replacement answer there is nothing to put in the old
         // branch's place; keep it rather than leaving the chat empty.
-        if (message && turn.replacedIds.length) messages = messages.filter((m) => !turn.replacedIds.includes(m.id))
+        const replaces = message !== null && !failed.below
+        if (replaces && turn.replacedIds.length) messages = messages.filter((m) => !turn.replacedIds.includes(m.id))
+        if (failed.question) messages = [...messages, failed.question]
         if (turn.editMessageId && turn.userMessage) {
-          messages = messages.map((m) => (m.id === turn.editMessageId ? { ...m, content: turn.userMessage!.content } : m))
+          if (replaces) messages = messages.map((m) => (m.id === turn.editMessageId ? { ...m, content: turn.userMessage!.content } : m))
         } else if (turn.userMessage && !messages.some((m) => m.id === turn.userMessage!.id)) {
           messages = [...messages, turn.userMessage]
         }
@@ -320,17 +335,20 @@ export async function startTurn(
         // The reply comes again from its beginning.
         if (draftId) newChatNamed(draftId, event.conversation.id)
         if (options.shown) change(() => ({ text: '', activity: [], tools: [], approval: null, questions: null, secret: null, plan: null, todos: null }))
-        change(() => ({
+        change((turn) => ({
           conversationId: event.conversation.id,
           userMessage: event.userMessage,
           assistantMessageId: event.assistantMessageId,
           model: event.conversation.model,
           mode: event.approvals ?? null,
+          aside: turn.aside || event.userMessage.aside === true,
+          ...(event.edited ? { editMessageId: event.userMessage.id } : {}),
         }))
         if (stopped) void stop()
         if (live) {
           // Its prompt, and whatever else reached the chat since the page loaded.
-          change(() => ({ userMessage: null }))
+          // The new words of an edited question are saved with the answer, so the turn has them until then.
+          if (!event.edited) change(() => ({ userMessage: null }))
           void client.invalidateQueries({ queryKey: ['conversation', event.conversation.id] })
         } else if (isNew) {
           client.setQueryData<ConversationPage>(['conversation', event.conversation.id], { conversation: event.conversation, messages: [event.userMessage] })
@@ -338,15 +356,6 @@ export async function startTurn(
           // A list asked for before the chat was there must not land on top.
           void client.invalidateQueries({ queryKey: ['conversations'] })
           options.onConversation?.(event.conversation)
-        } else if (request.editMessageId) {
-          client.setQueryData<ConversationPage>(['conversation', event.conversation.id], (old) =>
-            old && {
-              ...old,
-              messages: old.messages.map((message) =>
-                message.id === request.editMessageId ? { ...message, content: event.userMessage.content } : message,
-              ),
-            },
-          )
         } else if (!rewrite) {
           client.setQueryData<ConversationPage>(['conversation', event.conversation.id], (old) =>
             // Sent again after a lost answer, it may have been read from the server meanwhile.
@@ -386,9 +395,16 @@ export async function startTurn(
         break
       }
       case 'withdraw': {
-        // A steer replaced the draft that was streaming: remove it without
-        // turning it into a comment in the activity timeline.
+        // Not a comment for the activity timeline: the model took it back, or
+        // a direction came. Then it stays in the chat, before the direction.
         endThought()
+        const { kept, before } = event
+        if (kept)
+          client.setQueryData<ConversationPage>(['conversation', kept.conversationId], (old) => {
+            if (!old || old.messages.some((message) => message.id === kept.id)) return old
+            const at = old.messages.findIndex((message) => message.id === before)
+            return { ...old, messages: old.messages.toSpliced(at < 0 ? old.messages.length : at, 0, kept) }
+          })
         change((turn) => ({
           text: turn.text.endsWith(event.text) ? turn.text.slice(0, turn.text.length - event.text.length) : turn.text,
           status: 'streaming',
@@ -492,11 +508,11 @@ export async function startTurn(
         break
       case 'error':
         failedAt = Date.now()
-        failedKept = event.kept === true
+        failed = { kept: event.kept === true, below: event.below === true, question: event.question }
         markShown(current()?.assistantMessageId)
         // Its list was read again: the model may be gone from it.
         if (event.code === 'model_refused') void client.invalidateQueries({ queryKey: ['models'] })
-        change(() => ({ status: 'error', error: event.message, approval: null, questions: null, secret: null, plan: null }))
+        change(() => ({ status: 'error', saved: failed.kept || failed.below, error: event.message, approval: null, questions: null, secret: null, plan: null }))
         notify('error', current()?.conversationId ?? null)
         break
     }
@@ -509,6 +525,8 @@ export async function startTurn(
     // A stop during tool work may have no answer text yet; the timeline is
     // still work the person can continue from.
     if (!turn.text.trim() && !turn.activity.length) return null
+    // In the place of an older answer it has to be more than thoughts.
+    if (turn.replacedIds.length && !turn.text.trim() && !turn.tools.length) return null
     return {
       id: turn.assistantMessageId,
       conversationId: turn.conversationId,

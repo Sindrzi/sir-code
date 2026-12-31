@@ -60,10 +60,12 @@ function presentedPlan(message: Message): string {
   return plan ? `\n\n<presented_plan title=${JSON.stringify(plan.title)}>\n${clip(plan.plan, 16_000)}\n</presented_plan>` : ''
 }
 
+const UNFINISHED = '[You had not finished this when the next message arrived. The person has read it: it stays in the chat as it is.]'
+
 /** One message as it is sent to the model, with its work attached when asked. */
 export function messageForModel(message: Message, withWork = true): string {
   const trace = withWork ? workTrace(message) : ''
-  if (!trace) return message.content
+  if (!trace) return message.unfinished ? `${message.content}\n\n${UNFINISHED}` : message.content
   const answer = message.content.trim() || '(no answer text in this reply)'
   return `${answer}\n\n<work_trace>\n${trace}\n</work_trace>${presentedPlan(message)}`
 }
@@ -72,7 +74,7 @@ export function messageForModel(message: Message, withWork = true): string {
 export function summaryLine(message: Message): string {
   const role = message.role === 'user' ? 'User' : 'Assistant'
   const trace = workTrace(message, BRIEF)
-  const content = oneLine(message.content, 1_200) || (trace ? '(no answer text yet)' : '')
+  const content = (message.unfinished ? '(not finished) ' : '') + oneLine(message.content, 1_200) || (trace ? '(no answer text yet)' : '')
   if (!trace) return `${role}: ${content}`
   return `${role}: ${content} | ${trace.replace(/\n+/g, ' ')}`
 }

@@ -610,6 +610,9 @@ const MIGRATIONS = [
   // unless the person chose something later.
   `ALTER TABLE prompt_queue ADD COLUMN set_at INTEGER NOT NULL DEFAULT 0`,
   `ALTER TABLE conversations ADD COLUMN model_at INTEGER NOT NULL DEFAULT 0`,
+  // The question a running reply answers in new words, or again further down:
+  // it goes into the chat with a reply that broke off (replyDrafts.ts).
+  `ALTER TABLE reply_drafts ADD COLUMN asked TEXT NOT NULL DEFAULT ''`,
   // The replies of the day this database began to keep generations: those still
   // in a chat, those thrown away and those replaced. Once only, which the row
   // with no id notes.
@@ -679,6 +682,9 @@ export const requireDb: MiddlewareHandler<AppContext> = async (c, next) => {
   await next()
 }
 
+/** The meta of a row that is the unfinished part of a reply, not a reply of its own. */
+export const UNFINISHED_PART = '{"unfinished":true}'
+
 export const id = () => crypto.randomUUID()
 export const isClientId = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)
 export const now = () => Date.now()
@@ -718,6 +724,7 @@ export function mapMessage(r: Row): Message {
     content: r.content as string,
     model: (r.model as string | null) ?? null,
     interrupted: Boolean(r.interrupted),
+    ...(r.meta === UNFINISHED_PART ? { unfinished: true as const } : {}),
     ...(Number(r.aside ?? 0) === 1 ? { aside: true } : {}),
     ...(r.client_id ? { clientId: String(r.client_id) } : {}),
     ...(Number(r.files_changed ?? 0) > 0 ? { filesChanged: Number(r.files_changed) } : {}),

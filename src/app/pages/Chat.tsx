@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { worksAlone } from '../../shared/config'
 import { motion } from 'motion/react'
-import { ArrowDown, ArrowUpRight, Folder, FolderOpen, KeyRound, X } from 'lucide-react'
+import { ArrowDown, ArrowUpRight, Folder, FolderOpen, KeyRound, RefreshCw, X } from 'lucide-react'
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 
@@ -52,7 +52,7 @@ import {
   type QueuedMessage,
 } from '../lib/queuedMessages'
 import { untilLabel } from '../lib/format'
-import { isNotice, messageActions, writtenMessages } from '../lib/notices'
+import { isNotice, isUnanswered, messageActions, writtenMessages } from '../lib/notices'
 import { chatFor, chooseIn, draftOf, isUnsure, newChat, newChatsListed, placeOf, setNewChatFolder, settle, useDraftAt, useNewChat, type Place } from '../lib/newChats'
 import { openProjectMemory } from '../lib/projectMemory'
 import { desktop } from '../lib/desktop'
@@ -722,15 +722,11 @@ export function Chat() {
   // Editing happens on the message itself. The old answer is hidden while the
   // new one is written; the server swaps the branch when the new answer is
   // safely stored.
-  const submitEdit = useCallback(() => {
-    const target = editing
+  const saveEdit = useCallback((target: { id: string; content: string } | null) => {
     if (!target || !id) return
     const content = target.content.trim()
     if (!content) return
     setEditing(null)
-    client.setQueryData<ConversationPage>(['conversation', id], (old) =>
-      old && { ...old, messages: old.messages.map((message) => (message.id === target.id ? { ...message, content } : message)) },
-    )
     void startTurn(client, {
       conversationId: id,
       editMessageId: target.id,
@@ -745,7 +741,8 @@ export function Chat() {
       setEditing(target)
       toast(error instanceof Error ? error.message : 'Could not edit this message', 'danger')
     })
-  }, [client, id, model, effort, approvals, editing, toast])
+  }, [client, id, model, effort, approvals, toast])
+  const submitEdit = useCallback(() => saveEdit(editing), [editing, saveEdit])
 
   const regenerate = useCallback(
     async (replyId?: string) => {
@@ -833,8 +830,14 @@ export function Chat() {
   // What the thread shows: the saved messages, plus the turn in flight. A retry
   // or edit hides the old branch at once, so the chat looks like a first attempt
   // while the replacement is written.
+  // The new words of an edited question are saved only with the answer to them.
   const replacedIds = turn?.replacedIds
-  const messages: Message[] = useMemo(() => (replacedIds?.length ? saved.filter((message) => !replacedIds.includes(message.id)) : saved), [saved, replacedIds])
+  const edited = turn?.editMessageId ? turn.userMessage : null
+  const messages: Message[] = useMemo(() => {
+    const kept = replacedIds?.length ? saved.filter((message) => !replacedIds.includes(message.id)) : saved
+    return edited ? kept.map((message) => (message.id === edited.id ? { ...message, content: edited.content } : message)) : kept
+  }, [saved, replacedIds, edited])
+  const waitsForAnswer = !mine && isUnanswered(messages)
   const pendingUser = mine && turn?.userMessage && !messages.some((m) => m.id === turn.userMessage!.id || (m.clientId && m.clientId === turn.userMessage!.clientId)) ? turn.userMessage : null
   const lastSavedAssistant = [...messages].reverse().find((m) => m.role === 'assistant')
   const copyLastAnswer = async () => {
@@ -877,6 +880,7 @@ export function Chat() {
       toast('Add an API key before retrying.', 'danger')
       return
     }
+    if (id && waitsForAnswer) return void regenerate()
     if (!id || !lastSavedAssistant) {
       toast('There is no answer to retry yet.')
       return
@@ -1174,11 +1178,12 @@ export function Chat() {
                   speed={item.message.speed}
                   model={item.message.model}
                   interrupted={item.message.interrupted}
+                  unfinished={item.message.unfinished}
                   dim={item.message.aside}
                   fileChanges={changedBy.has(item.message.id) ? <FileChanges entry={changedBy.get(item.message.id)!} disabled={busy} onOpen={setUndoing} /> : item.message.filesChanged ? <ChangedElsewhere files={item.message.filesChanged} /> : null}
-                  onRegenerate={item.message.id === lastSavedAssistant?.id && !mine && ai && !away ? () => void regenerate(item.message.id) : undefined}
+                  onRegenerate={item.message.id === lastSavedAssistant?.id && !waitsForAnswer && !mine && ai && !away ? () => void regenerate(item.message.id) : undefined}
                   onContinue={
-                    item.message.interrupted && item.message.id === lastSavedAssistant?.id && !mine && ai && !away
+                    item.message.interrupted && item.message.id === lastSavedAssistant?.id && !waitsForAnswer && !mine && ai && !away
                       ? () => void send('Continue')
                       : undefined
                   }
@@ -1188,7 +1193,7 @@ export function Chat() {
           </div>
         ),
       ),
-    [timeline, waiting, highlightMessage, mine, away, editing, submitEdit, busy, lastSavedAssistant?.id, ai, regenerate, send, changedBy, importedAt],
+    [timeline, waiting, highlightMessage, mine, away, editing, submitEdit, busy, lastSavedAssistant?.id, waitsForAnswer, ai, regenerate, send, changedBy, importedAt],
   )
 
   if ((id && page.isLoading) || (opening && asking)) {
@@ -1312,6 +1317,14 @@ export function Chat() {
           ) : (
             <div className="space-y-6">
               {rows}
+              {waitsForAnswer && ai && !away && !editing && !elsewhere && (
+                <div className="flex justify-end">
+                  <button type="button" onClick={() => void regenerate()} className="flex h-7 items-center gap-1 rounded-[8px] px-2 text-[12px] font-medium text-muted transition-colors hover:bg-surface-2 hover:text-fg max-md:h-11">
+                    <RefreshCw className="size-3" />
+                    Get an answer
+                  </button>
+                </div>
+              )}
               {pendingUser && <UserMessage key={pendingUser.id} content={pendingUser.content} dim={turn?.aside} />}
               {mine && turn && (
                 <AssistantMessage
@@ -1325,8 +1338,11 @@ export function Chat() {
                   dim={turn.aside}
                   error={turn.status === 'error' ? turn.error : null}
                   onRetry={() => {
+                    const { editMessageId, saved: stands, userMessage } = turn
                     dismissTurn(turn.key)
-                    void regenerate()
+                    // An edit that came to nothing is not in the chat: it goes out again.
+                    if (editMessageId && userMessage && !stands) saveEdit({ id: editMessageId, content: userMessage.content })
+                    else void regenerate()
                   }}
                 />
               )}
