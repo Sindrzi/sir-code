@@ -7,6 +7,7 @@ import { AlertTriangle, Check, ChevronRight, Info, Loader2, Pause, X } from 'luc
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 
+import { effortLabel } from '../../shared/config'
 import { isOwnTool } from '../../shared/ownTools'
 import type { Subagent, SubagentDetail, SubagentMessage, SubagentStatus } from '../../shared/types'
 import { ApiError, api } from '../lib/api'
@@ -359,7 +360,7 @@ function SubagentSession({ id, onClose }: { id: string; onClose: () => void }) {
               </div>
               <p className="mt-1 text-[11.5px] text-faint">
                 Started {relative(detail.subagent.createdAt)} · updated {relative(detail.subagent.updatedAt)} · {detail.subagent.model}
-                {detail.subagent.effort ? ` (${detail.subagent.effort})` : ''} · {detail.subagent.approvals === 'ask' ? 'asks before dangerous tools' : 'runs dangerous tools without asking'}
+                {detail.subagent.effort ? ` (${effortLabel(detail.subagent.effort)} thinking)` : ''} · {detail.subagent.approvals === 'ask' ? 'asks before dangerous tools' : 'runs dangerous tools without asking'}
               </p>
               {detail.subagent.status === 'running' && detail.subagent.activity && (
                 <p className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-surface-2 px-2 py-0.5 text-[11.5px] text-muted">

@@ -57,8 +57,8 @@ export async function duplicateConversation(env: Env, db: D1Database, owner: str
   const statements = [
     db
       .prepare(
-        `INSERT INTO conversations (id, owner_sub, title, model, created_at, updated_at, project_id, workdir, pinned, titled, summary, summary_up_to, tokens, cost, imported_at, imported_from, approvals)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?, 0, 0, ?, ?, ?)`,
+        `INSERT INTO conversations (id, owner_sub, title, model, created_at, updated_at, project_id, workdir, pinned, titled, summary, summary_up_to, tokens, cost, imported_at, imported_from, approvals, effort)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?, 0, 0, ?, ?, ?, ?)`,
       )
       .bind(
         nextId,
@@ -75,6 +75,7 @@ export async function duplicateConversation(env: Env, db: D1Database, owner: str
         Number(row.imported_at ?? 0),
         row.imported_from ?? '',
         row.imported_at ? 'ask' : '',
+        row.effort ?? '',
       ),
     db
       .prepare(`INSERT INTO chat_pictures (owner_sub, conversation_id, picture_id, part, media_type, data) SELECT owner_sub, ?, picture_id, part, media_type, data FROM chat_pictures WHERE owner_sub = ? AND conversation_id = ?`)

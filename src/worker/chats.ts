@@ -64,13 +64,13 @@ type Draft = {
 type EffortPick = { effort?: EffortLevel } | { error: string }
 
 /** A model only takes its own levels: one that was asked for is refused, the chat's own is dropped. */
-async function pickEffort(ctx: ChatToolContext, model: ModelId, requested: unknown): Promise<EffortPick> {
+async function pickEffort(ctx: ChatToolContext, model: ModelId, requested: unknown, otherwise: unknown = ctx.effort): Promise<EffortPick> {
   const named = typeof requested === 'string' ? effortNamed(requested) : requested
   if (named !== undefined && named !== null && named !== '' && named !== DEFAULT_EFFORT && !isEffortLevel(named)) {
     return { error: `Unknown thinking effort ${String(requested)}. Use ${EFFORT_LEVELS.join(', ')}.` }
   }
   if (named === DEFAULT_EFFORT) return {}
-  const effort = isEffortLevel(named) ? named : ctx.effort
+  const effort = isEffortLevel(named) ? named : isEffortLevel(otherwise) ? otherwise : undefined
   if (!effort) return {}
   const target = await resolveModel(ctx.env, ctx.owner, model)
   const thinking = target ? (await capabilitiesOf(ctx.env, target))?.thinking : undefined
@@ -133,9 +133,9 @@ async function createChats(ctx: ChatToolContext, input: unknown): Promise<ToolOu
     drafts.map((chat) =>
       ctx.db
         .prepare(
-          `INSERT INTO conversations (id, owner_sub, title, model, project_id, created_at, updated_at, titled, workdir, approvals, schedule_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO conversations (id, owner_sub, title, model, project_id, created_at, updated_at, titled, workdir, approvals, schedule_id, effort) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
-        .bind(chat.id, ctx.owner, chat.title, chat.model, ctx.projectId, t, t, chat.titled, ctx.workdir, ctx.approvals, ctx.scheduleId),
+        .bind(chat.id, ctx.owner, chat.title, chat.model, ctx.projectId, t, t, chat.titled, ctx.workdir, ctx.approvals, ctx.scheduleId, chat.effort ?? ''),
     ),
   )
   const started: ChatLaunch[] = launches.map((chat) => ({
@@ -169,14 +169,14 @@ async function listChats(ctx: ChatToolContext, input: unknown): Promise<ToolOutc
   const filter = query ? 'AND (instr(lower(title), lower(?)) > 0 OR instr(id, ?) > 0)' : ''
   const statement = ctx.db
     .prepare(
-      `SELECT id, title, model, project_id, pinned, archived, updated_at FROM conversations WHERE owner_sub = ? ${filter} ORDER BY pinned DESC, updated_at DESC LIMIT ?`,
+      `SELECT id, title, model, effort, project_id, pinned, archived, updated_at FROM conversations WHERE owner_sub = ? ${filter} ORDER BY pinned DESC, updated_at DESC LIMIT ?`,
     )
     .bind(...(query ? [ctx.owner, query, query, limit] : [ctx.owner, limit]))
-  const rows = await statement.all<{ id: string; title: string; model: string; project_id: string | null; pinned: number; archived: number; updated_at: number }>()
+  const rows = await statement.all<{ id: string; title: string; model: string; effort: string; project_id: string | null; pinned: number; archived: number; updated_at: number }>()
   if (!rows.results.length) return { output: query ? `No chats match “${query}”.` : 'There are no chats yet.' }
   const lines = rows.results.map((row) => {
     const when = new Date(row.updated_at).toISOString().slice(0, 16).replace('T', ' ')
-    return `- ${row.id} — “${row.title}”${row.pinned ? ' · pinned' : ''}${row.archived ? ' · archived' : ''} · ${row.model} · ${row.project_id ? 'project' : 'no project'} · updated ${when} UTC`
+    return `- ${row.id} — “${row.title}”${row.pinned ? ' · pinned' : ''}${row.archived ? ' · archived' : ''} · ${row.model}${row.effort ? ` (${effortLabel(row.effort)} thinking)` : ''} · ${row.project_id ? 'project' : 'no project'} · updated ${when} UTC`
   })
   return { output: [`${query ? `Chats matching “${query}”` : 'This account\'s recent chats'} (${rows.results.length}):`, ...lines].join('\n') }
 }
@@ -228,9 +228,9 @@ async function startChat(ctx: ChatToolContext, input: unknown): Promise<ToolOutc
   const content = text(value.content, MAX_MESSAGE_CHARS)
   if (!content) return { error: 'Give the chat a message to work on.' }
   const row = await ctx.db
-    .prepare(`SELECT id, title, model FROM conversations WHERE owner_sub = ? AND id = ?`)
+    .prepare(`SELECT id, title, model, effort FROM conversations WHERE owner_sub = ? AND id = ?`)
     .bind(ctx.owner, conversationId)
-    .first<{ id: string; title: string; model: string }>()
+    .first<{ id: string; title: string; model: string; effort: string }>()
   if (!row) return { error: 'That chat does not exist in this account.' }
   const wanted = value.model !== undefined && value.model !== null ? await resolveModel(ctx.env, ctx.owner, value.model) : null
   if (value.model !== undefined && value.model !== null && !wanted) {
@@ -239,15 +239,16 @@ async function startChat(ctx: ChatToolContext, input: unknown): Promise<ToolOutc
   const gone = wanted ? null : await missingChatgptModel(ctx.env, ctx.owner, row.model)
   if (gone) return { error: `${gone} Give start_chat one from list_models if the person agrees.` }
   const model: ModelId = wanted?.id ?? ((await resolveModel(ctx.env, ctx.owner, row.model)) ? row.model : ctx.model)
-  const picked = await pickEffort(ctx, model, value.effort)
+  // Without one asked for, that chat goes on with its own level, not with this chat's.
+  const picked = await pickEffort(ctx, model, value.effort, row.effort)
   if ('error' in picked) return { error: picked.error }
   const used = await repliesToday(ctx.db, ctx.owner)
   if (used >= DAILY_MESSAGE_LIMIT) {
     return { error: `Today's limit of ${DAILY_MESSAGE_LIMIT} replies is reached. Try again when it resets.` }
   }
   await ctx.db
-    .prepare(`UPDATE conversations SET model = ?, updated_at = ? WHERE owner_sub = ? AND id = ?`)
-    .bind(model, now(), ctx.owner, conversationId)
+    .prepare(`UPDATE conversations SET model = ?, effort = ?, updated_at = ? WHERE owner_sub = ? AND id = ?`)
+    .bind(model, picked.effort ?? '', now(), ctx.owner, conversationId)
     .run()
   const updated = await ctx.db.prepare(`SELECT * FROM conversations WHERE owner_sub = ? AND id = ?`).bind(ctx.owner, conversationId).first<Record<string, unknown>>()
   const launch: ChatLaunch = {
@@ -270,9 +271,9 @@ async function updateChat(ctx: ChatToolContext, input: unknown): Promise<ToolOut
   const conversationId = text(value.id, 100)
   if (!conversationId) return { error: 'Give the id of the chat to update, from list_chats.' }
   const row = await ctx.db
-          .prepare(`SELECT id, title, model, pinned, project_id, archived FROM conversations WHERE owner_sub = ? AND id = ?`)
+          .prepare(`SELECT id, title, model, effort, pinned, project_id, archived FROM conversations WHERE owner_sub = ? AND id = ?`)
     .bind(ctx.owner, conversationId)
-    .first<{ id: string; title: string; model: string; pinned: number; project_id: string | null; archived: number }>()
+    .first<{ id: string; title: string; model: string; effort: string; pinned: number; project_id: string | null; archived: number }>()
   if (!row) return { error: 'That chat does not exist in this account.' }
   let title = row.title
   if (value.title !== undefined) {
@@ -285,6 +286,12 @@ async function updateChat(ctx: ChatToolContext, input: unknown): Promise<ToolOut
     const known = await resolveModel(ctx.env, ctx.owner, value.model)
     if (!known) return { error: `Unknown model ${String(value.model)}.` }
     model = known.id
+  }
+  let effort = row.effort
+  if ((value.model !== undefined && value.model !== null) || (value.effort !== undefined && value.effort !== null)) {
+    const picked = await pickEffort(ctx, model, value.effort, row.effort)
+    if ('error' in picked) return { error: picked.error }
+    effort = picked.effort ?? ''
   }
   let pinned = Boolean(row.pinned)
   if (value.pinned !== undefined) {
@@ -305,19 +312,19 @@ async function updateChat(ctx: ChatToolContext, input: unknown): Promise<ToolOut
       projectId = value.projectId
     } else return { error: 'The project id must be text, or null to remove the chat from its project.' }
   }
-  if (value.title === undefined && value.model === undefined && value.pinned === undefined && value.projectId === undefined && value.archived === undefined) {
-    return { error: 'Give at least one change: title, model, pinned, projectId or archived.' }
+  if (value.title === undefined && value.model === undefined && value.effort === undefined && value.pinned === undefined && value.projectId === undefined && value.archived === undefined) {
+    return { error: 'Give at least one change: title, model, effort, pinned, projectId or archived.' }
   }
   // Without a title of its own the change leaves the name alone: the chat may be getting it right now.
   await ctx.db
-    .prepare(`UPDATE conversations SET title = COALESCE(?, title), model = ?, pinned = ?, titled = MAX(titled, ?), project_id = ?, archived = ? WHERE owner_sub = ? AND id = ?`)
-    .bind(value.title === undefined ? null : title, model, pinned ? 1 : 0, value.title === undefined ? 0 : 1, projectId, archived ? 1 : 0, ctx.owner, conversationId)
+    .prepare(`UPDATE conversations SET title = COALESCE(?, title), model = ?, effort = ?, pinned = ?, titled = MAX(titled, ?), project_id = ?, archived = ? WHERE owner_sub = ? AND id = ?`)
+    .bind(value.title === undefined ? null : title, model, effort, pinned ? 1 : 0, value.title === undefined ? 0 : 1, projectId, archived ? 1 : 0, ctx.owner, conversationId)
     .run()
   if (archived && !row.archived && (await pauseGoal(ctx.db, ctx.owner, conversationId, 'archived')) && conversationId !== ctx.conversationId) replies.stop(conversationId)
   if (value.title !== undefined) tellName(conversationId, title)
   const updated = await ctx.db.prepare(`SELECT * FROM conversations WHERE owner_sub = ? AND id = ?`).bind(ctx.owner, conversationId).first<Record<string, unknown>>()
   return {
-    output: `Updated “${title}” (${conversationId}): model ${model}, ${pinned ? 'pinned' : 'not pinned'}, ${archived ? 'archived' : 'active'}, ${projectId ? `project ${projectId}` : 'no project'}.`,
+    output: `Updated “${title}” (${conversationId}): model ${model}, ${effort ? effortLabel(effort) : 'default'} thinking, ${pinned ? 'pinned' : 'not pinned'}, ${archived ? 'archived' : 'active'}, ${projectId ? `project ${projectId}` : 'no project'}.`,
     ...(updated ? { chatsChanged: { updated: mapConversation(updated) } } : {}),
   }
 }

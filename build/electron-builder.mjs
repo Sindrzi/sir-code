@@ -18,6 +18,8 @@ export default {
   // Python, PowerShell and node read files of the app from the disk.
   asar: false,
   npmRebuild: false,
+  // An alpha is announced in latest.yml like every version.
+  detectUpdateChannel: false,
   publish: { provider: 'github', owner: 'sindrzi', repo: 'sir-code', releaseType: 'release' },
   win: { icon: path.join(assets, 'icon.ico'), target: ['nsis', 'msiWrapped'], executableName: 'Sir Code' },
   linux: { icon: path.join(assets, 'icon.png'), target: ['dir'], category: 'Development' },

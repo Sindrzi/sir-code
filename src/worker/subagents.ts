@@ -18,6 +18,8 @@ import {
   UNLIMITED_SUBAGENTS,
   isSubagentLimit,
   isApprovalMode,
+  DEFAULT_EFFORT,
+  effortLabel,
   effortNamed,
   isEffortLevel,
   type ApprovalMode,
@@ -30,7 +32,7 @@ import { availableModels, capabilitiesOf, complete, isModelId, missingChatgptMod
 import { AiError, rejection, toldAgent, unusableCalls } from './modelStream'
 import { messageNeedsApproval, runMessageTool } from './agentMessages'
 import { whyInAuto } from './chatMode'
-import { takesLevel } from './modelCatalog'
+import { levelsOf, takesLevel } from './modelCatalog'
 import { chatPlace, judgeCall } from './rules'
 import { checkSecrets, planSecrets, USES_SECRETS, type SecretUse } from './secrets'
 import { loadProjectMemory, openChatFolders, projectMemoryPrompt } from './projectMemory'
@@ -1115,8 +1117,14 @@ export async function runSubagentTool(ctx: ToolContext, name: string, input: unk
       const requestedEffort = field(input, 'effort')
       const level = typeof requestedEffort === 'string' ? effortNamed(requestedEffort) : ctx.effort
       const target = wanted ?? (await resolveModel(ctx.env, ctx.owner, model))
-      // What the helper's model does not take is left to the model.
-      const effort = isEffortLevel(level) && (!target || takesLevel((await capabilitiesOf(ctx.env, target))?.thinking, level)) ? level : ''
+      // The caller's own level is left out where the helper's model does not take it.
+      const thinking = target ? (await capabilitiesOf(ctx.env, target))?.thinking : undefined
+      const effort = isEffortLevel(level) && (!target || takesLevel(thinking, level)) ? level : ''
+      // One that was asked for is not dropped in silence.
+      if (typeof requestedEffort === 'string' && requestedEffort.trim() && !effort && level !== DEFAULT_EFFORT) {
+        const accepted = levelsOf(thinking)
+        return { error: `${model} does not accept the ${requestedEffort} thinking effort. ${accepted.length ? `It accepts ${accepted.join(', ')}.` : 'It has none to choose; leave effort out.'}` }
+      }
       const title = clean(field(input, 'title'), MAX_TITLE_CHARS) || task.split('\n')[0].slice(0, MAX_TITLE_CHARS)
       const subagentId = id()
       // The helper lists categories in its parent's order and starts with the
@@ -1146,7 +1154,7 @@ export async function runSubagentTool(ctx: ToolContext, name: string, input: unk
       }
       schedule(subagentId)
       return {
-        output: `Started "${title}" (id: ${subagentId}, level ${depth}) with the task: ${task}\nIt is working now. Use list_subagents to see its status, wait_subagent to wait for its report, send_subagent_message to steer or queue more work, and stop_subagent to pause it.`,
+        output: `Started "${title}" (id: ${subagentId}, level ${depth}) on ${model} with ${effort ? effortLabel(effort) : 'default'} thinking and the task: ${task}\nIt is working now. Use list_subagents to see its status, wait_subagent to wait for its report, send_subagent_message to steer or queue more work, and stop_subagent to pause it.`,
       }
     }
 

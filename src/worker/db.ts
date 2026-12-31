@@ -1,6 +1,6 @@
 import type { MiddlewareHandler } from 'hono'
 
-import { isApprovalMode } from '../shared/config'
+import { isApprovalMode, isEffortLevel } from '../shared/config'
 import type { ActivityStep, Conversation, Message, ReplySpeed, ToolCall, TokenUsage } from '../shared/types'
 import type { AppContext } from './env'
 import { readSpeed } from './speed'
@@ -642,6 +642,7 @@ export function mapConversation(r: Row): Conversation {
     id: r.id as string,
     title: r.title as string,
     model: r.model as string,
+    effort: isEffortLevel(r.effort) ? r.effort : '',
     createdAt: Number(r.created_at),
     updatedAt: Number(r.updated_at),
     projectId: (r.project_id as string | null | undefined) ?? null,

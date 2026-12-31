@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 
+import { DEFAULT_EFFORT } from '../../shared/config'
 import type { ChatGptList, Conversation, ConversationMark, Me, MemoryFact, MemoryNote, MemoryNoteFull, Message, Project, SearchHit } from '../../shared/types'
 import type { TransportRequest } from '../../shared/transport'
 import { forgetChats } from './keptForReload'
@@ -155,8 +156,8 @@ export function useSetConversationModel() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: ({ id, model, effort }: { id: string; model: string; effort?: string }) => api<{ conversation: Conversation }>(`/conversations/${id}`, { method: 'PATCH', json: { model, effort } }),
-    onMutate: ({ id, model }) => {
-      client.setQueryData<ConversationPage>(['conversation', id], (old) => old && { ...old, conversation: { ...old.conversation, model } })
+    onMutate: ({ id, model, effort }) => {
+      client.setQueryData<ConversationPage>(['conversation', id], (old) => old && { ...old, conversation: { ...old.conversation, model, ...(effort === undefined ? {} : { effort: effort === DEFAULT_EFFORT ? '' : effort }) } })
     },
   })
 }

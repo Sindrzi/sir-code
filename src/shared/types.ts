@@ -14,6 +14,8 @@ export interface Conversation {
   id: string
   title: string
   model: string
+  /** Its thinking level; empty is the model's default. An older computer does not say. */
+  effort?: string
   createdAt: number
   updatedAt: number
   /** The project this chat belongs to, when it belongs to one. */

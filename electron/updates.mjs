@@ -12,13 +12,14 @@ export const RELEASES = 'https://github.com/sindrzi/sir-code/releases'
 const LATEST = 'https://api.github.com/repos/sindrzi/sir-code/releases/latest'
 const EVERY = 6 * 60 * 60_000
 
-/** Whether `one` is a later version than `two`; both like 1.2.3. */
+/** Whether `one` is a later version than `two`; both like 1.2.3 or 1.2.3-alpha.2, which comes before 1.2.3. */
 export function isNewer(one, two) {
-  const numbers = (version) => (/^v?(\d+)\.(\d+)\.(\d+)/.exec(String(version)) ?? []).slice(1).map(Number)
-  const [a, b] = [numbers(one), numbers(two)]
-  if (a.length !== 3 || b.length !== 3) return false
-  const at = a.findIndex((part, index) => part !== b[index])
-  return at >= 0 && a[at] > b[at]
+  const read = (version) => /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9a-z.-]+))?/i.exec(String(version))
+  const [a, b] = [read(one), read(two)]
+  if (!a || !b) return false
+  for (const at of [1, 2, 3]) if (a[at] !== b[at]) return Number(a[at]) > Number(b[at])
+  if (!a[4] || !b[4]) return !a[4] && Boolean(b[4])
+  return a[4].localeCompare(b[4], 'en', { numeric: true }) > 0
 }
 
 /** GitHub gives the notes as HTML through the updater and as Markdown itself. */
@@ -72,6 +73,8 @@ export function createUpdates({ version, updater = null, file, tell = () => {}, 
     updater.autoDownload = false
     updater.autoInstallOnAppQuit = auto
     updater.allowDowngrade = false
+    // An alpha would look for a file of its own; every release has latest.yml.
+    updater.allowPrerelease = false
     updater.on('download-progress', ({ percent }) => state.status === 'downloading' && set({ percent: Math.floor(percent) }))
     // Every failure also rejects the call it belongs to; without a listener it would end the app.
     updater.on('error', () => {})

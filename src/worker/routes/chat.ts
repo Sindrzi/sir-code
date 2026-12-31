@@ -403,6 +403,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
       project_id: startProject,
       titled: 0,
       workdir: startWorkdir,
+      effort: effort ?? '',
     }
     statements.push(
       db
@@ -411,6 +412,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
     )
   } else {
     conversationRow.model = model
+    conversationRow.effort = effort ?? ''
     conversationRow.updated_at = t
     statements.push(
       db
