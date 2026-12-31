@@ -3,6 +3,7 @@
 // with its next result.
 
 import fs from 'node:fs'
+import path from 'node:path'
 
 import { within } from './webInput.mjs'
 
@@ -50,14 +51,17 @@ const askedFor = ({ dialogType, messageText }) => {
   const [, type, message] = messageText.startsWith(MARK) ? (/^(prompt|print):([^]*)$/.exec(messageText.slice(MARK.length)) ?? []) : []
   return type ? { type, message } : { type: dialogType, message: messageText }
 }
+/** Whether `file` is `folder` or lies in it. */
+const inside = (folder, file) => file === folder || file.startsWith(folder.endsWith(path.sep) ? folder : folder + path.sep)
 const hostOf = (url) => (URL.canParse(url) ? new URL(url).host : 'A page')
 
 /**
  * `agents(id)` says whether an agent works in that page, `ask` puts a question
- * to the person and answers whether they allow it, `tell(id, text)` says a line
+ * to the person and answers whether they allow it, `askNow` does the same but
+ * returns the answer at once, `tell(id, text)` says a line
  * to the person who looks at the page.
  */
-export function createWebGuard({ agents, ask, tell = () => {} }) {
+export function createWebGuard({ agents, ask, askNow = () => false, tell = () => {} }) {
   const notes = new Map()
   const on = new Set()
   /** The pages that are just getting their own functions back. */
@@ -112,6 +116,18 @@ export function createWebGuard({ agents, ask, tell = () => {} }) {
     if (sessions.has(session)) return
     sessions.add(session)
     const allowed = new Set()
+    /** What the person said about each file or folder a site wanted to change. */
+    const answers = []
+    // Electron takes the answer for a file only at once: a "no" here is final for the page, and it cannot ask later.
+    const mayUse = (host, { fileAccessType, filePath = '', isDirectory }) => {
+      // Reading is what the person gave by choosing it.
+      if (fileAccessType !== 'writable') return true
+      const known = answers.find((entry) => entry.host === host && (entry.allow ? inside(entry.file, filePath) : entry.file === filePath))
+      if (known) return known.allow
+      const allow = Boolean(askNow(`${host} wants to change ${isDirectory ? 'the files in the folder' : 'the file'} ${filePath}.`))
+      answers.push({ host, file: filePath, allow })
+      return allow
+    }
     session.on('will-download', (event, item, contents) => {
       if (!contents || !agents(contents.id)) return
       event.preventDefault()
@@ -126,6 +142,7 @@ export function createWebGuard({ agents, ask, tell = () => {} }) {
         return answer(false)
       }
       const from = details.securityOrigin || details.requestingUrl || contents.getURL()
+      if (permission === 'fileSystem') return answer(mayUse(hostOf(from), details))
       const key = `${hostOf(from)} ${permission} ${(details.mediaTypes ?? []).join()}`
       if (allowed.has(key) && permission !== 'openExternal') return answer(true)
       if (!name) return answer(false)
@@ -137,9 +154,10 @@ export function createWebGuard({ agents, ask, tell = () => {} }) {
         () => answer(false),
       )
     })
-    session.setPermissionCheckHandler((contents, permission, origin) => {
+    session.setPermissionCheckHandler((contents, permission, origin, details) => {
       if (FREE.has(permission)) return true
       if (contents && agents(contents.id)) return false
+      if (permission === 'fileSystem') return mayUse(hostOf(origin), details ?? {})
       return FREE_FOR_PERSON.has(permission) || [...allowed].some((key) => key.startsWith(`${hostOf(origin)} ${permission} `))
     })
   }
