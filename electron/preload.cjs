@@ -119,6 +119,12 @@ contextBridge.exposeInMainWorld('sircodeDesktop', {
     ipcRenderer.on('sircode:web-close', handler)
     return () => ipcRenderer.removeListener('sircode:web-close', handler)
   },
+  /** A page, or the person on it, asked for a link in a new tab. */
+  onWebNewTab: (listener) => {
+    const handler = (_event, payload) => listener(payload)
+    ipcRenderer.on('sircode:web-new-tab', handler)
+    return () => ipcRenderer.removeListener('sircode:web-new-tab', handler)
+  },
   /** Something was refused in a page on screen because an agent uses it. */
   onWebRefused: (listener) => {
     const handler = (_event, payload) => listener(payload)

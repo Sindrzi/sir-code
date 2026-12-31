@@ -28,6 +28,7 @@ import {
 import { READ_ANNOTATION, START_ANNOTATION, STOP_ANNOTATION, installAnnotation } from './annotation.mjs'
 import { attachPaths, copyIntoWorkspace } from './attachments.mjs'
 import { createChatPages } from './chatPages.mjs'
+import { createWindowGate, pageMenu } from './pageMenu.mjs'
 import { connectChatGpt, moveChatGptHint } from './chatgpt-auth.mjs'
 import { createWebGuard, PAGE_SCRIPT } from './webGuard.mjs'
 import { keyEvent, webInput, within } from './webInput.mjs'
@@ -228,9 +229,34 @@ const watchWeb = (contents) => {
     if (isMainFrame) record('error', `Load failed (${code}): ${description} — ${validatedURL}`)
   })
   contents.on('render-process-gone', (_event, details) => record('error', `Renderer process gone: ${details?.reason ?? 'unknown'}`))
+  const openTab = (url, private_) => sendToWindow('sircode:web-new-tab', { id, url, private: private_ })
+  const gate = createWindowGate()
+  contents.on('context-menu', (_event, params) => {
+    if (pages.hidden(id)) return
+    const items = pageMenu(params, {
+      openTab,
+      load: (url) => void contents.loadURL(url).catch(() => {}),
+      external: (url) => void shell.openExternal(url),
+      copy: (text) => clipboard.writeText(text),
+      copyImage: () => contents.copyImageAt(params.x, params.y),
+      download: (url) => contents.downloadURL(url),
+      edit: (action) => contents[action](),
+      url: () => contents.getURL(),
+      canGoBack: () => contents.navigationHistory.canGoBack(),
+      canGoForward: () => contents.navigationHistory.canGoForward(),
+      back: () => contents.navigationHistory.goBack(),
+      forward: () => contents.navigationHistory.goForward(),
+      reload: () => contents.reload(),
+      inspect: (x, y) => contents.inspectElement(x, y),
+    })
+    Menu.buildFromTemplate(items).popup({ window: appWindow() ?? undefined })
+  })
   try {
     contents.setWindowOpenHandler(({ url }) => {
-      void shell.openExternal(url)
+      const way = gate(url, pages.agents(id))
+      if (way === 'tab') openTab(url)
+      else if (way === 'here') void contents.loadURL(url).catch(() => {})
+      else if (way === 'system') void shell.openExternal(url)
       return { action: 'deny' }
     })
   } catch {

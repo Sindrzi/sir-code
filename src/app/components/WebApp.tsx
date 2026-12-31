@@ -124,8 +124,9 @@ export function WebApp({
   initialUrl?: string
   active?: boolean
   privateTab?: boolean
-  onNewTab?: () => void
-  onNewPrivateTab?: () => void
+  /** Opens a tab, at `url` if one is given. */
+  onNewTab?: (url?: string) => void
+  onNewPrivateTab?: (url?: string) => void
   onViewportChange?: (size: { width: number; height: number } | null) => void
 }) {
   const bridge = desktop()
@@ -375,6 +376,18 @@ export function WebApp({
     if (contentsId) return () => void bridge?.web?.unregister(contentsId)
   }, [bridge, contentsId])
 
+  const openers = useRef({ onNewTab, onNewPrivateTab })
+  openers.current = { onNewTab, onNewPrivateTab }
+  useEffect(
+    () =>
+      bridge?.onWebNewTab?.((asked) => {
+        if (asked.id !== contentsId) return
+        const { onNewTab: open, onNewPrivateTab: openPrivate } = openers.current
+        // A private page's links stay private.
+        ;(asked.private || privateTab ? openPrivate : open)?.(asked.url)
+      }),
+    [bridge, contentsId, privateTab],
+  )
   useEffect(() => bridge?.onWebRefused?.(({ id, text }) => id === contentsId && setRefused({ text })), [bridge, contentsId])
   useEffect(() => {
     if (!refused) return
@@ -723,6 +736,8 @@ export function WebApp({
               ref={webview}
               src={closed ? 'about:blank' : src}
               partition={privateTab ? 'sircode-browser-private' : BROWSER_PARTITION}
+              // Without this a link that asks for a new window does nothing at all. The app decides where it goes.
+              allowpopups="true"
               className="absolute inset-0 h-full w-full border-0"
             />
           </div>

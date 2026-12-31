@@ -244,8 +244,8 @@ export function Shell() {
   }, [location.pathname, navigate])
   const active = tabs.find((tab) => tab.id === activeTab)
   const activeApp = APPS.find((app) => app.id === active?.app)
-  const openApp = (id: AppId, options?: { private?: boolean }) => {
-    const tab: AppTab = { id: tabId(), app: id, ...(options?.private ? { private: true } : {}) }
+  const openApp = (id: AppId, options?: { private?: boolean; url?: string }) => {
+    const tab: AppTab = { id: tabId(), app: id, ...(options?.private ? { private: true } : {}), ...(options?.url ? { url: options.url } : {}) }
     updateChat((current) => ({ ...current, tabs: [...current.tabs, tab], active: tab.id, open: true }))
   }
   const setActiveTab = (id: string | null) => updateChat((current) => ({ ...current, active: id, open: true }))
@@ -533,8 +533,8 @@ export function Shell() {
                     initialUrl={tab.at ?? tab.url}
                     active={front}
                     privateTab={tab.private}
-                    onNewTab={() => openApp('browser')}
-                    onNewPrivateTab={() => openApp('browser', { private: true })}
+                    onNewTab={(url) => openApp('browser', { url })}
+                    onNewPrivateTab={(url) => openApp('browser', { private: true, url })}
                     onViewportChange={setStage}
                   />
                 </div>
