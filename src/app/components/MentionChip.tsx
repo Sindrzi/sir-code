@@ -79,7 +79,7 @@ export function useOpenMention() {
       const files = desktop()?.files
       const found = await readMention(kind, ref, place)
       // Without the desktop window there is no sidebar viewer to open it in.
-      if (!found.path || !(await files?.open(found.path))) openAttachmentPreview([{ label, ready: found }])
+      if (!found.path || !(await files?.open(found.path, null))?.ok) openAttachmentPreview([{ label, ready: found }])
     } catch (error) {
       toast(error instanceof Error ? error.message : 'Could not open this.', 'danger')
     }

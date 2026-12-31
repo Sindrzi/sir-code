@@ -28,6 +28,9 @@ import {
 import { READ_ANNOTATION, START_ANNOTATION, STOP_ANNOTATION, installAnnotation } from './annotation.mjs'
 import { attachPaths, copyIntoWorkspace } from './attachments.mjs'
 import { createChatPages } from './chatPages.mjs'
+import { createPathFinder, isNetwork } from './filePaths.mjs'
+import { listView, officeView, readView, saveView } from './fileView.mjs'
+import { createOpener, fileMenu } from './openWith.mjs'
 import { createWindowGate, pageMenu } from './pageMenu.mjs'
 import { createPageNotices } from './pageNotices.mjs'
 import { connectChatGpt, moveChatGptHint } from './chatgpt-auth.mjs'
@@ -1507,16 +1510,53 @@ onTerminalOutput((id, text) => {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('sircode:terminal-data', { id, text })
 })
 
-ipcMain.handle('sircode:terminal-open', (_event, shell) => openUserTerminal({ cwd: workspace, shell }))
+ipcMain.handle('sircode:terminal-open', (_event, shell, cwd) => openUserTerminal({ cwd: typeof cwd === 'string' && path.isAbsolute(cwd) && existsSync(cwd) ? cwd : workspace, shell }))
 ipcMain.handle('sircode:terminal-write', (_event, id, input) => writeUserTerminal(id, input))
 ipcMain.handle('sircode:terminal-snapshot', (_event, id) => terminalSnapshot(id))
 ipcMain.handle('sircode:terminal-shell', (_event, id, shell) => switchUserTerminalShell(id, shell))
 ipcMain.handle('sircode:terminal-close', (_event, id) => closeUserTerminal(id))
 
 // The Files app in the right sidebar: listings, text, and streamable preview URLs.
-ipcMain.handle('sircode:files-list', (_event, folder) => service?.listFolder?.(folder))
-ipcMain.handle('sircode:files-read', (_event, file) => service?.readTextForPreview?.(file))
-ipcMain.handle('sircode:files-preview', (_event, file) => service?.previewUrl?.(file))
+// The person may open every file and folder of the computer here; what the agent
+// may read is decided in agent-service.mjs and stays as it is.
+ipcMain.handle('sircode:files-list', (_event, folder) => listView(String(folder)))
+ipcMain.handle('sircode:files-read', (_event, file) => readView(String(file)))
+ipcMain.handle('sircode:files-save', (_event, file, change) => saveView(String(file), change ?? {}))
+ipcMain.handle('sircode:files-office', (_event, file) => officeView(String(file)))
+ipcMain.handle('sircode:files-preview', (_event, file) => service?.personUrl?.(file))
+
+let finder = null
+/** The workspace can change while the app runs. */
+const pathFinder = () => (finder?.root === workspace ? finder.find : (finder = { root: workspace, find: createPathFinder({ root: workspace, home: app.getPath('home') }) }).find)
+const opener = createOpener({
+  shell,
+  dialog,
+  clipboard,
+  window: () => mainWindow,
+  panel: (file, folder, line) => sendToWindow('sircode:preview', { path: file, folder, ...(line ? { line } : {}) }),
+  failed: (message) => sendToWindow('sircode:files-problem', { message }),
+})
+const NOT_THERE = 'There is no such file or folder.'
+/** When only a name was written and several files have it, the person picks one. */
+const pickMatch = (matches, items) =>
+  Menu.buildFromTemplate(matches.map((match) => ({ label: match.path.replace(/&/g, '&&'), ...items(match) }))).popup({ window: mainWindow ?? undefined })
+
+ipcMain.handle('sircode:files-find', (_event, text, base) => pathFinder().find(text, base))
+ipcMain.handle('sircode:files-open', async (_event, text, base) => {
+  const { matches, line } = await pathFinder().resolve(text, base)
+  if (!matches.length) return { ok: false, error: NOT_THERE }
+  if (matches.length > 1) pickMatch(matches, (match) => ({ click: () => opener.act.panel(match.path, match.dir, line) }))
+  else opener.act.panel(matches[0].path, matches[0].dir, line)
+  return { ok: true }
+})
+ipcMain.handle('sircode:files-menu', async (_event, text, base) => {
+  const [{ matches, line }, apps] = await Promise.all([pathFinder().resolve(text, base), opener.apps()])
+  if (!matches.length) return { ok: false, error: NOT_THERE }
+  const menuOf = (match) => fileMenu({ ...match, line, apps }, opener.act)
+  if (matches.length > 1) pickMatch(matches, (match) => ({ submenu: menuOf(match) }))
+  else Menu.buildFromTemplate(menuOf(matches[0])).popup({ window: mainWindow ?? undefined })
+  return { ok: true }
+})
 
   // The Artifacts panel: list, create, import, open, export and remove.
   const artifactsWithUrls = async () => {
@@ -1559,18 +1599,15 @@ ipcMain.handle('sircode:files-preview', (_event, file) => service?.previewUrl?.(
     await service?.removeArtifact?.(id)
     return true
   })
-  // A file link in a reply opens in the sidebar; a linked server entry can be
-  // started from the play button beside it.
-  ipcMain.handle('sircode:files-open', async (_event, file) => {
+  // A linked server entry can be started from the play button beside it.
+  // Asked for each link that is drawn, so not for a file on another computer.
+  const planOf = async (file, base) => {
+    const { matches } = isNetwork(String(file)) ? { matches: [] } : await pathFinder().resolve(file, base)
+    return matches.length === 1 ? ((await service?.serverPlan?.(matches[0].path)) ?? null) : null
+  }
+  ipcMain.handle('sircode:files-server', async (_event, file, base) => {
     try {
-      return (await service?.openFile?.(file)) ?? false
-    } catch {
-      return false
-    }
-  })
-  ipcMain.handle('sircode:files-server', async (_event, file) => {
-    try {
-      return (await service?.serverPlan?.(file)) ?? null
+      return await planOf(file, base)
     } catch {
       return null
     }
@@ -1625,9 +1662,9 @@ ipcMain.handle('sircode:files-preview', (_event, file) => service?.previewUrl?.(
     })
     return opened
   }
-  ipcMain.handle('sircode:files-start-server', async (_event, file, chat) => {
+  ipcMain.handle('sircode:files-start-server', async (_event, file, chat, base) => {
     try {
-      const plan = await service?.serverPlan?.(file)
+      const plan = await planOf(file, base)
       if (!plan) return { ok: false, error: 'This file does not start a web server.' }
       return await startDevServer(plan, chat)
     } catch (error) {

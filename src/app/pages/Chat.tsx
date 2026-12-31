@@ -12,6 +12,7 @@ import { ApprovalCard } from '../components/ApprovalCard'
 import { ChatUsage } from '../components/ChatUsage'
 import { AttachmentPreview } from '../components/AttachmentPreview'
 import { Composer } from '../components/Composer'
+import { FileBase } from '../components/FileLink'
 import { AssistantMessage, UserMessage } from '../components/Message'
 import { MessageQueue } from '../components/MessageQueue'
 import { PlanCard } from '../components/PlanCard'
@@ -1207,7 +1208,7 @@ export function Chat() {
   const inProjectFolder = projects.data ? Boolean(project?.path) : Boolean(projectId)
   const folderLabel = workdir ? folderName(workdir) : inProjectFolder ? 'Project folder' : 'Whole PC'
   const usageMeter = id && <ChatUsage key={id} id={id} streaming={busy} version={`${saved.length}:${page.data?.marks?.length ?? 0}`} onExplain={() => setUsageOpen(true)} />
-  return (
+  const screen = (
     <div className="flex min-h-0 flex-1 flex-col">
       {phone ? (
         <PhoneBar aside={usageMeter}>
@@ -1454,6 +1455,8 @@ export function Chat() {
       <UsageDialog open={usageOpen} onClose={closeUsage} chatId={conversation?.id ?? id} model={model} onContext={(action) => void changeContext(action)} onModel={changeModel} onEffort={changeEffort} />
     </div>
   )
+  // Paths in the messages are read from the folder the chat works in.
+  return <FileBase.Provider value={workdir ?? project?.path ?? null}>{screen}</FileBase.Provider>
 }
 
 /** The chat's name and place in the phone's bar; a tap offers its project and what can be done about the folder. */

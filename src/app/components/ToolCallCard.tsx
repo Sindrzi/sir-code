@@ -65,6 +65,7 @@ import { isProse, shownLine, shownText } from '../../shared/shownText'
 import type { ToolCall } from '../../shared/types'
 import { cx } from '../lib/cx'
 import { webSources } from '../lib/sources'
+import { PathText } from './FileLink'
 import { Markdown } from './Markdown'
 import { MoveToBackgroundButton } from './MoveToBackground'
 import { PlanCall } from './PlanAttachment'
@@ -558,6 +559,12 @@ export function headline(tool: ToolCall): { label: string; detail: string } {
 const text = (value: unknown) => (typeof value === 'string' ? value : '')
 const linesOf = (value: unknown) => text(value).split('\n')
 
+/** The path a tool worked on: a link where the file is there. */
+function ToolPath({ path, fallback = '' }: { path: string; fallback?: string }) {
+  const name = path || fallback
+  return <span className="font-mono">{path ? <PathText text={path} whole /> : name}</span>
+}
+
 type Edit = { old_string: string; new_string: string }
 
 /** The edits an `edit_file` call carries, in either of its two shapes. */
@@ -871,7 +878,7 @@ export function ToolCallCard({
       return (
         <>
           <div className="mb-1.5 flex items-center gap-2 px-0.5 text-[11.5px] text-faint">
-            <span className="truncate font-mono">{text(path) || 'file'}</span>
+            <span className="truncate"><ToolPath path={text(path)} fallback="file" /></span>
             <Counts added={added} />
           </div>
           <FilePreview path={path} content={text(input.content)} />
@@ -884,7 +891,7 @@ export function ToolCallCard({
       return (
         <>
           <div className="mb-1.5 flex items-center gap-2 px-0.5 text-[11.5px] text-faint">
-            <span className="truncate font-mono">{text(path) || 'file'}</span>
+            <span className="truncate"><ToolPath path={text(path)} fallback="file" /></span>
             <Counts added={added} removed={removed} />
             {edits.length > 1 && <span className="shrink-0">{edits.length} edits</span>}
           </div>
@@ -982,7 +989,7 @@ export function ToolCallCard({
       const content = fileText(output)
       return (
         <>
-          <div className="mb-1.5 px-0.5 font-mono text-[11.5px] text-faint">{text(path) || 'file'}</div>
+          <div className="mb-1.5 px-0.5 text-[11.5px] text-faint"><ToolPath path={text(path)} fallback="file" /></div>
           {content ? <FilePreview path={path} content={content} /> : <Inline>No content arrived.</Inline>}
         </>
       )
@@ -1011,7 +1018,7 @@ export function ToolCallCard({
           <Fields
             rows={[
               ['Query', <code className="font-mono">{text(input.query)}</code>],
-              ['In', <code className="font-mono">{text(input.path) || 'workspace'}</code>],
+              ['In', <ToolPath path={text(input.path)} fallback="workspace" />],
               ['Pattern', text(input.pattern) && <code className="font-mono">{text(input.pattern)}</code>],
               ['Mode', text(input.mode) || 'content'],
             ]}
@@ -1026,7 +1033,7 @@ export function ToolCallCard({
         <>
           <Fields
             rows={[
-              ['Folder', <code className="font-mono">{text(input.path) || 'workspace'}</code>],
+              ['Folder', <ToolPath path={text(input.path)} fallback="workspace" />],
               ['Pattern', text(input.pattern) && <code className="font-mono">{text(input.pattern)}</code>],
               ['Depth', input.depth !== undefined && String(input.depth)],
               ['Limit', input.limit !== undefined && String(input.limit)],
@@ -1043,7 +1050,7 @@ export function ToolCallCard({
           <Fields
             rows={[
               ['Pattern', <code className="font-mono">{text(input.pattern)}</code>],
-              ['In', <code className="font-mono">{text(input.path) || 'workspace'}</code>],
+              ['In', <ToolPath path={text(input.path)} fallback="workspace" />],
               ['Limit', input.limit !== undefined && String(input.limit)],
             ]}
           />
@@ -1099,7 +1106,7 @@ export function ToolCallCard({
     if (tool.name === 'file_info') {
       return (
         <>
-          <Fields rows={[['Path', <code className="font-mono">{text(input.path) || 'file'}</code>]]} />
+          <Fields rows={[['Path', <ToolPath path={text(input.path)} fallback="file" />]]} />
           <OutputBlock text={output} label="Details" />
         </>
       )
@@ -1113,7 +1120,7 @@ export function ToolCallCard({
             <div className="flex flex-wrap gap-1.5">
               {files.map((file) => (
                 <span key={file} className="max-w-full truncate rounded-[6px] bg-surface-2 px-2 py-1 font-mono text-[11px] text-muted">
-                  {file}
+                  <ToolPath path={file} />
                 </span>
               ))}
             </div>
@@ -1131,7 +1138,7 @@ export function ToolCallCard({
         <>
           <Fields
             rows={[
-              ['File', <code className="font-mono">{text(input.path) || 'file'}</code>],
+              ['File', <ToolPath path={text(input.path)} fallback="file" />],
               ['Changes', lineEdits.length ? `${lineEdits.length} ${lineEdits.length === 1 ? 'change' : 'changes'}` : 'none'],
             ]}
           />
@@ -1174,7 +1181,7 @@ export function ToolCallCard({
             <div className="mb-2 flex flex-wrap gap-1.5">
               {files.map((file) => (
                 <span key={file} className="max-w-full truncate rounded-[6px] bg-surface-2 px-2 py-1 font-mono text-[11px] text-muted">
-                  {file}
+                  <ToolPath path={file} />
                 </span>
               ))}
             </div>
@@ -1218,7 +1225,7 @@ export function ToolCallCard({
     if (tool.name === 'create_dir') {
       return (
         <>
-          <Fields rows={[['Folder', <code className="font-mono">{text(input.path) || 'folder'}</code>]]} />
+          <Fields rows={[['Folder', <ToolPath path={text(input.path)} fallback="folder" />]]} />
           <OutputBlock text={output} label="Result" />
         </>
       )
@@ -1229,8 +1236,8 @@ export function ToolCallCard({
         <>
           <Fields
             rows={[
-              ['From', <code className="font-mono">{text(input.from) || 'file'}</code>],
-              ['To', <code className="font-mono">{text(input.to) || 'new path'}</code>],
+              ['From', <ToolPath path={text(input.from)} fallback="file" />],
+              ['To', <ToolPath path={text(input.to)} fallback="new path" />],
               ['Overwrite', input.overwrite === true ? 'yes' : undefined],
             ]}
           />
@@ -1244,7 +1251,7 @@ export function ToolCallCard({
         <>
           <Fields
             rows={[
-              ['Path', <code className="font-mono">{text(input.path) || 'file'}</code>],
+              ['Path', <ToolPath path={text(input.path)} fallback="file" />],
               ['Recursive', input.recursive === true ? 'yes, including contents' : undefined],
             ]}
           />
@@ -1257,7 +1264,7 @@ export function ToolCallCard({
       const command = ['git', text(input.subcommand), ...(Array.isArray(input.args) ? input.args.map(String) : [])].filter(Boolean).join(' ')
       return (
         <>
-          <Fields rows={[['Folder', <code className="font-mono">{text(input.cwd) || 'workspace'}</code>]]} />
+          <Fields rows={[['Folder', <ToolPath path={text(input.cwd)} fallback="workspace" />]]} />
           <ScriptBlock code={command} label="Command" />
           <OutputBlock text={output} label="Repository" />
         </>
@@ -1294,7 +1301,7 @@ export function ToolCallCard({
           <Fields
             rows={[
               ['From', <code className="break-all font-mono">{text(input.url)}</code>],
-              ['Save as', <code className="font-mono">{text(input.path) || 'file'}</code>],
+              ['Save as', <ToolPath path={text(input.path)} fallback="file" />],
               ['Overwrite', input.overwrite === true ? 'yes' : undefined],
             ]}
           />
@@ -1386,7 +1393,7 @@ export function ToolCallCard({
           <Fields
             rows={[
               ['Title', text(input.title)],
-              ['Path', text(input.path) && <code className="font-mono">{text(input.path)}</code>],
+              ['Path', text(input.path) && <ToolPath path={text(input.path)} />],
               ['Description', text(input.description)],
               ['HTML', html ? `${Math.max(1, Math.round(html.length / 102.4) / 10)} KB${input.full_page === true ? ' · full page' : ''}` : undefined],
             ]}
@@ -1399,7 +1406,7 @@ export function ToolCallCard({
     if (tool.name === 'artifact_read') {
       return (
         <>
-          <Fields rows={[['Path', <code className="font-mono">{text(input.path) || 'artifact'}</code>]]} />
+          <Fields rows={[['Path', <ToolPath path={text(input.path)} fallback="artifact" />]]} />
           {output ? <FilePreview path={input.path} content={output} /> : <Inline>No artifact source arrived.</Inline>}
         </>
       )
@@ -1408,7 +1415,7 @@ export function ToolCallCard({
     if (tool.name === 'artifact_list' || tool.name === 'artifact_delete') {
       return (
         <>
-          {tool.name === 'artifact_delete' && <Fields rows={[['Path', <code className="font-mono">{text(input.path)}</code>]]} />}
+          {tool.name === 'artifact_delete' && <Fields rows={[['Path', <ToolPath path={text(input.path)} />]]} />}
           <OutputBlock text={output} label="Artifacts" />
         </>
       )
@@ -1424,7 +1431,7 @@ export function ToolCallCard({
           <Fields
             rows={[
               ['Session', text(input.session) && <code className="font-mono">{text(input.session)}</code>],
-              ['Folder', text(input.cwd) && <code className="font-mono">{text(input.cwd)}</code>],
+              ['Folder', text(input.cwd) && <ToolPath path={text(input.cwd)} />],
               ['Shell', text(input.shell)],
               ['Wait', input.wait_seconds !== undefined ? `${input.wait_seconds}s` : undefined],
               ['Enter', input.submit === false ? 'not pressed' : undefined],
@@ -1460,7 +1467,7 @@ export function ToolCallCard({
     if (tool.name === 'open_path') {
       return (
         <>
-          <Fields rows={[['Path', <code className="break-all font-mono">{text(input.path) || 'file'}</code>]]} />
+          <Fields rows={[['Path', <ToolPath path={text(input.path)} fallback="file" />]]} />
           <OutputBlock text={output} label="Sidebar" />
         </>
       )
@@ -1475,13 +1482,13 @@ export function ToolCallCard({
         <>
           <Fields
             rows={[
-              ['Image', <code className="break-all font-mono">{text(input.path)}</code>],
+              ['Image', <ToolPath path={text(input.path)} />],
               ['Region', region],
               ['Language', text(input.lang)],
               ['Labels', labels.join(', ')],
               ['Threshold', input.threshold !== undefined ? String(input.threshold) : undefined],
               ['Scale', input.scale !== undefined ? `${input.scale}×` : undefined],
-              ['Save as', text(input.output) && <code className="font-mono">{text(input.output)}</code>],
+              ['Save as', text(input.output) && <ToolPath path={text(input.output)} />],
             ]}
           />
           <OutputBlock text={output} label="Result" />

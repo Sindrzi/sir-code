@@ -477,7 +477,7 @@ export function Shell() {
                     {tab.app === 'terminal' ? (
                       <TerminalApp />
                     ) : tab.app === 'files' ? (
-                      <FilesApp initialPath={tab.folder ? undefined : tab.path} initialFolder={tab.folder ? tab.path : undefined} shown={tab.shown} reloaded={tab.reloaded} active={tab.id === activeTab} onViewportChange={setStage} />
+                      <FilesApp initialPath={tab.folder ? undefined : tab.path} initialFolder={tab.folder ? tab.path : undefined} line={tab.line} shown={tab.shown} reloaded={tab.reloaded} active={tab.id === activeTab} onViewportChange={setStage} />
                     ) : tab.app === 'diff' ? (
                       <DiffApp />
                     ) : (
