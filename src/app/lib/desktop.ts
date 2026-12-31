@@ -4,6 +4,12 @@
 // bigger as a copy inside the agent's workspace. In a browser there is no
 // bridge: a plain file input can only hand over the text of small files.
 
+/** A card from a page of the built-in browser. */
+export type PageNotice =
+  | { kind: 'ask'; key: number; page: number; text: string }
+  | { kind: 'note'; key: number; page: number; n: number; host: string; title: string; body: string }
+  | { kind: 'gone'; page: number }
+
 export type Attachment = {
   /** Inline text travels with the message, images as pictures; workspace files are read by the tools. */
   kind: 'inline' | 'workspace' | 'image'
@@ -260,6 +266,10 @@ type DesktopBridge = {
    * answer is its tab, or null when the chat has none. Here and below: without
    * a chat the person clicked something, so it is the chat on screen.
    */
+  /** What a page says or asks; `page` is its id. */
+  onWebNotice?: (listener: (notice: PageNotice) => void) => () => void
+  answerWebNotice?: (key: number, allow: boolean) => Promise<void>
+  clickWebNotice?: (page: number, n: number) => Promise<void>
   /** A page asks for a link in a new tab; `id` is the page's own. */
   onWebNewTab?: (listener: (event: { id: number; url: string; private?: boolean }) => void) => () => void
   onWebOpen?: (listener: (event: { chat?: string; url?: string }) => { tab: string; fresh: boolean } | null) => () => void

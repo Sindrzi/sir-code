@@ -33,6 +33,7 @@ import { PhoneParts } from './PhoneParts'
 import { ProjectDialogsProvider } from './ProjectDialogs'
 import { ProjectGroups } from './ProjectGroups'
 import { TerminalApp } from './TerminalApp'
+import { PageNotices } from './PageNotices'
 import { WebApp } from './WebApp'
 import { SearchPalette } from './SearchPalette'
 import { Avatar, Button, Menu, useToast } from './ui'
@@ -542,6 +543,7 @@ export function Shell() {
             })}
           </aside>
       )}
+      <PageNotices />
       {tabMenu && (
         <div
           className="fixed z-50 min-w-[200px] rounded-card border border-line bg-surface p-1 shadow-dialog"

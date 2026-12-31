@@ -119,6 +119,14 @@ contextBridge.exposeInMainWorld('sircodeDesktop', {
     ipcRenderer.on('sircode:web-close', handler)
     return () => ipcRenderer.removeListener('sircode:web-close', handler)
   },
+  /** What a page says or asks, and what the person did with it. */
+  onWebNotice: (listener) => {
+    const handler = (_event, payload) => listener(payload)
+    ipcRenderer.on('sircode:web-notice', handler)
+    return () => ipcRenderer.removeListener('sircode:web-notice', handler)
+  },
+  answerWebNotice: (key, allow) => ipcRenderer.invoke('sircode:web-notice-answer', key, allow),
+  clickWebNotice: (page, n) => ipcRenderer.invoke('sircode:web-notice-click', page, n),
   /** A page, or the person on it, asked for a link in a new tab. */
   onWebNewTab: (listener) => {
     const handler = (_event, payload) => listener(payload)
