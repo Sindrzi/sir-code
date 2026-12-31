@@ -23,6 +23,8 @@ let asked: Asked[] = []
 let calls: { name: string; input: object }[] = []
 let helperCalls: { name: string; input: object }[] = []
 let turn = 0
+/** Set to have the model make every call of `calls` in one go. */
+let together = false
 const model = Bun.serve({
   port: 0,
   async fetch(request) {
@@ -31,6 +33,7 @@ const model = Bun.serve({
     const body = JSON.parse(text) as Asked
     if (!body.tools?.length) return Response.json({ choices: [{ message: { content: 'A title' } }] })
     asked.push(body)
+    if (together && calls.length) return Response.json({ choices: [{ message: { tool_calls: calls.splice(0).map((one) => ({ id: `c${++turn}`, type: 'function', function: { name: one.name, arguments: JSON.stringify(one.input) } })) } }] })
     const next = (text.includes('HELPER-TASK') && !text.includes('"spawn_subagent","arguments') ? helperCalls : calls).shift()
     return Response.json({ choices: [{ message: next ? { tool_calls: [{ id: `c${++turn}`, type: 'function', function: { name: next.name, arguments: JSON.stringify(next.input) } }] } : { content: 'Done.' } }] })
   },
@@ -454,4 +457,23 @@ test('no command writes the mark of allowed tools', async () => {
   await reply('Go', decide('approve'), { approvals: 'auto' })
   expect(result()).toContain('Error')
   expect(existsSync(path.join(home, '.sircode/own-tools.json'))).toBe(false)
+})
+
+test('calls made together share a group, and one request moves them all to the background', async () => {
+  together = true
+  calls = [{ name: 'run_command', input: { command: 'sleep 3' } }, { name: 'run_command', input: { command: 'sleep 3; echo two' } }]
+  let replyId = ''
+  const events = await reply('run both', async (event) => {
+    if (event.type === 'start') replyId = event.assistantMessageId
+    if (event.type === 'tool' && event.tool.status === 'running' && event.tool.batch) {
+      expect((await call('POST', '/tasks/detach', { replyId, batch: event.tool.batch })).status).toBe(200)
+    }
+  }, { approvals: 'all' })
+  together = false
+  // Every call of the group is known as part of it before the first one starts.
+  const before = events.slice(0, events.findIndex((event) => event.type === 'tool' && event.tool.status === 'running'))
+  expect(new Set(before.flatMap((event) => (event.type === 'tool' && event.tool.batch ? [event.tool.id] : []))).size).toBe(2)
+  const done = events.flatMap((event) => (event.type === 'tool' && event.tool.status === 'completed' ? [event.tool] : []))
+  expect(done.map((tool) => [tool.batchSize, tool.batch === done[0].batch])).toEqual([[2, true], [2, true]])
+  for (const tool of done) expect(tool.output).toContain('Moved to the background')
 })

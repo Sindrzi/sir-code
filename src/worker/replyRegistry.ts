@@ -56,6 +56,8 @@ export type ReplyEntry = {
   /** Tool calls that could move to the background now, and those asked to. */
   detachable: Set<string>
   detached: Set<string>
+  /** Groups of calls whose every call is to move, also those not started yet. */
+  detachedBatches: Set<string>
 }
 
 export function createRegistry() {
@@ -107,6 +109,7 @@ export function createRegistry() {
         waiting: false,
         detachable: new Set(),
         detached: new Set(),
+        detachedBatches: new Set(),
       }
       byConversation.set(conversationId, entry)
       byReply.set(replyId, entry)
@@ -174,6 +177,12 @@ export function createRegistry() {
       if (!entry?.detachable.has(callId)) return false
       entry.detached.add(callId)
       return true
+    },
+    /** Asks a reply to let go of every call of one group. */
+    detachBatch(replyId: string, batch: string): boolean {
+      const entry = byReply.get(replyId)
+      entry?.detachedBatches.add(batch)
+      return Boolean(entry)
     },
   }
 }

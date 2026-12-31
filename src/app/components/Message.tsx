@@ -1,5 +1,5 @@
-import { Brain, Check, CheckCircle2, ChevronDown, Copy, Download, FileText, Info, Loader2, MessageSquare, Pencil, Play, RefreshCw } from 'lucide-react'
-import { useEffect, useState, type ReactNode } from 'react'
+import { Brain, Check, CheckCircle2, ChevronDown, Copy, Download, FileText, Info, Loader2, MessageSquare, Pencil, Play, RefreshCw, Layers } from 'lucide-react'
+import { useEffect, useState, type ReactNode, useRef } from 'react'
 import { useParams } from 'react-router'
 
 import { compactMentions, expandLabels, tokensByLabel } from '../../shared/mentions'
@@ -16,7 +16,8 @@ import { MentionedMedia, mentionsToLinks } from './MentionChip'
 import { Mark } from './Shell'
 import { SecretNotices } from './SecretNotices'
 import { Sources } from './Sources'
-import { MoveToBackgroundButton } from './MoveToBackground'
+import { MoveBatchButton, MoveToBackgroundButton } from './MoveToBackground'
+import { groupSteps, type BatchStep } from '../lib/batch'
 import { headline, metaFor, ToolCallCard } from './ToolCallCard'
 
 export function UserMessage({
@@ -442,10 +443,19 @@ function Working({ steps, streaming, durationMs, startedAt, replyId }: { steps: 
   }, [streaming, startedAt])
 
   // Only tool calls count as steps: thinking is part of getting there, not a step of its own.
-  const count = steps.filter((step) => step.kind === 'tool').length
+  // Calls made together are one.
+  const rows = groupSteps(steps)
+  const count = rows.filter((step) => step.kind === 'tool' || step.kind === 'batch').length
   const label = count ? `Worked ${count} ${count === 1 ? 'step' : 'steps'}` : 'Worked'
   const total = streaming ? elapsed : (durationMs ?? elapsed)
-  const current = steps[steps.length - 1]
+  const current = rows[rows.length - 1]
+  // The open list follows the newest work, unless the person scrolled away from it.
+  const list = useRef<HTMLOListElement>(null)
+  const follows = useRef(true)
+  useEffect(() => {
+    if (!open) follows.current = true
+    else if (streaming && follows.current && list.current) list.current.scrollTop = list.current.scrollHeight
+  }, [open, streaming, steps])
 
   return (
     <div className={cx('mb-3 max-w-full overflow-hidden border border-line bg-surface/80', open ? 'w-full rounded-card' : 'inline-block rounded-tile')}>
@@ -467,9 +477,40 @@ function Working({ steps, streaming, durationMs, startedAt, replyId }: { steps: 
         <ChevronDown className={cx('size-3.5 shrink-0 text-faint transition-transform', open && 'rotate-180')} />
       </button>
 
-      {/* Folded, while working: just what it is doing at this moment. */}
-      {!open && streaming && current && (
-        <div className="flex items-center gap-1.5 px-3 pb-2 text-[12px] text-faint">
+      {open && (
+        <ol
+          ref={list}
+          onScroll={(event) => {
+            const box = event.currentTarget
+            follows.current = box.scrollHeight - box.scrollTop - box.clientHeight < 40
+          }}
+          className="scrollbar-thin max-h-[420px] overflow-y-auto border-t border-line px-3 pb-1 pt-3"
+        >
+          {rows.map((step, index) => (
+            <li key={index} className="relative flex gap-2.5">
+              <div className="flex w-4 shrink-0 flex-col items-center pt-1.5">
+                <span className={cx('size-1.5 rounded-full', index === rows.length - 1 ? 'bg-fg/40' : 'bg-line-strong')} />
+                {index < rows.length - 1 && <span className="mt-1 w-px flex-1 bg-line" />}
+              </div>
+              <div className="min-w-0 flex-1 pb-3">
+                {step.kind === 'thought' ? (
+                  <ThoughtRow text={step.text} ms={step.ms} />
+                ) : step.kind === 'note' ? (
+                  <NoteRow text={step.text} />
+                ) : step.kind === 'batch' ? (
+                  <BatchCard batch={step} replyId={replyId} />
+                ) : (
+                  <ToolCallCard tool={step.tool} replyId={replyId} startedAt={step.startedAt} />
+                )}
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
+
+      {/* While working, folded or open: what it is doing at this moment. */}
+      {streaming && current && (
+        <div className={cx('flex items-center gap-1.5 px-3 pb-2 text-[12px] text-faint', open && 'border-t border-line pt-2')}>
           {current.kind === 'thought' ? (
             <>
               <Brain className="size-3.5 shrink-0" />
@@ -480,6 +521,8 @@ function Working({ steps, streaming, durationMs, startedAt, replyId }: { steps: 
               <MessageSquare className="size-3.5 shrink-0" />
               <span className="truncate">{current.text}</span>
             </>
+          ) : current.kind === 'batch' ? (
+            <BatchNow batch={current} replyId={replyId} />
           ) : (
             <>
               <ToolIcon name={current.tool.name} />
@@ -490,27 +533,57 @@ function Working({ steps, streaming, durationMs, startedAt, replyId }: { steps: 
           )}
         </div>
       )}
+    </div>
+  )
+}
 
+/** The one of a group that is being worked on now. */
+function BatchNow({ batch, replyId }: { batch: BatchStep; replyId?: string | null }) {
+  const running = batch.steps.findIndex((step) => step.tool.status === 'running')
+  const at = running < 0 ? batch.steps.length - 1 : running
+  const { label, detail } = headline(batch.steps[at].tool)
+  return (
+    <>
+      <Layers className="size-3.5 shrink-0" />
+      <span className="shrink-0 font-medium text-muted">
+        {at + 1} of {batch.size}
+      </span>
+      <span className="shrink-0">{label}</span>
+      <bdi dir="ltr" className="min-w-0 truncate">{detail}</bdi>
+      <MoveBatchButton key={batch.id} batch={batch} replyId={replyId} className="-my-1 ml-auto" />
+    </>
+  )
+}
+
+/** Calls the model made together: one row, which opens to each of them. */
+function BatchCard({ batch, replyId }: { batch: BatchStep; replyId?: string | null }) {
+  const [open, setOpen] = useState(false)
+  const failed = batch.steps.filter((step) => step.tool.status === 'error').length
+  const running = batch.steps.some((step) => step.tool.status === 'running' || step.tool.status === 'pending')
+  const names = [...new Set(batch.steps.map((step) => headline(step.tool).label))].join(', ')
+  return (
+    <div className="overflow-hidden rounded-tile border border-line bg-surface">
+      <div className="flex items-center transition-colors hover:bg-surface-2/60">
+        <button type="button" onClick={() => setOpen((value) => !value)} aria-expanded={open} className="flex min-w-0 flex-1 items-center gap-2.5 px-2.5 py-2 text-left">
+          <span className="grid size-6 shrink-0 place-items-center rounded-[7px] bg-surface-2 text-muted">
+            <Layers className="size-3.5" />
+          </span>
+          <span className="min-w-0 flex-1 truncate text-[12.5px]">
+            <span className="font-medium text-fg">{batch.size} tasks</span>
+            <span className="ml-2 text-[11px] text-faint">{names}</span>
+          </span>
+          {failed > 0 && <span className="shrink-0 text-[11px] text-danger">{failed} failed</span>}
+          {running ? <Loader2 className="size-3.5 shrink-0 animate-spin text-accent" aria-label="Running" /> : <Check className="size-3.5 shrink-0 text-success" aria-label="Done" />}
+          <ChevronDown className={cx('size-3.5 shrink-0 text-faint transition-transform', open && 'rotate-180')} />
+        </button>
+        <MoveBatchButton batch={batch} replyId={replyId} className="mr-1.5" />
+      </div>
       {open && (
-        <ol className="scrollbar-thin max-h-[420px] overflow-y-auto border-t border-line px-3 pb-1 pt-3">
-          {steps.map((step, index) => (
-            <li key={index} className="relative flex gap-2.5">
-              <div className="flex w-4 shrink-0 flex-col items-center pt-1.5">
-                <span className={cx('size-1.5 rounded-full', index === steps.length - 1 ? 'bg-fg/40' : 'bg-line-strong')} />
-                {index < steps.length - 1 && <span className="mt-1 w-px flex-1 bg-line" />}
-              </div>
-              <div className="min-w-0 flex-1 pb-3">
-                {step.kind === 'thought' ? (
-                  <ThoughtRow text={step.text} ms={step.ms} />
-                ) : step.kind === 'note' ? (
-                  <NoteRow text={step.text} />
-                ) : (
-                  <ToolCallCard tool={step.tool} replyId={replyId} startedAt={step.startedAt} />
-                )}
-              </div>
-            </li>
+        <div className="space-y-1.5 border-t border-line/70 p-1.5">
+          {batch.steps.map((step) => (
+            <ToolCallCard key={step.tool.id} tool={step.tool} replyId={replyId} startedAt={step.startedAt} />
           ))}
-        </ol>
+        </div>
       )}
     </div>
   )

@@ -39,7 +39,7 @@ import { messageNeedsApproval, runMessageTool } from '../agentMessages'
 import { judgeCall } from '../rules'
 import { noticeFor, notifyPerson, type PersonNotice } from '../notify'
 import { claimSteer, launchChats, personSteered, reportChat, runTaskTool, wakeForLeftovers, type TaskTarget } from '../backgroundTasks'
-import { readCallOptions } from '../callOptions'
+import { readCallOptions, NO_BACKGROUND } from '../callOptions'
 import { runCall, type CallHost, type OutsideAnswer } from '../callRunner'
 import { undoNotes } from '../checkpoints'
 import type { AppContext } from '../env'
@@ -1179,14 +1179,14 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
       const lines = await launchChats(tasks, outcome.launches.map((launch) => (conversationRow?.schedule_id ? { ...launch, scheduled: true } : launch)))
       return { ...outcome, output: [outcome.output ?? '', ...lines].join('\n') }
     }
-    const hostFor = (callId: string, secretUse: SecretUse): CallHost => ({
+    const hostFor = (callId: string, secretUse: SecretUse, batch?: string): CallHost => ({
       secretUse,
       checkpoint: { chat: conversation.id, message: assistantMessageId },
       target: tasks,
       folder: chatFolder,
       stopped: () => gone,
       paused: () => entry.waiting,
-      detached: () => entry.detached.has(callId),
+      detached: () => entry.detached.has(callId) || Boolean(batch && entry.detachedBatches.has(batch)),
       setDetachable: (value) => void (value ? entry.detachable.add(callId) : entry.detachable.delete(callId)),
       exec: (...call) => execTool(secretUse, ...call),
       auto: !secretUse.asks,
@@ -1501,8 +1501,13 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
           })),
         })
         const roundImages: ToolImage[] = []
-        for (const asked of calls) {
+        // Calls made together are shown, and can be moved to the background, together.
+        const batch = calls.length > 1 ? { batch: crypto.randomUUID(), batchSize: calls.length } : null
+        // The app saw each call as it was written, on its own: now it learns they belong together.
+        if (batch) for (const made of calls) if (!(await send({ type: 'tool', tool: { ...made, ...batch } }))) return await abandon()
+        for (const made of calls) {
           if (gone) return
+          const asked = batch ? { ...made, ...batch } : made
           // Its input cannot be used, so there is nothing to ask the person and nothing to run.
           if (asked.status === 'error') {
             steps.push({ kind: 'tool', tool: asked, startedAt: Date.now(), ms: 0 })
@@ -1723,7 +1728,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
           } else if (call.name === 'list_own_tools') {
             outcome = await listOwn(c.env, chatFolder, secretPlace, call.input)
           } else {
-            outcome = await runCall(hostFor(call.id, { place: secretPlace, approved, asks: !worksAlone(judged.mode), keys: judged.mode === 'all' || (answer === 'approve' && judged.card?.keys === true) }), call.name, call.input)
+            outcome = await runCall(hostFor(call.id, { place: secretPlace, approved, asks: !worksAlone(judged.mode), keys: judged.mode === 'all' || (answer === 'approve' && judged.card?.keys === true) }, call.name === 'wait_subagent' || !NO_BACKGROUND.has(call.name) ? batch?.batch : undefined), call.name, call.input)
             // The model may want to look at or stop what now runs on its own.
             if (outcome.backgrounded) await saveToolState(openCategories(toolState, ['tasks']))
             if (outcome.skillRead) await saveToolState(noteSkills(toolState, { read: [outcome.skillRead] }))
