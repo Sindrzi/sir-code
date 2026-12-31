@@ -53,6 +53,11 @@ import { killTree } from './tasks.mjs'
 import { fullPath, shownPath, whichHome } from './resolvePaths.mjs'
 import { isOwnAddress, OWN_ADDRESS } from './ownAddress.mjs'
 import { PAGE_ROOM, shortText, snapshotText, snippetText } from '../src/shared/tools/pages.mjs'
+import { APP_PORT, APP_ORIGINS, APP_URL, PACKED } from './appPlace.mjs'
+import { backupBefore, bringChats, bringSettings, countChats, findSourceFolder, noteSourceFolder, sourceState } from './moveData.mjs'
+import { startServer } from './server.mjs'
+import { removalAsked, removeData } from './uninstallData.mjs'
+import { createUpdates } from './updates.mjs'
 import { keySession } from './window-key.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -62,15 +67,25 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 const legacyUserData = path.join(app.getPath('appData'), 'ai-chat')
 if (existsSync(legacyUserData)) app.setPath('userData', legacyUserData)
 const projectRoot = path.dirname(here)
+const VERSION = JSON.parse(readFileSync(path.join(projectRoot, 'package.json'), 'utf8')).version
+/** What belongs to the installation itself, wherever the rest of the data is: the installer writes here too. */
+const installData = path.join(app.getPath('appData'), 'Sir Code')
+const userData = app.getPath('userData')
+/** The database: beside the code of a source folder, in the person's data folder once installed. */
+const stateFolder = PACKED ? path.join(userData, 'data') : sourceState(projectRoot)
+/** Set when the uninstaller started this program to remove data; nothing else runs then. */
+const removal = PACKED ? removalAsked(process.argv) : null
+// The folder that goes must not be in use by this very program.
+if (removal) app.setPath('userData', path.join(app.getPath('temp'), `sircode-removal-${process.pid}`))
 // Before the first window or notification; see registerWithWindows.
 if (process.platform === 'win32') app.setAppUserModelId(APP_USER_MODEL_ID)
 // The person's Windows cursor (CurSir "sindrzi-blue"), converted once from
 // their Arrow.cur and embedded here, so it never depends on the system theme.
 const AGENT_CURSOR = `data:image/png;base64,${readFileSync(new URL('./assets/agent-cursor.png', import.meta.url)).toString('base64')}`
-const APP_URL = 'http://localhost:5173'
 
 let service = null
 let dev = null
+let server = null
 let workspace = process.env.SIRCODE_WORKSPACE || ''
 let mainWindow = null
 let searchApis = null
@@ -1345,7 +1360,7 @@ async function startService() {
       // Keep preview links in saved messages working after a restart.
       previewTokenFile: path.join(app.getPath('userData'), 'preview-token'),
       dataFolder: app.getPath('userData'),
-      stateFolder: path.join(projectRoot, '.wrangler'),
+      stateFolder,
     })
   } catch (error) {
     if (error?.code === 'EADDRINUSE') {
@@ -1363,8 +1378,113 @@ async function startService() {
   }
 }
 
+/** Offers the chats of a copy that ran from its source folder, once: at the first start. */
+async function offerOldChats() {
+  const electronData = path.join(app.getPath('appData'), 'Electron')
+  // The Start Menu entry of that copy leads to its folder; the installer kept it aside.
+  let linked = null
+  try {
+    linked = shell.readShortcutLink(path.join(installData, 'source.lnk')).cwd
+  } catch {
+    /* none, or not on Windows */
+  }
+  const folder = findSourceFolder({ userDatas: [userData, electronData], others: [linked] })
+  if (!folder) return
+  const chats = countChats(sourceState(folder))
+  const { response } = await dialog.showMessageBox({
+    type: 'question',
+    title: 'Sir Code',
+    message: `Bring in your ${chats === 1 ? 'chat' : `${chats} chats`}?`,
+    detail: `Sir Code used to run from ${folder}. Its chats, projects, memory and connections are copied; the originals stay there.`,
+    buttons: ['Bring them in', 'Start empty'],
+    defaultId: 0,
+    cancelId: 1,
+  })
+  if (response === 0) await takeChats(folder, electronData)
+}
+
+async function takeChats(folder, electronData = path.join(app.getPath('appData'), 'Electron')) {
+  // A database is copied whole only while nobody writes to it.
+  while (await reachable('http://localhost:5173/api/health')) {
+    const { response } = await dialog.showMessageBox({
+      type: 'warning',
+      title: 'Sir Code',
+      message: 'Close the old Sir Code first',
+      detail: 'It still runs from its folder. Close its window and the "bun run dev" window, then try again.',
+      buttons: ['Try again', 'Cancel'],
+      cancelId: 1,
+    })
+    if (response !== 0) return false
+  }
+  try {
+    await bringChats({ from: sourceState(folder), to: stateFolder })
+    await bringSettings({ from: electronData, to: userData })
+    return true
+  } catch (error) {
+    dialog.showErrorBox('Sir Code', error instanceof Error ? error.message : String(error))
+    return false
+  }
+}
+
+/** File → Bring in chats…: for a folder the first start did not find. */
+async function chooseOldChats(window) {
+  const picked = await dialog.showOpenDialog(window, { title: 'Choose the folder Sir Code used to run from', properties: ['openDirectory'] })
+  const folder = picked.filePaths[0]
+  if (picked.canceled || !folder) return
+  const chats = countChats(sourceState(folder))
+  if (!chats) return void dialog.showMessageBox(window, { type: 'info', title: 'Sir Code', message: 'There are no Sir Code chats in this folder.' })
+  const { response } = await dialog.showMessageBox(window, {
+    type: 'warning',
+    title: 'Sir Code',
+    message: `Replace the chats in this app with ${chats} from that folder?`,
+    detail: `Sir Code restarts. The chats that are here now are kept as a copy in ${userData}.`,
+    buttons: ['Replace and restart', 'Cancel'],
+    defaultId: 1,
+    cancelId: 1,
+  })
+  if (response !== 0) return
+  await stopServer()
+  await takeChats(folder)
+  app.relaunch()
+  app.quit()
+}
+
+async function stopServer() {
+  const running = server
+  server = null
+  await running?.close().catch(() => {})
+}
+
+let updates = null
+async function openUpdates() {
+  let updater = null
+  // Only an installed copy can replace itself; the installer leaves this file.
+  if (PACKED && process.platform === 'win32' && existsSync(path.join(process.resourcesPath, 'app-update.yml'))) {
+    updater = (await import('electron-updater')).default.autoUpdater
+    updater.logger = null
+  }
+  updates = createUpdates({
+    version: VERSION,
+    updater,
+    file: path.join(installData, 'updates.json'),
+    tell: (state) => sendToWindow('sircode:updates', state),
+    beforeInstall: stopServer,
+  })
+  updates.start()
+}
+const updateCall = (channel, run) => ipcMain.handle(channel, (event, value) => (fromApp(event) && updates ? run(value) : null))
+updateCall('sircode:updates-state', () => updates.state())
+updateCall('sircode:updates-check', () => updates.check())
+updateCall('sircode:updates-download', () => updates.download())
+updateCall('sircode:updates-auto', (on) => updates.setAuto(on === true))
+updateCall('sircode:updates-install', () => updates.install())
+
 /** Vite plus the Worker, unless something already answers on the port. */
 async function startApp() {
+  if (PACKED) {
+    server = await startServer({ dist: path.join(projectRoot, 'dist'), stateFolder, port: APP_PORT, key: await ensureLocalKey(), envFolder: userData, log: (line) => console.log(line) })
+    return
+  }
   if (await reachable(APP_URL)) {
     console.log(`[app] using the server already running at ${APP_URL}`)
     return
@@ -1421,7 +1541,7 @@ function createWindow() {
   window.webContents.session.setPermissionRequestHandler((contents, permission, callback, details) => {
     if (permission !== 'media') return callback(true)
     const from = details.securityOrigin || details.requestingUrl || contents?.getURL() || ''
-    const own = [APP_URL, 'http://127.0.0.1:5173'].some((address) => URL.canParse(from) && new URL(from).origin === address)
+    const own = APP_ORIGINS.some((address) => URL.canParse(from) && new URL(from).origin === address)
     const audioOnly = !details.mediaTypes?.includes('video')
     if (!own || !audioOnly) return callback(false)
     if (process.platform !== 'darwin') return callback(true)
@@ -1444,7 +1564,7 @@ function createWindow() {
     return { action: 'deny' }
   })
   window.webContents.on('will-navigate', (event, url) => {
-    if (!url.startsWith(APP_URL) && !url.startsWith('http://127.0.0.1:5173')) {
+    if (!APP_ORIGINS.some((origin) => url.startsWith(origin))) {
       event.preventDefault()
       void shell.openExternal(url)
     }
@@ -1469,6 +1589,7 @@ function menu(window) {
           },
         },
         { label: 'Workspace folder', enabled: false, click() {} },
+        ...(PACKED ? [{ label: 'Bring in chats from an old Sir Code folder…', click: () => void chooseOldChats(window) }] : []),
         { type: 'separator' },
         { role: 'reload' },
         { role: 'forceReload' },
@@ -2107,7 +2228,9 @@ const registerScreenshotShortcut = () => {
 
 // One instance: a second launch focuses the window rather than starting a
 // second file service on the same port.
-if (!app.requestSingleInstanceLock()) {
+if (removal) {
+  void removeData({ kinds: removal, userData, installData, home: app.getPath('home'), workspace: defaultWorkspace(), clearKeys: () => systemKeys.clearAll() }).then((failed) => app.exit(failed.length ? 1 : 0))
+} else if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
   app.on('second-instance', () => {
@@ -2120,8 +2243,13 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(async () => {
     workspace = workspace || defaultWorkspace()
-    registerWithWindows({ app, shell, main: path.join(here, 'main.mjs'), cwd: projectRoot, log: (line) => console.warn(line) })
+    registerWithWindows({ app, shell, main: PACKED ? '' : path.join(here, 'main.mjs'), cwd: PACKED ? path.dirname(process.execPath) : projectRoot, log: (line) => console.warn(line) })
     keySession(session.defaultSession, await ensureLocalKey())
+    if (!PACKED) noteSourceFolder(userData, projectRoot)
+    else {
+      if (countChats(stateFolder) === null && !existsSync(path.join(stateFolder, 'version.json'))) await offerOldChats()
+      await backupBefore({ stateFolder, version: VERSION })
+    }
     await startService()
     await startApp()
     const window = createWindow()
@@ -2129,6 +2257,7 @@ if (!app.requestSingleInstanceLock()) {
     window.setTitle(`Sir Code — ${path.basename(workspace)}`)
     console.log(`[files] workspace: ${workspace}`)
     registerScreenshotShortcut()
+    void openUpdates()
     void moveFileKeys()
     phone ??= openPhone()
     phone.catch((error) => console.warn('[phone] could not start:', error instanceof Error ? error.message : error))
@@ -2136,12 +2265,24 @@ if (!app.requestSingleInstanceLock()) {
     app.on('activate', () => {
       if (!BrowserWindow.getAllWindows().length) createWindow()
     })
+  }).catch((error) => {
+    console.error(error)
+    // Without its own terminal an installed app would only vanish.
+    if (PACKED) dialog.showErrorBox('Sir Code could not start', `${error?.code === 'EADDRINUSE' || /address already in use/i.test(String(error?.message)) ? `Another program uses port ${APP_PORT}. Close it or restart the computer.` : (error?.message ?? error)}`)
+    app.quit()
   })
 }
 
 app.on('window-all-closed', () => app.quit())
 app.on('will-quit', () => globalShortcut.unregisterAll())
-app.on('before-quit', () => {
+app.on('before-quit', (event) => {
+  // The database is closed before the program ends, or an installer finds it in use.
+  if (server) {
+    event.preventDefault()
+    void stopServer().then(() => app.quit())
+    return
+  }
+  updates?.stop()
   stopAllRuns()
   notifier.closeAll()
   void phone?.then((gateway) => gateway.close()).catch(() => {})

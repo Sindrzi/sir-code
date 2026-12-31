@@ -70,6 +70,19 @@ export type ArtifactInput = {
   slides?: { title: string; body?: string; html?: string }[]
 }
 
+/** As electron/updates.mjs keeps it. `installed` is false for a copy that runs from its source folder. */
+export type UpdateState = {
+  version: string
+  installed: boolean
+  auto: boolean
+  status: 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'ready' | 'error'
+  latest: string | null
+  notes: string
+  percent: number
+  checkedAt: number
+  error: string
+}
+
 /** What the page-side picker leaves behind for the app. */
 export type AnnotationPick = {
   cancelled?: boolean
@@ -309,6 +322,15 @@ type DesktopBridge = {
   onPreviewReload?: (listener: (event: { chat?: string }) => void) => () => void
   /** A window screenshot taken with the global Alt+P shortcut. */
   onAppScreenshot?: (listener: (event: { dataUrl: string; target: string; summary?: string; context: string }) => void) => () => void
+  /** New versions of the app itself. */
+  updates?: {
+    state: () => Promise<UpdateState | null>
+    check: () => Promise<UpdateState | null>
+    download: () => Promise<UpdateState | null>
+    setAuto: (on: boolean) => Promise<UpdateState | null>
+    install: () => Promise<boolean | null>
+    onState: (listener: (state: UpdateState) => void) => () => void
+  }
   /** The sidebar's terminal panel, available in the desktop app only. */
   terminal?: {
     open: (shell?: string, cwd?: string) => Promise<{ id: string; shell: string; cwd: string }>

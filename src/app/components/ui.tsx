@@ -318,6 +318,7 @@ export function ConfirmDialog({
   title,
   description,
   confirmLabel = 'Delete',
+  tone = 'danger',
   loading,
 }: {
   open: boolean
@@ -326,6 +327,7 @@ export function ConfirmDialog({
   title: string
   description: string
   confirmLabel?: string
+  tone?: 'danger' | 'primary'
   loading?: boolean
 }) {
   return (
@@ -338,7 +340,7 @@ export function ConfirmDialog({
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="danger" onClick={onConfirm} loading={loading}>
+          <Button variant={tone} onClick={onConfirm} loading={loading}>
             {confirmLabel}
           </Button>
         </>

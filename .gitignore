@@ -1,5 +1,6 @@
 node_modules
 dist
+release
 electron/computer-use/.venv
 electron/computer-use/macros.json
 .wrangler

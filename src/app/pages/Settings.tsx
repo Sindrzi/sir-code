@@ -1,4 +1,4 @@
-import { AudioLines, Bell, Brain, Check, ChevronRight, Database, Folder, Gauge, Globe, Keyboard, KeyRound, Laptop, Link2, MapPin, Monitor, Moon, Plus, Search, Server, ShieldCheck, SlidersHorizontal, Smartphone, Sparkles, Sun, Trash2, UserRound, Users } from 'lucide-react'
+import { AudioLines, Bell, Brain, Check, ChevronRight, Database, Download, Folder, Gauge, Globe, Keyboard, KeyRound, Laptop, Link2, MapPin, Monitor, Moon, Plus, Search, Server, ShieldCheck, SlidersHorizontal, Smartphone, Sparkles, Sun, Trash2, UserRound, Users } from 'lucide-react'
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 
@@ -31,6 +31,7 @@ import { PermissionRules } from '../components/PermissionRules'
 import { SecretsView } from '../components/SecretsView'
 import { ComputerSettings } from '../remote/ComputerSettings'
 import { SettingsIntro } from '../components/SettingsIntro'
+import { UpdateSettings } from '../components/UpdateParts'
 import { VoiceSettings } from '../components/VoiceSettings'
 import { Badge, Button, ConfirmDialog, Spinner, useToast } from '../components/ui'
 import { Switch } from '../components/McpView'
@@ -68,13 +69,14 @@ export const SETTINGS_SECTIONS = [
   { id: 'voice', label: 'Voice', Icon: AudioLines },
   { id: 'shortcuts', label: 'Shortcuts', Icon: Keyboard },
   { id: 'general', label: 'General', Icon: SlidersHorizontal },
+  { id: 'updates', label: 'Updates', Icon: Download },
   { id: 'data', label: 'Data', Icon: Database },
 ] as const
 
 /** The pages that work here. A phone shows its computer, and only what the computer lets
  * it change; only the desktop app can connect a phone. */
 const ON_PHONE = ['computer', 'profile', 'security', 'secrets', 'memory', 'voice', 'general']
-export const settingsPages = () => SETTINGS_SECTIONS.filter(({ id }) => (isPhone() ? ON_PHONE.includes(id) : id !== 'computer' && (id !== 'phone' || desktop()?.phone)))
+export const settingsPages = () => SETTINGS_SECTIONS.filter(({ id }) => (isPhone() ? ON_PHONE.includes(id) : id !== 'computer' && (id !== 'phone' || desktop()?.phone) && (id !== 'updates' || desktop()?.updates)))
 
 type TabId = (typeof SETTINGS_SECTIONS)[number]['id']
 
@@ -298,6 +300,7 @@ export function Settings() {
           >
         {tab === 'computer' && <ComputerSettings />}
         {tab === 'profile' && <ProfileSettings />}
+        {tab === 'updates' && <UpdateSettings />}
         {tab === 'secrets' && <SecretsView />}
 
         <section className={cx(tab !== 'general' && 'hidden')}>

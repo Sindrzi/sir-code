@@ -1,7 +1,9 @@
 // The Sir Code side panel: the chat itself, loaded from the local app, plus the
 // state of the connection between this browser and Sir Code's bridge.
 
-const APP_URL = 'http://localhost:5173'
+// The installed app, or one that runs from its source folder.
+const APP_URLS = ['http://localhost:41730', 'http://localhost:5173']
+let appUrl = APP_URLS[0]
 const frame = document.getElementById('app')
 const offline = document.getElementById('offline')
 const dot = document.getElementById('dot')
@@ -15,12 +17,17 @@ let loaded = false
 let busy = false
 
 async function appReachable() {
-  try {
-    const response = await fetch(`${APP_URL}/api/health`, { cache: 'no-store', signal: AbortSignal.timeout(2500) })
-    return response.ok
-  } catch {
-    return false
+  for (const url of loaded ? [appUrl] : APP_URLS) {
+    try {
+      const response = await fetch(`${url}/api/health`, { cache: 'no-store', signal: AbortSignal.timeout(2500) })
+      if (!response.ok) continue
+      appUrl = url
+      return true
+    } catch {
+      /* not this one */
+    }
   }
+  return false
 }
 
 async function bridgeState() {
@@ -35,7 +42,7 @@ async function bridgeState() {
 function showApp() {
   if (loaded) return
   loaded = true
-  frame.src = `${APP_URL}/`
+  frame.src = `${appUrl}/`
 }
 
 function paint({ up, bridge }) {
@@ -70,12 +77,12 @@ async function groupThisTab() {
 }
 
 reload.addEventListener('click', () => {
-  if (loaded) frame.src = `${APP_URL}/`
+  if (loaded) frame.src = `${appUrl}/`
   void refresh()
 })
 
 openTab.addEventListener('click', () => {
-  void chrome.tabs.create({ url: `${APP_URL}/` })
+  void chrome.tabs.create({ url: `${appUrl}/` })
 })
 
 groupButton.addEventListener('click', () => void groupThisTab())

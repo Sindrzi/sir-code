@@ -34,6 +34,7 @@ import { ProjectDialogsProvider } from './ProjectDialogs'
 import { ProjectGroups, useMoveChat } from './ProjectGroups'
 import { TerminalApp } from './TerminalApp'
 import { PageNotices } from './PageNotices'
+import { UpdateButton } from './UpdateParts'
 import { WebApp } from './WebApp'
 import { SearchPalette } from './SearchPalette'
 import { Avatar, Button, Menu, useToast } from './ui'
@@ -776,11 +777,14 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
         </div>
       )}
       <div className="phone-drawer-end border-t border-line p-3">
-        <NavLink to="/settings" className={({ isActive }) => cx('flex h-11 items-center gap-3 rounded-control px-2 transition-colors', isActive ? 'bg-surface shadow-card' : 'hover:bg-surface')}>
-          {me && <Avatar name={me.user.name ?? me.user.email ?? 'You'} src={me.user.picture} size={28} />}
-          <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium">{me?.user.name ?? 'Account'}</span>
-          <SettingsIcon className="size-4 text-faint" />
-        </NavLink>
+        <div className="flex items-center gap-1">
+          <NavLink to="/settings" className={({ isActive }) => cx('flex h-11 min-w-0 flex-1 items-center gap-3 rounded-control px-2 transition-colors', isActive ? 'bg-surface shadow-card' : 'hover:bg-surface')}>
+            {me && <Avatar name={me.user.name ?? me.user.email ?? 'You'} src={me.user.picture} size={28} />}
+            <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium">{me?.user.name ?? 'Account'}</span>
+            <SettingsIcon className="size-4 text-faint" />
+          </NavLink>
+          <UpdateButton />
+        </div>
       </div>
     </>
   )
