@@ -1901,10 +1901,10 @@ const pickMatch = (matches, items) =>
   Menu.buildFromTemplate(matches.map((match) => ({ label: match.path.replace(/&/g, '&&'), ...items(match) }))).popup({ window: mainWindow ?? undefined })
 
 ipcMain.handle('sircode:files-find', (_event, text, base, chat) => pathFinder().find(text, base, idOf(chat)))
-/** The file a reply shows with @path. Asked for each one that is drawn, so never for a file on another computer. */
-ipcMain.handle('sircode:files-embed', async (_event, text, base, chat) => {
+/** The file a reply shows with @path, or the one a tool worked on (`exact`). Asked for each one that is drawn, so never for a file on another computer. */
+ipcMain.handle('sircode:files-embed', async (_event, text, base, chat, exact) => {
   if (isNetwork(String(text))) return null
-  const { matches } = await pathFinder().resolve(text, base, idOf(chat))
+  const { matches } = await pathFinder().resolve(text, base, idOf(chat), exact === true)
   const [match] = matches
   if (matches.length !== 1 || match.dir) return null
   const info = await stat(match.path)

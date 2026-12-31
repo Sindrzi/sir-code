@@ -269,7 +269,7 @@ type DesktopBridge = {
     find: (text: string, base: string | null, chat?: string) => Promise<{ length: number; dir: boolean } | null>
     preview: (file: string) => Promise<string>
     /** The file a reply shows with @path; null when there is no one such file. */
-    embed: (text: string, base: string | null, chat?: string) => Promise<EmbeddedFile | null>
+    embed: (text: string, base: string | null, chat?: string, /** Only at that very place, not one with the same name elsewhere. */ exact?: boolean) => Promise<EmbeddedFile | null>
     open: (text: string, base: string | null, chat?: string) => Promise<{ ok: boolean; error?: string }>
     /** The right-click menu of a file, drawn by the system. */
     menu: (text: string, base: string | null, chat?: string) => Promise<{ ok: boolean; error?: string }>

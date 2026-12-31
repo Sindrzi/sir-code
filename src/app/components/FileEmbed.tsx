@@ -3,6 +3,7 @@ import { createContext, useContext, useEffect, useRef, useState, type KeyboardEv
 import { createPortal } from 'react-dom'
 
 import { openAttachmentPreview } from '../lib/attachmentPreview'
+import type { MediaFile } from '../../shared/toolMedia'
 import { cx } from '../lib/cx'
 import { desktop, type EmbeddedFile } from '../lib/desktop'
 import { answerRun, commandOf, plainOutput, startRun, stopRun, useRun } from '../lib/fileRuns'
@@ -41,34 +42,69 @@ export function FileEmbed({ file, written }: { file: string; written: string }) 
   return <Embed key={embed.path} embed={embed} />
 }
 
-function Embed({ embed }: { embed: EmbeddedFile }) {
+/**
+ * The files of a tool call that can be shown, each found at its very place.
+ * Empty until the disk has answered, and on a phone.
+ */
+export function useToolMedia(files: MediaFile[]): EmbeddedFile[] {
+  const base = useContext(FileBase)
+  const chat = useContext(FileChat)
+  const key = files.map(({ file }) => file).join('\n')
+  const [found, setFound] = useState<{ key: string; embeds: EmbeddedFile[] }>({ key: '', embeds: [] })
+  useEffect(() => {
+    const embed = desktop()?.files?.embed
+    if (!key || !embed) return
+    let live = true
+    void Promise.all(key.split('\n').map((file) => embed(file, base, chat, true).catch(() => null))).then((all) => {
+      const embeds = all.filter((each): each is EmbeddedFile => Boolean(each?.url && each.size > 0 && ['image', 'video', 'audio'].includes(each.kind)))
+      if (live) setFound({ key, embeds: [...new Map(embeds.map((each) => [each.path, each])).values()] })
+    })
+    return () => {
+      live = false
+    }
+  }, [key, base, chat])
+  return found.key === key ? found.embeds : []
+}
+
+/** What a tool looked at or made. A file that turns out not to be a picture, a film or a sound is reported and not drawn. */
+export function ToolMedia({ embeds, onBroken }: { embeds: EmbeddedFile[]; onBroken: (path: string) => void }) {
+  return (
+    <div className={cx('grid gap-2', embeds.length > 1 && 'sm:grid-cols-2')}>
+      {embeds.map((embed) => (
+        <Embed key={embed.path} embed={embed} small onBroken={() => onBroken(embed.path)} />
+      ))}
+    </div>
+  )
+}
+
+function Embed({ embed, small = false, onBroken }: { embed: EmbeddedFile; small?: boolean; onBroken?: () => void }) {
   const [broken, setBroken] = useState(false)
   const name = nameOf(embed.path)
   if (embed.kind === 'page') return <PageEmbed embed={embed} />
   if (embed.url && !broken) {
-    const failed = () => setBroken(true)
+    const failed = () => (onBroken ? onBroken() : setBroken(true))
     if (embed.kind === 'image')
       return (
-        <Framed embed={embed}>
+        <Framed embed={embed} small={small}>
           <button
             type="button"
             title={`Enlarge ${name}`}
             onClick={() => openAttachmentPreview([{ label: name, ready: { type: 'image', name, bytes: embed.size, url: embed.url!, downloadUrl: `${embed.url}&download=1` } }])}
             className="block w-full cursor-zoom-in bg-surface-2"
           >
-            <img src={embed.url} alt={name} onError={failed} className="mx-auto block max-h-[380px] max-w-full object-contain" />
+            <img src={embed.url} alt={name} onError={failed} className={cx('mx-auto block max-w-full object-contain', small ? 'max-h-[240px]' : 'max-h-[380px]')} />
           </button>
         </Framed>
       )
     if (embed.kind === 'video')
       return (
-        <Framed embed={embed}>
-          <video src={embed.url} controls preload="metadata" onError={failed} className="block max-h-[380px] w-full bg-black" />
+        <Framed embed={embed} small={small}>
+          <video src={embed.url} controls preload="metadata" onError={failed} className={cx('block w-full bg-black', small ? 'max-h-[240px]' : 'max-h-[380px]')} />
         </Framed>
       )
     if (embed.kind === 'audio')
       return (
-        <Framed embed={embed}>
+        <Framed embed={embed} small={small}>
           <span className="block p-3">
             <audio src={embed.url} controls preload="metadata" onError={failed} className="block h-10 w-full" />
           </span>
@@ -79,14 +115,14 @@ function Embed({ embed }: { embed: EmbeddedFile }) {
 }
 
 /** The line under a picture, a player or a page: its name, which opens the side panel, and the menu of the file. */
-function Framed({ embed, extra, children }: { embed: EmbeddedFile; extra?: ReactNode; children: ReactNode }) {
+function Framed({ embed, extra, small = false, children }: { embed: EmbeddedFile; extra?: ReactNode; small?: boolean; children: ReactNode }) {
   const openPath = useOpenPath()
   const menu = (event: MouseEvent) => {
     event.preventDefault()
     void openPath(embed.path, 'menu')
   }
   return (
-    <span className={box} onContextMenu={menu}>
+    <span className={cx(box, small && 'my-0 w-full')} onContextMenu={menu}>
       {children}
       <span className="flex items-center gap-1 border-t border-line py-1 pl-3 pr-1.5">
         <button type="button" onClick={() => void openPath(embed.path)} title={`Open ${embed.path} in the side panel`} className="min-w-0 flex-1 cursor-pointer truncate text-left text-[12px] text-muted transition-colors hover:text-fg">

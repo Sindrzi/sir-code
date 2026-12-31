@@ -62,9 +62,11 @@ import { readCommands, readCommandEnds } from '../../shared/commandList'
 import { mcpNames } from '../../shared/mcp'
 import { ownNames } from '../../shared/ownTools'
 import { isProse, shownLine, shownText } from '../../shared/shownText'
+import { asMedia, toolMedia } from '../../shared/toolMedia'
 import type { ToolCall } from '../../shared/types'
 import { cx } from '../lib/cx'
 import { webSources } from '../lib/sources'
+import { ToolMedia, useToolMedia } from './FileEmbed'
 import { PathText } from './FileLink'
 import { Markdown } from './Markdown'
 import { MoveToBackgroundButton } from './MoveToBackground'
@@ -840,6 +842,12 @@ export function ToolCallCard({
   const input = (typeof tool.input === 'object' && tool.input ? tool.input : {}) as Record<string, unknown>
   const output = tool.output ?? ''
   const path = input.path ?? input.from
+  // A picture, a film or a sound stands here itself, not its path.
+  const media = useMemo(() => toolMedia(tool), [tool.name, tool.status, tool.input, tool.output])
+  const [broken, setBroken] = useState<string[]>([])
+  const embeds = useToolMedia(media).filter((embed) => !broken.includes(embed.path))
+  /** A path whose picture stands above needs no line of its own. */
+  const shown = (value: unknown) => embeds.length > 0 && asMedia(value) !== null
 
   // What this call changed, for the header: a write is all additions, an edit
   // counts both sides of its diff.
@@ -1106,7 +1114,7 @@ export function ToolCallCard({
     if (tool.name === 'file_info') {
       return (
         <>
-          <Fields rows={[['Path', <ToolPath path={text(input.path)} fallback="file" />]]} />
+          <Fields rows={[['Path', !shown(input.path) && <ToolPath path={text(input.path)} fallback="file" />]]} />
           <OutputBlock text={output} label="Details" />
         </>
       )
@@ -1467,7 +1475,7 @@ export function ToolCallCard({
     if (tool.name === 'open_path') {
       return (
         <>
-          <Fields rows={[['Path', <ToolPath path={text(input.path)} fallback="file" />]]} />
+          <Fields rows={[['Path', !shown(input.path) && <ToolPath path={text(input.path)} fallback="file" />]]} />
           <OutputBlock text={output} label="Sidebar" />
         </>
       )
@@ -1482,13 +1490,13 @@ export function ToolCallCard({
         <>
           <Fields
             rows={[
-              ['Image', <ToolPath path={text(input.path)} />],
+              ['Image', !shown(input.path) && <ToolPath path={text(input.path)} />],
               ['Region', region],
               ['Language', text(input.lang)],
               ['Labels', labels.join(', ')],
               ['Threshold', input.threshold !== undefined ? String(input.threshold) : undefined],
               ['Scale', input.scale !== undefined ? `${input.scale}×` : undefined],
-              ['Save as', text(input.output) && <ToolPath path={text(input.output)} />],
+              ['Save as', !shown(input.output) && text(input.output) && <ToolPath path={text(input.output)} />],
             ]}
           />
           <OutputBlock text={output} label="Result" />
@@ -1613,12 +1621,12 @@ export function ToolCallCard({
     // A future tool still gets a useful card: scalar arguments and its output,
     // with the raw JSON one click away in the toolbar.
     const fallbackRows = Object.entries(input)
-      .filter(([, value]) => ['string', 'number', 'boolean'].includes(typeof value) && String(value).length <= 180)
+      .filter(([, value]) => ['string', 'number', 'boolean'].includes(typeof value) && String(value).length <= 180 && !shown(value))
       .slice(0, 8)
       .map(([key, value]) => [key.replace(/_/g, ' '), String(value)] as [string, string])
     return (
       <>
-        {fallbackRows.length ? <Fields rows={fallbackRows} /> : <Inline>No arguments.</Inline>}
+        {fallbackRows.length ? <Fields rows={fallbackRows} /> : !embeds.length && <Inline>No arguments.</Inline>}
         <OutputBlock text={output} />
       </>
     )
@@ -1627,7 +1635,7 @@ export function ToolCallCard({
   const meta = metaFor(tool.name)
   const Icon = meta.icon
   const { label, detail } = headline(tool)
-  const subtitle = detail || meta.hint || ''
+  const subtitle = shown(detail) ? '' : detail || meta.hint || ''
 
   return (
     <div className={cx('overflow-hidden rounded-tile border bg-surface transition-colors', busy ? 'border-accent/35' : failed ? 'border-danger/35' : 'border-line')}>
@@ -1669,6 +1677,11 @@ export function ToolCallCard({
         </button>
         <MoveToBackgroundButton tool={tool} replyId={replyId} startedAt={startedAt} className="mr-1.5" />
       </div>
+      {embeds.length > 0 && (
+        <div className="px-2.5 pb-2.5">
+          <ToolMedia embeds={embeds} onBroken={(file) => setBroken((known) => [...known, file])} />
+        </div>
+      )}
       {!open && (tool.name === 'web_search' || tool.name === 'fetch_url') && <SourceStrip tool={tool} />}
       {open && (
         <div className="space-y-2 border-t border-line/70 px-3 py-2.5">

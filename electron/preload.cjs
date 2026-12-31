@@ -98,7 +98,7 @@ contextBridge.exposeInMainWorld('sircodeDesktop', {
     office: (file) => ipcRenderer.invoke('sircode:files-office', file),
     save: (file, change) => ipcRenderer.invoke('sircode:files-save', file, change),
     find: (text, base, chat) => ipcRenderer.invoke('sircode:files-find', text, base, chat),
-    embed: (text, base, chat) => ipcRenderer.invoke('sircode:files-embed', text, base, chat),
+    embed: (text, base, chat, exact) => ipcRenderer.invoke('sircode:files-embed', text, base, chat, exact),
     open: (text, base, chat) => ipcRenderer.invoke('sircode:files-open', text, base, chat),
     menu: (text, base, chat) => ipcRenderer.invoke('sircode:files-menu', text, base, chat),
     onProblem: (listener) => {
