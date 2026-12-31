@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useCallback, useState } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
 
 import { ProjectMemoryDialog } from './components/ProjectMemory'
@@ -17,6 +17,7 @@ import { Projects } from './pages/Projects'
 import { Scheduled } from './pages/Scheduled'
 import { Settings } from './pages/Settings'
 import { SetupNeeded } from './pages/Setup'
+import { Welcome } from './pages/Welcome'
 import { Unreachable } from './remote/Unreachable'
 
 const PhoneGate = lazy(() => import('./remote/PhoneGate'))
@@ -31,11 +32,14 @@ const Wait = () => (
 
 function Gate() {
   const me = useMe()
+  const [welcomed, setWelcomed] = useState(false)
+  const enter = useCallback(() => setWelcomed(true), [])
   if (me.isLoading) return <Wait />
   if (me.error instanceof ApiError && me.error.code === 'locked') return <Locked />
   // A phone goes on with its copies while the computer is away.
   if (me.error && isPhone()) return me.data ? <Screens /> : <Unreachable message={me.error.message} />
   if (me.error) return <SetupNeeded message={me.error.message} />
+  if (me.data?.welcome && !welcomed && !isPhone()) return <Welcome onDone={enter} />
   return <Screens />
 }
 

@@ -51,6 +51,16 @@ export function settingsLayer(instructions: string): PromptLayer | null {
   }
 }
 
+/** What the person said about themselves in their profile (profileText). */
+export function profileLayer(text: string | undefined): PromptLayer | null {
+  if (!text?.trim()) return null
+  return {
+    id: 'profile',
+    source: 'user',
+    content: `# About the user\nWhat they wrote in their profile. Call them by the name they want and let the rest shape examples, depth and tone; do not recite it. Their own instructions win over it.\n\n${text}`,
+  }
+}
+
 /** A project's folder and its rules, the way a repository's AGENTS.md works. */
 export function projectLayer(project: ProjectInfo): PromptLayer | null {
   if (!project) return null
@@ -137,6 +147,8 @@ export type ChatPromptInput = {
   /** The model that answers, as the person knows it. */
   model?: string
   instructions: string
+  /** The person's profile as text (profileForModel). */
+  profile?: string
   project: ProjectInfo
   facts: UserFact[]
   notes: NoteSummary[]
@@ -171,6 +183,7 @@ export function chatSituation(input: Pick<ChatPromptInput, 'context' | 'network'
 export function chatPromptLayers(input: ChatPromptInput): PromptLayer[] {
   const layers: Array<PromptLayer | null> = [
     { id: 'behavior', source: 'built-in', content: SYSTEM_PROMPT },
+    profileLayer(input.profile),
     settingsLayer(input.instructions),
     projectLayer(input.project),
     projectMemoryLayer(input.projectMemory),

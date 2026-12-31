@@ -14,6 +14,7 @@ import {
   isSubagentLimit,
   normalizeProviderId,
 } from '../../shared/config'
+import { callName, readProfileChanges, shortName } from '../../shared/profile'
 import type { Me } from '../../shared/types'
 import { aiConfigured, chatgptAccount, chatgptHasPlanUse, resolveModel } from '../ai'
 import { privateJson } from '../auth'
@@ -25,6 +26,7 @@ import { forgetChatFiles } from '../chatFolders'
 import { dropTasks } from '../backgroundTasks'
 import type { AppContext } from '../env'
 import { dropGoals } from '../goals'
+import { loadProfile, saveProfile } from '../profile'
 import { replies, stopAndWait } from '../replyRegistry'
 import { dropSecrets } from '../secrets'
 import { seedStatements } from '../seed'
@@ -46,8 +48,10 @@ account.get('/me', async (c) => {
   }
   const connections = await db.prepare(`SELECT DISTINCT provider FROM ai_connections WHERE owner_sub = ?`).bind(user.sub).all<{ provider: string }>()
   const chatgpt = await chatgptAccount(c.env, user.sub)
+  const { page: profile, asked } = await loadProfile(db, user.sub)
   const body: Me = {
-    user: { sub: user.sub, name: user.name, email: user.email, picture: user.picture },
+    user: { sub: user.sub, name: callName(profile) || user.name, shortName: shortName(profile.fullName), email: user.email, picture: profile.picture || user.picture },
+    welcome: !asked,
     capabilities: {
       ai: aiConfigured(c.env) || connections.results.some(({ provider }) => !NOT_READY[normalizeProviderId(provider)]) || Boolean(chatgpt && chatgptHasPlanUse(chatgpt)),
       database: true,
@@ -63,6 +67,15 @@ account.get('/models', async (c) => privateJson(c, await listedModels(c.env, c.g
 account.post('/models/refresh', async (c) => {
   const { force } = await c.req.json<{ force?: unknown }>().catch(() => ({}) as { force?: unknown })
   return privateJson(c, await refreshModels(c.env, c.get('db'), c.get('user').sub, force === true))
+})
+
+account.get('/profile', async (c) => privateJson(c, (await loadProfile(c.get('db'), c.get('user').sub)).page))
+
+/** Saves what is given and leaves the rest. */
+account.put('/profile', async (c) => {
+  const read = readProfileChanges(await c.req.json<unknown>().catch(() => null))
+  if ('error' in read) return c.json({ error: read.error }, 400)
+  return privateJson(c, await saveProfile(c.get('db'), c.get('user').sub, read.changes))
 })
 
 // The person's own instructions for the assistant: read and edited in

@@ -452,7 +452,10 @@ export interface ModelInfo {
 }
 
 export interface Me {
-  user: { sub: string; name?: string; email?: string; picture?: string }
+  /** `shortName` is "Jan K"; `name` what the person is called. */
+  user: { sub: string; name?: string; shortName?: string; email?: string; picture?: string }
+  /** The first-start questions were not answered or skipped yet. */
+  welcome?: boolean
   capabilities: {
     /** An API key is configured on the server. Never the key itself. */
     ai: boolean
