@@ -1,6 +1,6 @@
 import { ArrowUpRight, Search } from 'lucide-react'
 import { useDeferredValue, useEffect, useState } from 'react'
-import { useSearchParams } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 
 import { CommandsView } from '../components/CommandsView'
 import { McpView } from '../components/McpView'
@@ -11,6 +11,7 @@ import { SkillsView } from '../components/SkillsView'
 import { Button, Dialog, Input } from '../components/ui'
 import { isPhone } from '../lib/platform'
 import { cx } from '../lib/cx'
+import { desktop } from '../lib/desktop'
 import { CONNECTORS, ITEMS, type Plugin } from '../lib/pluginCatalog'
 
 const ALL_TABS = [
@@ -127,6 +128,16 @@ export function Plugins() {
                 {items.length} {items.length === 1 ? 'plugin' : 'plugins'}
               </p>
             </div>
+
+            {tab === 'connectors' && desktop()?.sync && (
+              <p className="mt-3 rounded-card bg-surface px-4 py-3 text-[13px] leading-relaxed text-muted shadow-card">
+                The same chats on all your computers, over Wi-Fi or in your own Google Drive, OneDrive, Nextcloud or S3 storage: set it up in{' '}
+                <Link to="/settings?tab=sync" className="font-medium text-fg underline underline-offset-2">
+                  Settings → Sync
+                </Link>
+                .
+              </p>
+            )}
 
             {items.length ? (
               <ul className="mt-3 grid auto-rows-fr gap-2 sm:grid-cols-2 lg:grid-cols-3">

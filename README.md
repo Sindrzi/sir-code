@@ -298,6 +298,38 @@ shows the phone's screens.
 phone may ask for; `tests/remoteRoutes.test.ts` fails when a route of the server
 is not on it. `tests/remoteEndToEnd.test.ts` goes from pairing to removal.
 
+## Account and sync
+
+At the first start you go on as a guest or make an account. As a guest everything
+works as it did: the chats are on this computer, and nothing of them is anywhere
+else. An account can be made at any time, in Settings → Account.
+
+The same chats on several computers, one place at a time (Settings → Sync):
+
+| Place | Who can read the chats there |
+| --- | --- |
+| Your account: signing in with Google, Apple or a code by e-mail | The chats are encrypted, but the service has the key. Whoever runs it could read them. |
+| Wi-Fi: one computer keeps them, the others enter its code | Only computers with the code. It works while both are on, in the same network, on port 4321. |
+| A folder, also one that Google Drive, OneDrive, iCloud or Dropbox keeps the same | Only who has your password for the chats. |
+| WebDAV, as in Nextcloud | Only who has your password for the chats. |
+| S3 storage, as Cloudflare R2 | Only who has your password for the chats. |
+
+- Messages with their pictures, titles, the model, pins, the archive and the name of
+  the project go along. API keys, secrets, connections, permissions, folders and
+  the files of your projects do not.
+- A round runs every minute, every five while the window is hidden. A chat that
+  works waits.
+- A chat continued on two computers at once is kept twice; the copy has the name of
+  the other computer. A deleted chat is deleted everywhere, unless someone wrote
+  in it after that.
+- Nobody can bring the password back. The chats on your computers stay.
+
+`electron/sync/` has all of it: `engine.mjs` compares and decides, `stores.mjs`,
+`lan.mjs` and `account.mjs` are the places, `seal.mjs` encrypts. The service behind
+the accounts is `src/worker/cloud/`; `cloud/README.md` says how to run your own.
+A build knows its address from `service` in package.json. While that is empty, the
+app says that accounts are not open yet.
+
 ## Chat and Code
 
 A new chat is one of two kinds, chosen above its first message. It keeps its kind.

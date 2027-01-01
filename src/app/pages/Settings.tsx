@@ -1,4 +1,4 @@
-import { AudioLines, Bell, Brain, Check, ChevronRight, Database, Download, Folder, Gauge, Globe, Keyboard, KeyRound, Laptop, Link2, MapPin, Monitor, Moon, Plus, Search, Server, ShieldCheck, SlidersHorizontal, Smartphone, Sparkles, Sun, Trash2, UserRound, Users } from 'lucide-react'
+import { AudioLines, Bell, Brain, Check, ChevronRight, CircleUser, Database, Download, Folder, Gauge, Globe, Keyboard, KeyRound, Laptop, Link2, MapPin, Monitor, Moon, Plus, RefreshCw, Search, Server, ShieldCheck, SlidersHorizontal, Smartphone, Sparkles, Sun, Trash2, UserRound, Users } from 'lucide-react'
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 
@@ -25,7 +25,9 @@ import { UninstallSettings } from '../components/UninstallSettings'
 import { MemorySettings } from '../components/MemorySettings'
 import { ModelPicker } from '../components/ModelPicker'
 import { NotificationSettings } from '../components/NotificationSettings'
+import { AccountSettings } from '../components/AccountSettings'
 import { PhoneSettings } from '../components/PhoneSettings'
+import { SyncSettings } from '../components/SyncSettings'
 import { useProjectDialogs } from '../components/ProjectDialogs'
 import { ProfileSettings } from '../components/ProfileSettings'
 import { ProvidersSettings } from '../components/ProvidersSettings'
@@ -47,6 +49,7 @@ import { projectsByActivity } from '../lib/projects'
 import { cx } from '../lib/cx'
 import { desktop } from '../lib/desktop'
 import { untilLabel } from '../lib/format'
+import { useSync } from '../lib/sync'
 import { readTheme, writeTheme, type Theme } from '../lib/theme'
 import { readWebSettings, subscribeWebSettings, writeWebSettings, type WebSettings } from '../lib/webSettings'
 
@@ -60,6 +63,8 @@ const THEMES: { id: Theme; label: string; description: string; Icon: typeof Sun 
 export const SETTINGS_SECTIONS = [
   { id: 'computer', label: 'Computer', Icon: Laptop },
   { id: 'profile', label: 'Profile', Icon: UserRound },
+  { id: 'account', label: 'Account', Icon: CircleUser },
+  { id: 'sync', label: 'Sync', Icon: RefreshCw },
   { id: 'personalization', label: 'Personalization', Icon: Sparkles },
   { id: 'security', label: 'Security', Icon: ShieldCheck },
   { id: 'secrets', label: 'Secrets', Icon: KeyRound },
@@ -77,9 +82,9 @@ export const SETTINGS_SECTIONS = [
 ] as const
 
 /** The pages that work here. A phone shows its computer, and only what the computer lets
- * it change; only the desktop app can connect a phone. */
+ * it change; only the desktop app can connect a phone or keep chats in another place. */
 const ON_PHONE = ['computer', 'profile', 'security', 'secrets', 'memory', 'voice', 'general']
-export const settingsPages = () => SETTINGS_SECTIONS.filter(({ id }) => (isPhone() ? ON_PHONE.includes(id) : id !== 'computer' && (id !== 'phone' || desktop()?.phone) && (id !== 'updates' || desktop()?.updates)))
+export const settingsPages = () => SETTINGS_SECTIONS.filter(({ id }) => (isPhone() ? ON_PHONE.includes(id) : id !== 'computer' && (id !== 'phone' || desktop()?.phone) && ((id !== 'account' && id !== 'sync') || desktop()?.sync) && (id !== 'updates' || desktop()?.updates)))
 
 type TabId = (typeof SETTINGS_SECTIONS)[number]['id']
 
@@ -88,6 +93,7 @@ export function Settings() {
   const toast = useToast()
   const navigate = useNavigate()
   const [confirm, setConfirm] = useState(false)
+  const synced = Boolean(useSync()?.place)
   const [params, setParams] = useSearchParams()
   // The open tab lives in the URL, so a refresh or the back button lands on the
   // same page and a link to Settings can point at one section.
@@ -522,6 +528,10 @@ export function Settings() {
           <NotificationSettings />
         </div>
 
+        {/* Made when opened: what they typed, and a code, should not wait behind another page. */}
+        {tab === 'account' && <AccountSettings />}
+        {tab === 'sync' && <SyncSettings />}
+
         <div className={cx(tab !== 'phone' && 'hidden')}>
           <PhoneSettings />
         </div>
@@ -711,7 +721,7 @@ export function Settings() {
         open={confirm}
         onClose={() => setConfirm(false)}
         title="Delete all chats?"
-        description="Every conversation is removed for good."
+        description={synced ? 'Every conversation is removed for good, here and in the place where your chats are synced, so from your other computers too.' : 'Every conversation is removed for good.'}
         confirmLabel="Delete everything"
         loading={clear.isPending}
         onConfirm={() =>

@@ -50,6 +50,8 @@ writeFileSync(
       // The name of the menu entry on Linux: electron/linuxApp.mjs.
       desktopName: 'io.github.sindrzi.SirCode.desktop',
       version: own.version,
+      // Where accounts are kept (cloud/README.md). Empty: the app says they are not open yet.
+      service: process.env.SIRCODE_SERVICE || own.service,
       description: 'An AI coding app',
       homepage: 'https://github.com/sindrzi/sir-code',
       author: { name: 'Sindrzi', email: '275423823+Sindrzi@users.noreply.github.com' },

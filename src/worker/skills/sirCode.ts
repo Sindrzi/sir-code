@@ -265,6 +265,8 @@ Change the model with /model or the picker, for the next message on, also while 
 - **Security**: the mode for tools, ask or auto or plan, for every chat, and the rules for what always runs, asks or is blocked.
 - **Secrets**: keys and passwords the agent may use without seeing them: add, show, copy, edit, replace, delete.
 - **Notifications**: finished, error, needs you.
+- **Account**, in the desktop app only: the person is a guest or has an account. With an account, by Google, Apple or a code sent by e-mail, their chats are in the cloud and the same on every computer they sign in on. The page lists the devices, and signs out or deletes the account; the chats on the computer stay. It says so when accounts are not open yet.
+- **Sync**, in the desktop app only: the same chats on several computers without an account, in one place at a time: over Wi-Fi (one computer shows a code, the others enter it), a folder that Google Drive, OneDrive, iCloud or Dropbox keeps the same, WebDAV as in Nextcloud, or S3 storage. Encrypted with the person's password, which nobody can bring back. Every minute; deleting a chat deletes it everywhere, and a chat continued on two computers at once is kept twice. Keys, secrets, permissions and project files never go along.
 - **Phone**, in the desktop app only: connect a phone with a QR code, over the same network or a relay, see and remove connected phones, and choose what they may do. Off until the person turns it on.
 - **Voice**: what speaks and what listens, each on this computer or through an API; the voice, volume, speed, languages; "Show text while I speak".
 - **Memory**: the instruction files in use, facts and notes.
@@ -347,7 +349,7 @@ When a server shows **Error**, its reason is on the page: usually a missing prog
     id: 'privacy',
     title: 'Privacy and where data lives',
     about: 'what is stored where, what leaves the computer',
-    content: () => `**On this computer**: chats, memory, settings and connected keys are in the app's local database. Search keys are in the desktop app's own data folder. The agent's files (artifacts, task logs, the small search model) are under \`.sircode\` in the folder it works in; attachments and generated pictures are in the chat's own folder in the workspace, and go with the chat. No account is needed.
+    content: () => `**On this computer**: chats, memory, settings and connected keys are in the app's local database. Search keys are in the desktop app's own data folder. The agent's files (artifacts, task logs, the small search model) are under \`.sircode\` in the folder it works in; attachments and generated pictures are in the chat's own folder in the workspace, and go with the chat. No account is needed. With an account, or a place in Settings → Sync, a copy of the chats is there too, encrypted; the service behind the accounts has the key to theirs, the other places do not.
 
 **Leaves the computer**:
 - To the provider of the chosen model, with every reply: the message, the recent chat, the instructions, facts, and whatever files or pages the agent read for it.

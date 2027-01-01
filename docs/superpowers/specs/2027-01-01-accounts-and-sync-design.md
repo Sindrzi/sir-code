@@ -61,7 +61,8 @@ firm: ich programy i tak synchronizują foldery.
 ## Konto w usłudze
 
 - Obiekt `Desk` trzyma konta i trwające logowania, a każde konto ma własny obiekt
-  `Brain` z czatami. To baza SQLite w Durable Objects; osobna baza nie jest potrzebna.
+  `Account` z urządzeniami i czatami. To baza SQLite w Durable Objects; osobna baza
+  nie jest potrzebna. Agent w chmurze (`Brain`) jest osobno.
 - **Google, Apple:** przeglądarka systemowa → usługa → powrót na `127.0.0.1`
   z kodem na jeden raz. Kod działa tylko z sekretem, który ma ta apka (PKCE).
 - **E-mail:** kod z 6 cyfr, 10 minut, 5 prób. Wysyła go dostawca poczty (Resend).
@@ -70,7 +71,9 @@ firm: ich programy i tak synchronizują foldery.
 - Usługa trzyma: identyfikator u dostawcy, e-mail, imię, urządzenia, czaty. Token
   urządzenia trzyma tylko jako skrót.
 - Settings → Account: urządzenia, wylogowanie, usunięcie konta ze wszystkim.
-- `INVITED`: puste wpuszcza nikogo, `*` wszystkich, inaczej lista adresów.
+- Limity konta: 25 MB na czat, 100 MB razem, 20 urządzeń, 3000 zapisów dziennie.
+- `INVITED`: puste nie wpuszcza nikogo, `*` wpuszcza wszystkich, inaczej lista adresów.
+- Adres usługi stoi w `package.json` w polu `service`. Puste pole: konta są zamknięte.
 
 ## Czego nie ma w tej części
 

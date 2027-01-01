@@ -3,6 +3,7 @@
   "productName": "Sir Code",
   "private": true,
   "version": "1.1.0-beta",
+  "service": "",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",

@@ -78,6 +78,15 @@ contextBridge.exposeInMainWorld('sircodeDesktop', {
       return () => ipcRenderer.removeListener('sircode:phone-status', handler)
     },
   },
+  /** The same chats on other computers, and the account: what can be asked is in electron/sync/sync.mjs. */
+  sync: {
+    act: (action, value) => ipcRenderer.invoke('sircode:sync', action, value),
+    onChange: (listener) => {
+      const handler = (_event, status) => listener(status)
+      ipcRenderer.on('sircode:sync-status', handler)
+      return () => ipcRenderer.removeListener('sircode:sync-status', handler)
+    },
+  },
   /** A notice for the app window, because the system did not take it. */
   onNotice: (listener) => {
     const handler = (_event, payload) => listener(payload)

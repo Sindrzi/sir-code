@@ -8,6 +8,9 @@ main. GitHub Actions builds the installers and publishes them.
 
 ## Next
 
+- Guest or account: the first start asks. A guest works as before, with the chats only on this computer. With an account, by Google, Apple or a code sent by e-mail, the chats are in the cloud and the same on every computer you sign in on. You can make one later in Settings, Account, sign devices out there, and delete it with all it holds. Accounts are not open in this build yet.
+- Sync without an account, in Settings, Sync: over Wi-Fi between your computers, or through a cloud of your own, which is a folder of Google Drive, OneDrive, iCloud or Dropbox, Nextcloud, or S3 storage. Everything is encrypted before it leaves. Keys, secrets and project files stay on each computer.
+- The profile needs a name; the other questions can still be skipped.
 - Chat or Code: a new chat starts as one of the two, chosen above its first message. Chat is for questions, research, files, documents and pictures: it has no commands and no control of the computer, and reaches only the files of that chat, so it asks less. Code works in your folder as before. What you chose last is kept for the next chat.
 - Claude Agent: your own Claude Code on this computer writes the replies of a chat, with your Claude account. Its steps show on the usual cards, and Sir Code asks before its tools and keeps to your rules, also where Claude Code's own settings would allow them. It is off in this build while Anthropic's permission is open.
 - From the same place you can start a session in Claude's cloud and write to it from the chat. Its answers are on Claude's page for now; "Open in Claude" leads there.

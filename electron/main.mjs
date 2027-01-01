@@ -10,6 +10,7 @@ import { app, BrowserWindow, clipboard, desktopCapturer, dialog, globalShortcut,
 import { spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -84,7 +85,8 @@ if (existsSync(legacyUserData)) app.setPath('userData', legacyUserData)
 const projectRoot = path.dirname(here)
 /** Without it a copy run from its source folder shows Electron's own icon. */
 const APP_ICON = path.join(here, 'assets', 'icon.png')
-const VERSION = JSON.parse(readFileSync(path.join(projectRoot, 'package.json'), 'utf8')).version
+const OWN = JSON.parse(readFileSync(path.join(projectRoot, 'package.json'), 'utf8'))
+const VERSION = OWN.version
 /** What belongs to the installation itself, wherever the rest of the data is: the installer writes here too. */
 const installData = path.join(app.getPath('appData'), 'Sir Code')
 const userData = app.getPath('userData')
@@ -108,6 +110,7 @@ let mainWindow = null
 let quitting = false
 let searchApis = null
 let phone = null
+let sync = null
 const runningServers = new Map()
 
 /** The system's key manager, for the keys of AI providers and search APIs. */
@@ -1644,6 +1647,8 @@ async function chooseOldChats(window) {
 async function stopServer() {
   const running = server
   server = null
+  // A round must not meet half a server.
+  await sync?.then((made) => made.close()).catch(() => {})
   await running?.close().catch(() => {})
 }
 
@@ -1839,8 +1844,9 @@ function createWindow({ hidden = false } = {}) {
   })
   window.webContents.on('did-attach-webview', (_event, contents) => watchWeb(contents))
   window.on('focus', () => window.flashFrame(false))
+  window.on('focus', () => syncSeen(true))
   // The page itself does not always notice: it counts as visible while its browser pages are drawn.
-  for (const event of ['minimize', 'hide']) window.on(event, () => sendToWindow('sircode:window-away', {}))
+  for (const event of ['minimize', 'hide']) window.on(event, () => (sendToWindow('sircode:window-away', {}), syncSeen(false)))
   window.loadURL(APP_URL)
   // Links go to the user's browser, not into the app's window. A preview in it
   // can ask for one too, so it takes a click.
@@ -2198,6 +2204,29 @@ ipcMain.handle('sircode:phone', async (_event, action, value) => {
   phone ??= openPhone()
   return (await phone)[action](value)
 })
+
+// The same chats on other computers, and the account. Apart from the rest too.
+async function openSync() {
+  const [{ createSync }, { serviceAddress }, { localRequest }] = await Promise.all([import('./sync/sync.mjs'), import('./sync/account.mjs'), import('./remote/request.mjs')])
+  const made = createSync({
+    folder: path.join(app.getPath('userData'), 'sync'),
+    seal: systemSeal,
+    request: localRequest({ origin: APP_URL, key: await ensureLocalKey() }),
+    base: serviceAddress(process.env.SIRCODE_SERVICE || OWN.service),
+    device: os.hostname(),
+    openExternal: (url) => shell.openExternal(url),
+    onChange: (status) => sendToWindow('sircode:sync-status', status),
+  })
+  await made.loaded
+  return made
+}
+const chatSync = () => (sync ??= openSync())
+ipcMain.handle('sircode:sync', async (event, action, value) => {
+  if (!fromApp(event)) throw new Error('Unknown action')
+  return (await chatSync()).act(String(action), value)
+})
+const syncSeen = (front) => void sync?.then((made) => made.seen(front)).catch(() => {})
+
   // Sign in with ChatGPT: the browser does the OAuth, this process listens on
   // the loopback callback and hands the tokens to the page once.
   ipcMain.handle('sircode:chatgpt-connect', () =>
@@ -2512,6 +2541,7 @@ if (removal) {
     void moveFileKeys()
     phone ??= openPhone()
     phone.catch((error) => console.warn('[phone] could not start:', error instanceof Error ? error.message : error))
+    chatSync().catch((error) => console.warn('[sync] could not start:', error instanceof Error ? error.message : error))
 
     app.on('activate', () => showWindow())
   }).catch((error) => {

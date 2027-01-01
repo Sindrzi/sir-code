@@ -207,6 +207,28 @@ export type AppNotice = { kind?: 'done' | 'error' | 'approval' | 'question'; con
 export type PhoneOptions = { way: 'network' | 'relay'; relay: string; address: string; allowShell: boolean; neverAuto: boolean }
 
 /** The phone connection, as the desktop app reports it. */
+export type SyncPlace = { kind: 'account' | 'host' | 'join' | 'folder' | 'webdav' | 's3'; label: string; code?: string; port?: number }
+/** Where the chats of this computer are kept the same, and the account. */
+export type SyncStatus = {
+  /** This copy knows where accounts are kept. */
+  service: boolean
+  device: string
+  /** What was chosen at the first start; null before that. */
+  start: null | 'guest' | 'account'
+  account: { id: string; email: string; name: string } | null
+  place: SyncPlace | null
+  paused: boolean
+  state: 'off' | 'working' | 'ok' | 'problem'
+  message: string
+  last: number
+  problems: { title: string; message: string }[]
+  waiting: number
+  /** Grows when a round changed chats here. */
+  changes: number
+}
+export type SignInOptions = { ready: boolean; open: boolean; google: boolean; apple: boolean; email: boolean; problem?: string }
+export type AccountPage = { id: string; email: string; name: string; used: number; room: number; devices: { id: string; name: string; way: string; since: number; seen: number; here: boolean }[] }
+
 export type PhoneStatus = {
   enabled: boolean
   /** What an own relay has to be told; not a secret. Null until the connection was on once. */
@@ -276,6 +298,10 @@ type DesktopBridge = {
     confirm: (accept: boolean) => Promise<PhoneStatus>
     remove: (id: string) => Promise<PhoneStatus>
     onChange: (listener: (status: PhoneStatus) => void) => () => void
+  }
+  sync?: {
+    act: <Answer = SyncStatus>(action: string, value?: unknown) => Promise<Answer>
+    onChange: (listener: (status: SyncStatus) => void) => () => void
   }
   onNotice?: (listener: (notice: AppNotice) => void) => () => void
   onOpenChat?: (listener: (conversationId: string) => void) => () => void

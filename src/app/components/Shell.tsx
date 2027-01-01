@@ -20,6 +20,7 @@ import { isPhone } from '../lib/platform'
 import { isLoose } from '../lib/projects'
 import { ConnectionBar } from '../remote/ConnectionBar'
 import { usePhone } from '../lib/phoneLayout'
+import { useSyncedChats } from '../lib/sync'
 import { readViewport, viewportSize } from '../lib/viewport'
 import { onOpenChat, onTurnFinished, turnOf, useTurns, watchReplies } from '../lib/turn'
 import { hasWindowBar } from '../lib/windowBar'
@@ -352,6 +353,7 @@ export function Shell() {
   // A clicked notification opens its chat.
   useEffect(() => desktop()?.onOpenChat?.((conversationId) => navigate(`/c/${conversationId}`)), [navigate])
   useEffect(() => desktop()?.onNewChat?.(() => navigate('/')), [navigate])
+  useSyncedChats()
   // open_chat from the agent brings the requested chat on screen.
   useEffect(() => onOpenChat((conversationId) => navigate(`/c/${conversationId}`)), [navigate])
   // The tools only reach folders the desktop app has opened; every project's
