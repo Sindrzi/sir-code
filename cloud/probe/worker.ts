@@ -22,6 +22,8 @@ type Job = { id: string; origin: string; then?: Omit<Job, 'origin'> } & (
   | { kind: 'hold'; stream: 'worker' | 'object' | 'none'; minutes: number; ping?: number; beat?: number }
   | { kind: 'turn'; mode: string; times: number; chats?: number }
   | { kind: 'read'; mode: string }
+  /** Work that no alarm waits for, while a new alarm comes every `every` seconds. */
+  | { kind: 'beat'; every: number; works: Omit<Job, 'origin'>[] }
 )
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
@@ -153,6 +155,7 @@ export class Probe extends DurableObject<Env> {
   async alarm(info?: AlarmInvocationInfo) {
     const job = await this.ctx.storage.get<Job>('job')
     if (!job) return
+    if (job.kind === 'beat') return this.beat(job)
     if (info?.retryCount) return this.mark(job.id, 'retry', { count: info.retryCount, build: BUILD })
     try {
       await this.run(job, 'alarm')
@@ -162,6 +165,23 @@ export class Probe extends DurableObject<Env> {
     if (!job.then) return
     await this.ctx.storage.put('job', { ...job.then, origin: job.origin })
     await this.ctx.storage.setAlarm(Date.now())
+  }
+
+  /** Works that go on without an alarm, in this life of the object. */
+  private going: number | null = null
+
+  private async beat(job: Job & { kind: 'beat' }) {
+    if (this.going === null) {
+      this.going = job.works.length
+      await this.mark(job.id, 'life', { build: BUILD })
+      for (const work of job.works) {
+        void this.run({ ...work, origin: job.origin } as Job, 'beat')
+          .catch((error) => this.mark(work.id, 'threw', said(error)))
+          .finally(() => void this.going!--)
+      }
+    }
+    if (this.going) return this.ctx.storage.setAlarm(Date.now() + job.every * 1000)
+    await this.mark(job.id, 'end')
   }
 
   private async run(job: Job, place: string) {

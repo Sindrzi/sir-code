@@ -1,7 +1,7 @@
 // Deploys the probe, asks it for measurements and prints each as one JSON line.
 //
 //   CLOUDFLARE_API_TOKEN=… CLOUDFLARE_ACCOUNT_ID=… node cloud/probe/run.mjs deploy
-//   … node cloud/probe/run.mjs budget | turn | long | limit | slow | cpu | renewal | worker | size | hold | redeploy | recorded
+//   … node cloud/probe/run.mjs budget | turn | long | limit | slow | cpu | renewal | worker | size | hold | redeploy | beat | recorded
 //   … node cloud/probe/run.mjs delete
 //
 // Behind a proxy, set NODE_USE_ENV_PROXY=1 as well.
@@ -228,6 +228,18 @@ const measurements = {
       await alarm(`renewal-alone-${round}`, work, { object: `renewal-${tag}`, blind: 130_000 })
       await alarm(`renewal-asked-${round}`, work, { object: `renewal-${tag}`, blind: 130_000, every: 10_000 })
     }
+  },
+  /** Work no alarm waits for, with a new alarm every 10 s: requests, CPU, and a stream that is silent for 18 minutes. */
+  async beat() {
+    const beat = (name, work, minutes) => {
+      const id = `${name}-${tag}`
+      return alarm(name, { kind: 'beat', every: 10, works: [{ id: `${id}-work`, ...work }] }, { blind: minutes * 60_000, limit: 2 * 60_000 })
+    }
+    await Promise.all([
+      ...[1, 2].map((round) => beat(`beat-requests-${round}`, { kind: 'count', to: 'public', max: 300, wait: 250 }, 3)),
+      ...[1, 2, 3].map((round) => beat(`beat-cpu-${round}`, { kind: 'burn', rounds: rounds(150), steps: 600 }, 4)),
+      ...[1, 2].map((round) => beat(`beat-silent-${round}`, { kind: 'hold', stream: 'worker', minutes: 18 }, 19)),
+    ])
   },
   /** The Worker in front of the objects has a limit of its own. One run a second, so that the figures can be told apart. */
   async worker() {
