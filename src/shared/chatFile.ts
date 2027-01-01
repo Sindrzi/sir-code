@@ -134,6 +134,8 @@ export type ChatFile = {
     title: string
     model: string
     effort: string
+    /** Only for a chat in Chat mode. A file can narrow a chat by this, never widen it. */
+    kind?: 'chat'
     createdAt: number
     updatedAt: number
     summary: string
@@ -422,6 +424,7 @@ export const chatOf = (chat: Record<string, unknown>, place: (time: number) => n
   title: line(chat.title, 80) || 'Imported chat',
   model: line(chat.model, 200),
   effort: isEffortLevel(chat.effort) ? chat.effort : '',
+  ...(chat.kind === 'chat' ? { kind: chat.kind } : {}),
   createdAt: time(chat.createdAt),
   updatedAt: time(chat.updatedAt),
   summary: text(chat.summary),

@@ -118,6 +118,13 @@ export function createMentionRoutes({ defaultRoot, home, allowed, listArtifacts,
     return allowed.has(root) ? root : null
   }
 
+  /** In Chat mode the folder of the chat itself stands for the root (`own` is the chat). */
+  const rootFor = (input) => {
+    if (input?.own === undefined) return rootOf(input?.root)
+    const place = chatPlace(input.own)
+    return place && path.join(defaultRoot, place)
+  }
+
   const search = async ({ root, q, limit }) => {
     const query = typeof q === 'string' ? q.slice(0, 200) : ''
     const count = Math.min(50, Math.max(1, Number(limit) || 8))
@@ -300,7 +307,7 @@ export function createMentionRoutes({ defaultRoot, home, allowed, listArtifacts,
     } catch {
       return respond(res, 400, { error: 'Invalid JSON.' })
     }
-    const root = rootOf(input?.root)
+    const root = rootFor(input)
     if (!root) return respond(res, 200, { error: NOT_OPEN })
     try {
       return respond(res, 200, input.action === 'search' ? await search({ ...input, root }) : await read({ ...input, root }))

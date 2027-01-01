@@ -10,6 +10,8 @@ import type { TaskNoticeMeta } from './taskNotice'
 
 export type Role = 'user' | 'assistant'
 
+export type ChatKind = 'chat' | 'code'
+
 export interface Conversation {
   id: string
   title: string
@@ -29,6 +31,8 @@ export interface Conversation {
    * A chat in a project without its own folder uses the project's.
    */
   workdir: string | null
+  /** Chat has no commands and no folder but its own; without it the chat is for Code. Fixed when the chat starts. */
+  kind?: ChatKind
   /** Kept at the top of the sidebar. */
   pinned: boolean
   /** Hidden from the normal list, under Archived. */

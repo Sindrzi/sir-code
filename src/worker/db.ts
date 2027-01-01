@@ -642,6 +642,8 @@ const MIGRATIONS = [
   // Fast or persistent, and the most one persistent reply may cost, in dollars; 0 is no limit.
   `ALTER TABLE conversations ADD COLUMN model_mode TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE conversations ADD COLUMN cost_limit REAL NOT NULL DEFAULT 0`,
+  // 'chat' for Chat mode; empty is Code, as every chat before it.
+  `ALTER TABLE conversations ADD COLUMN kind TEXT NOT NULL DEFAULT ''`,
   // Persistent replies that work right now, as JSON (persistent.ts).
   `CREATE TABLE IF NOT EXISTS persistent_runs (reply_id TEXT PRIMARY KEY, owner_sub TEXT NOT NULL, conversation_id TEXT NOT NULL, model TEXT NOT NULL, boot TEXT NOT NULL, run TEXT NOT NULL)`,
 ]
@@ -715,6 +717,7 @@ export function mapConversation(r: Row): Conversation {
     updatedAt: Number(r.updated_at),
     projectId: (r.project_id as string | null | undefined) ?? null,
     workdir: typeof r.workdir === 'string' && r.workdir.trim() ? r.workdir.trim() : null,
+    ...(r.kind === 'chat' ? { kind: 'chat' as const } : {}),
     pinned: Boolean(r.pinned),
     archived: Boolean(r.archived),
   }

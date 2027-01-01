@@ -51,8 +51,10 @@ ${list(SLASH_COMMANDS.map((command) => `\`${command.usage}\`: ${command.descript
   {
     id: 'modes',
     title: 'Modes and permissions',
-    about: 'ask, auto and plan mode, what waits for approval, folders outside the chat',
-    content: () => `The mode is beside the message box; Shift + Tab changes it, so do /ask, /auto and /plan. Changed to ask or auto while a reply runs, it counts from the next call, for the reply and the chat's helpers, and auto also answers an open approval that auto would not have asked for. Plan counts from the next message.
+    about: 'Chat or Code, ask, auto and plan mode, what waits for approval, folders outside the chat',
+    content: () => `A chat is for **Chat** or for **Code**, chosen above the first message of a new chat and fixed from then on. Chat has files of its own, the web, pages, documents, pictures, OCR, speech, memory and helpers, but no commands, programs, browser, schedules or other folders; what it writes among its own files does not ask. Code has all tools and the person's folder. The rest here is about Code. A Chat cannot be turned into Code: the person starts a new chat, and can name the old one in it with @.
+
+The mode is beside the message box; Shift + Tab changes it, so do /ask, /auto and /plan. Changed to ask or auto while a reply runs, it counts from the next call, for the reply and the chat's helpers, and auto also answers an open approval that auto would not have asked for. Plan counts from the next message.
 
 - **Ask** (the default): tools that change something wait until the person allows or refuses the call.
 - **Auto**: the same tools run at once. The agent still asks in chat before anything destructive, irreversible or outside the app: deleting what nobody mentioned, deploying, sending, spending. An approval still appears in auto for a command that could reach the app's keys (in \`.sircode\` itself), a secret not marked for use without asking, making an own tool, a task or chat that reaches further than this one, a \`.sircode\` folder or Sir Code's own data outside the chat's folder, and what an ask rule covers; the card says why. A command that names \`.sircode\`, or goes up with \`..\` from below it, also asks when it holds anything the app cannot follow (variables, brackets); so does one that names the app's data folder, also in a quoted script or through a link. A path computed while the command runs is not seen: this is a net, no wall. Write plain paths, or pass the folder as cwd.

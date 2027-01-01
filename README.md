@@ -298,6 +298,24 @@ shows the phone's screens.
 phone may ask for; `tests/remoteRoutes.test.ts` fails when a route of the server
 is not on it. `tests/remoteEndToEnd.test.ts` goes from pairing to removal.
 
+## Chat and Code
+
+A new chat is one of two kinds, chosen above its first message. It keeps its kind.
+
+- **Code** works as the rest of this page says: in a folder or on the whole
+  computer, with commands, terminals, the browser and git.
+- **Chat** has files, web search, pages and documents, pictures, OCR, speech,
+  your history, notes and helpers. It has no commands, programs, browser or
+  control of the computer. Its files are in `chats/<chat id>` in the workspace
+  and nothing else is open to it, in every mode and whatever it is told by a page
+  it reads; the file service itself refuses the rest. Writing its own files does
+  not ask. In a project it has the instructions and memory, not the folder or its
+  `SIR.md`. Your MCP servers and own tools are there too, with their usual
+  questions: those do what they do on your computer.
+
+Chats that an agent makes are of its own kind. Giving work from a Chat to a Code
+chat asks you. Claude Agent needs Code.
+
 ## Modes
 
 - **Ask** asks before each tool that changes something.

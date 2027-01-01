@@ -2,6 +2,7 @@
 
 import { DEFAULT_APPROVALS, isApprovalMode, type ApprovalMode } from '../shared/config'
 import { listAgents, resolveAddress } from './agentMessages'
+import { kindOf } from './chatTools'
 import { MODES, placeOf, reaches, WIDTH } from './reach'
 import { folderOf } from './schedules'
 
@@ -10,11 +11,13 @@ export type Reach = {
   /** Where the calling chat works; null for the whole computer. */
   folder: string | null
   approvals: ApprovalMode
+  /** In Chat mode, which reaches nothing but its own files. */
+  chatOnly: boolean
   /** A scheduled task started this reply, so nobody is there to ask. */
   unattended: boolean
 }
 
-type Row = { id: string; title: string; project_id: string | null; workdir: string | null; approvals: string }
+type Row = { id: string; title: string; project_id: string | null; workdir: string | null; approvals: string; kind: string }
 
 /**
  * Looks at a call that gives work or a folder to a chat. Null when that chat
@@ -35,7 +38,7 @@ export async function checkReach(db: D1Database, owner: string, from: Reach, nam
     if (found && !('error' in found) && found.kind === 'chat') target = found.id
   }
   if (!target) return null
-  const row = await db.prepare(`SELECT id, title, project_id, workdir, approvals FROM conversations WHERE owner_sub = ? AND id = ?`).bind(owner, target).first<Row>()
+  const row = await db.prepare(`SELECT id, title, project_id, workdir, approvals, kind FROM conversations WHERE owner_sub = ? AND id = ?`).bind(owner, target).first<Row>()
   if (!row) return null
   const moves = name === 'update_chat'
   const project = moves ? text('projectId') : row.project_id
@@ -43,7 +46,9 @@ export async function checkReach(db: D1Database, owner: string, from: Reach, nam
   const folder = (await folderOf(db, owner, { projectId: project && project !== 'none' ? project : null, workdir: row.workdir?.trim() || null })) ?? null
   const mode = isApprovalMode(row.approvals) ? row.approvals : DEFAULT_APPROVALS
   // A move gives a folder, not work, and this chat has its own mode already.
-  if (reaches(from.folder, folder) && (moves || WIDTH[mode] <= WIDTH[from.approvals])) return null
+  // A chat in Chat mode reaches nothing but its own files, so less than any other.
+  const narrow = kindOf(row.kind) === 'chat'
+  if ((narrow || (!from.chatOnly && reaches(from.folder, folder))) && (moves || WIDTH[mode] <= WIDTH[from.approvals])) return null
   if (from.unattended && from.approvals !== 'all') return { refusal: `“${row.title}” ${moves ? 'would then reach' : 'reaches'} further than this chat, which needs the person's permission, and a scheduled task started this reply. Tell them what you suggest instead.` }
-  return { detail: [`“${row.title}” ${MODES[mode]}`, placeOf(folder), text('content') || text('message')].filter(Boolean).join('\n') }
+  return { detail: [`“${row.title}” ${MODES[mode]}`, narrow ? 'Works with its own files only' : placeOf(folder), text('content') || text('message')].filter(Boolean).join('\n') }
 }

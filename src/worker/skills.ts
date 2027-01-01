@@ -451,15 +451,15 @@ export function parseOff(raw: unknown): string[] {
 }
 
 /** The procedures that make sense without a computer and its projects. */
-const CLOUD_SKILLS = new Set([SIR_CODE_SKILL.name, 'brainstorming', 'research-with-sources', 'find-past-work', 'save-usage'])
+const CHAT_SKILLS = new Set([SIR_CODE_SKILL.name, 'brainstorming', 'research-with-sources', 'find-past-work', 'save-usage'])
 
-/** In the cloud: only those, and the app's guide says first where it is read. */
+/** In Chat mode only those; in the cloud the app's guide says first where it is read. */
 const skillsHere = (env: ServiceEnv, entries: SkillEntry[]): SkillEntry[] =>
-  !env.CLOUD
+  !env.TOOLS
     ? entries
     : entries
-        .filter((entry) => !entry.builtin || CLOUD_SKILLS.has(entry.name))
-        .map((entry) => (entry.name === SIR_CODE_SKILL.name && entry.builtin ? { ...entry, builtin: { ...entry.builtin, content: () => `${CLOUD_NOTE}\n\n${SIR_CODE_SKILL.content()}` } } : entry))
+        .filter((entry) => !entry.builtin || CHAT_SKILLS.has(entry.name))
+        .map((entry) => (env.CLOUD && entry.name === SIR_CODE_SKILL.name && entry.builtin ? { ...entry, builtin: { ...entry.builtin, content: () => `${CLOUD_NOTE}\n\n${SIR_CODE_SKILL.content()}` } } : entry))
 
 type ServiceList = { skills?: FoundSkill[]; skipped?: SkippedSkill[]; home?: string; notOpen?: boolean }
 

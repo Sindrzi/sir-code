@@ -9,8 +9,9 @@ import mammoth from 'mammoth'
 import { startAgentService } from '../electron/agent-service.mjs'
 import { adviceHere, availableTools } from '../src/worker/available'
 import { catalogPrompt, openToolsResult, searchToolsResult } from '../src/worker/catalogPrompt'
-import { cloudService, CLOUD_TOOLS, type Search } from '../src/worker/cloud/tools'
+import { cloudService, type Search } from '../src/worker/cloud/tools'
 import { FileLimit, type FileEntry, type Files } from '../src/worker/cloud/files'
+import { ANYWHERE as CLOUD_TOOLS } from '../src/worker/chatTools'
 import type { Env } from '../src/worker/env'
 import { buildChatPrompt, buildSubagentPrompt } from '../src/worker/prompt'
 import { callService } from '../src/worker/service'
@@ -101,7 +102,8 @@ beforeAll(async () => {
       projectOf: async (chat) => (chat === IN_PROJECT ? 'p1' : null),
       fileUrl: (root, at) => `/files/${root}/${at}`,
     }),
-    CLOUD: { tools: CLOUD_TOOLS, refuse: () => null },
+    TOOLS: CLOUD_TOOLS,
+    CLOUD: { refuse: () => null },
   } as unknown as Env
 })
 afterAll(async () => {

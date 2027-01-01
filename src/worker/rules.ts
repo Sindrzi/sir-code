@@ -42,10 +42,10 @@ export async function resolvePaths(env: ServiceEnv, root: string | null, paths: 
 /** The folder and project a chat works in, as its rules see them. */
 export async function chatPlace(db: D1Database, owner: string, conversationId: string): Promise<{ folder: string | null; projectId: string | null }> {
   const row = await db
-    .prepare(`SELECT c.workdir, c.project_id, p.path FROM conversations c LEFT JOIN projects p ON p.id = c.project_id AND p.owner_sub = c.owner_sub WHERE c.owner_sub = ? AND c.id = ?`)
+    .prepare(`SELECT c.workdir, c.project_id, c.kind, p.path FROM conversations c LEFT JOIN projects p ON p.id = c.project_id AND p.owner_sub = c.owner_sub WHERE c.owner_sub = ? AND c.id = ?`)
     .bind(owner, conversationId)
-    .first<{ workdir: string | null; project_id: string | null; path: string | null }>()
-  return { folder: row?.workdir?.trim() || row?.path?.trim() || null, projectId: row?.project_id ?? null }
+    .first<{ workdir: string | null; project_id: string | null; kind: string; path: string | null }>()
+  return { folder: row?.kind === 'chat' ? null : row?.workdir?.trim() || row?.path?.trim() || null, projectId: row?.project_id ?? null }
 }
 /** What a project rule is kept under: the folder, so it goes where the work is. */
 export const projectPlace = ({ folder, projectId }: { folder: string | null; projectId: string | null }) => folder ?? (projectId ? `project:${projectId}` : null)
@@ -147,7 +147,9 @@ export async function judgeCall(call: JudgedCall): Promise<Judged> {
     // The card is about a call that is repeated, so it offers no rule.
     return judged.answer === 'ask' ? { answer: 'ask' } : judged
   }
-  const { env, db, owner, conversationId, folder, mode, name } = call
+  const { env, db, owner, conversationId, mode, name } = call
+  // In Chat mode it is the chat's own folder, which the service knows.
+  const folder = env.OWN_FILES !== undefined ? '.' : call.folder
   // A command no check can read is not one to ask about either.
   const problem = name === 'run_command' ? commandProblem(inputRecord(call.input)) : null
   if (problem) return { answer: 'block', reason: problem }
@@ -202,7 +204,8 @@ export async function judgeCall(call: JudgedCall): Promise<Judged> {
   if (mode === 'plan') return { answer: 'run' }
   // A rule the person made to be asked is not to be answered away in the card.
   if (verdicts.some(({ hit }) => hit !== false)) return { answer: 'ask' }
-  if (!asks) return { answer: 'run' }
+  // What a chat without a computer writes lands only among its own files.
+  if (!asks || (env.TOOLS && EDITS.has(name) && !call.toAgent)) return { answer: 'run' }
   if (call.toAgent) return { answer: 'ask' }
 
   const allowing = rules.filter((rule) => rule.effect === 'allow')

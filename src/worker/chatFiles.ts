@@ -587,6 +587,7 @@ const chatRow = ({ chat }: ChatFile, { own, before }: Import, at: number, known:
   cost: chat.cost,
   effort: known ? chat.effort : '',
   approvals: 'ask',
+  kind: chat.kind ?? '',
   project_id: null,
   workdir: null,
   // The name is kept: 1 stands for a chat that has one.

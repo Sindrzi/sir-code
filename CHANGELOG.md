@@ -8,6 +8,7 @@ main. GitHub Actions builds the installers and publishes them.
 
 ## Next
 
+- Chat or Code: a new chat starts as one of the two, chosen above its first message. Chat is for questions, research, files, documents and pictures: it has no commands and no control of the computer, and reaches only the files of that chat, so it asks less. Code works in your folder as before. What you chose last is kept for the next chat.
 - Claude Agent: your own Claude Code on this computer writes the replies of a chat, with your Claude account. Its steps show on the usual cards, and Sir Code asks before its tools and keeps to your rules, also where Claude Code's own settings would allow them. It is off in this build while Anthropic's permission is open.
 - From the same place you can start a session in Claude's cloud and write to it from the chat. Its answers are on Claude's page for now; "Open in Claude" leads there.
 - Compacting is done by the chat's own model, at the end of the conversation it is in: it knows best what it did, and most of that request is already in the provider's cache. It gets thorough instructions on what to keep.

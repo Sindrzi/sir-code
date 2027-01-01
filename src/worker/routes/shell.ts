@@ -27,10 +27,11 @@ shell.post('/', async (c) => {
   let projectId = text(input.projectId)
   if (text(input.conversationId)) {
     const row = await db
-      .prepare(`SELECT workdir, project_id FROM conversations WHERE owner_sub = ? AND id = ?`)
+      .prepare(`SELECT workdir, project_id, kind FROM conversations WHERE owner_sub = ? AND id = ?`)
       .bind(owner, text(input.conversationId))
-      .first<{ workdir: string | null; project_id: string | null }>()
+      .first<{ workdir: string | null; project_id: string | null; kind: string }>()
     if (!row) return c.json({ error: 'not_found', message: 'This chat no longer exists.' }, 404)
+    if (row.kind === 'chat') return c.json({ error: 'command', message: 'This chat is in Chat mode, without commands. Start a new chat in Code mode for them.' }, 400)
     folder = text(row.workdir)
     projectId = text(row.project_id)
   }

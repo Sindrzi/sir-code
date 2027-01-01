@@ -1,7 +1,7 @@
 // The catalog as the model sees it: the category list in the prompt, the
 // open_tools and search_tools definitions, and what those two return.
 
-import { adviceHere, hasTool } from './available'
+import { absent, adviceHere, hasTool } from './available'
 import type { Env } from './env'
 import type { McpCatalog } from './mcp'
 import { CATEGORIES, findCategory, toolsIn, topCategories, type ToolCategory } from './toolCatalog'
@@ -10,7 +10,7 @@ import { categoryGuide } from './toolGuide'
 import { parseToolQuery, searchTools } from './toolSearch'
 
 const MAX_SEARCH = 20
-import { ALL_TOOLS, NEEDS_COMPUTER, type ToolDef } from './tools'
+import { ALL_TOOLS, type ToolDef } from './tools'
 
 const LISTED = 5
 /** Own tools named in the prompt; more are found by a search. */
@@ -54,9 +54,9 @@ export const META_TOOLS: ToolDef[] = [
 const firstSentence = (text: string) => (text.split(/(?<=\.)\s/)[0] ?? text).replace(/\s+/g, ' ').trim()
 const describe = new Map(ALL_TOOLS.map((tool) => [tool.function.name, firstSentence(tool.function.description)]))
 
-type CloudEnv = Pick<Env, 'CLOUD'>
+type Where = Pick<Env, 'TOOLS' | 'CLOUD'>
 /** A category's tools, those left out that are not where the app runs. */
-const toolsHere = (env: CloudEnv = {}, extra?: ToolCategory[]) => {
+const toolsHere = (env: Where = {}, extra?: ToolCategory[]) => {
   const has = hasTool(env)
   return (id: string) => (has ? toolsIn(id, extra).filter(has) : toolsIn(id, extra))
 }
@@ -73,7 +73,7 @@ export function rankCategories(counts: Record<string, number>): string[] {
 }
 
 /** The "Tool categories" layer of the prompt. */
-export function catalogPrompt(order: string[], opts: { hidden?: string[]; mcp?: ToolCategory[]; env?: CloudEnv }): string {
+export function catalogPrompt(order: string[], opts: { hidden?: string[]; mcp?: ToolCategory[]; env?: Where }): string {
   const here = toolsHere(opts.env)
   const hidden = new Set([...(opts.hidden ?? []), ...emptyIn(here)])
   const known = order.filter((id) => findCategory(id) && !findCategory(id)!.parent)
@@ -83,7 +83,7 @@ export function catalogPrompt(order: string[], opts: { hidden?: string[]; mcp?: 
     const category = findCategory(id)!
     const tools = here(id)
     const subs = CATEGORIES.filter((c) => c.parent === id && !hidden.has(c.id)).map((c) => c.id)
-    return `- ${id} — ${(opts.env?.CLOUD && category.cloud) || category.description} (${tools.length} tools${subs.length ? `; parts: ${subs.join(', ')}` : ''}) · common: ${tools.slice(0, 3).join(', ')}`
+    return `- ${id} — ${(opts.env?.TOOLS && category.short) || category.description} (${tools.length} tools${subs.length ? `; parts: ${subs.join(', ')}` : ''}) · common: ${tools.slice(0, 3).join(', ')}`
   })
   const rest = ids.slice(LISTED)
   const servers = (opts.mcp ?? []).filter(({ id }) => id.startsWith('mcp/'))
@@ -121,7 +121,7 @@ const distance = (a: string, b: string): number => {
 
 export function openToolsResult(
   ids: unknown,
-  ctx: { unavailable: (id: string) => string | null; skills?: SkillEntry[]; mcp?: McpCatalog; env?: CloudEnv },
+  ctx: { unavailable: (id: string) => string | null; skills?: SkillEntry[]; mcp?: McpCatalog; env?: Where },
 ): { output?: string; error?: string; open: string[]; skills?: string[] } {
   const entries = ctx.skills ?? []
   const extra = ctx.mcp?.categories ?? []
@@ -155,7 +155,7 @@ export function openToolsResult(
       parts.push(category.text)
       continue
     }
-    const why = empty.has(id) ? NEEDS_COMPUTER : ctx.unavailable(id)
+    const why = empty.has(id) ? absent(ctx.env ?? {}) : ctx.unavailable(id)
     if (why) {
       parts.push(`## ${id}\nNot available right now: ${why}`)
       continue
@@ -176,7 +176,7 @@ export function openToolsResult(
 export function searchToolsResult(
   input: unknown,
   order: string[],
-  opts: { hidden?: string[]; semantic?: Map<string, number> | null; skills?: SkillEntry[]; mcp?: McpCatalog; env?: CloudEnv } = {},
+  opts: { hidden?: string[]; semantic?: Map<string, number> | null; skills?: SkillEntry[]; mcp?: McpCatalog; env?: Where } = {},
 ): { output: string; tools: string[]; error?: string } {
   // An older call shape: a bare query string.
   const parsed = parseToolQuery(typeof input === 'string' ? { query: input } : input)

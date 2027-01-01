@@ -11,8 +11,9 @@ import { useLocation } from 'react-router'
 
 import { titleFrom } from '../../shared/title'
 import { isApprovalMode, isCostLimit, isModelMode, type ApprovalMode, type ModelMode } from '../../shared/config'
-import type { Conversation } from '../../shared/types'
+import type { ChatKind, Conversation } from '../../shared/types'
 import { useConversations } from './api'
+import { readChatKind, writeChatKind } from './chatKind'
 import { forgetClientIds } from './clientIds'
 import { isKept, keepForReload, onForgetChats, readKept, type Kept } from './keptForReload'
 import { changeQueue, LEFT_QUEUE, moveQueue, newChatQueue, onQueues, pauseQueue, queueArrived, queuedChats, queuedNewChats, queueOf } from './queuedMessages'
@@ -28,6 +29,8 @@ export type NewChat = {
   projectId: string | null
   /** The folder picked for it; null means the project's folder, or the whole computer. */
   folder: string | null
+  /** Chat or Code; fixed once it is sent. */
+  kind: ChatKind
   state: 'unsent' | 'sending' | 'failed' | 'named'
   /** Its address, once it has one. */
   conversationId: string | null
@@ -45,7 +48,7 @@ export type WaitingChat = Conversation & { waiting: 'sending' | 'failed' }
 
 const chats = new Map<string, NewChat>()
 const create = (id: string = crypto.randomUUID()): NewChat => {
-  const chat: NewChat = { id, was: [], projectId: null, folder: null, state: 'unsent', conversationId: null, title: '', content: '', model: '', choices: null, sentAt: 0 }
+  const chat: NewChat = { id, was: [], projectId: null, folder: null, kind: readChatKind(), state: 'unsent', conversationId: null, title: '', content: '', model: '', choices: null, sentAt: 0 }
   chats.set(id, chat)
   return chat
 }
@@ -62,7 +65,7 @@ const readChat = (value: Kept): NewChat | null => {
   const conversationId = string(value.conversationId) || null
   if (!id || (state !== 'unsent' && state !== 'sending' && state !== 'failed' && state !== 'named') || (state === 'named') !== Boolean(conversationId)) return null
   return {
-    id, state, conversationId, projectId: string(value.projectId) || null, folder: string(value.folder) || null, title: string(value.title), content: string(value.content), model: string(value.model),
+    id, state, conversationId, projectId: string(value.projectId) || null, folder: string(value.folder) || null, kind: value.kind === 'chat' ? 'chat' : 'code', title: string(value.title), content: string(value.content), model: string(value.model),
     was: Array.isArray(was) ? was.filter((old): old is string => typeof old === 'string') : [], choices: chosen(value.choices), sentAt: typeof sentAt === 'number' ? sentAt : 0,
   }
 }
@@ -75,7 +78,7 @@ for (const value of isKept(stored) && Array.isArray(stored.chats) ? stored.chats
   else {
     // A duplicated tab has the same one stored, and either may send it under
     // that id. So what it holds goes on under a new id.
-    unsent = { ...unsent, projectId: chat.projectId, folder: chat.folder, was: [...chat.was, chat.id].slice(-50) }
+    unsent = { ...unsent, projectId: chat.projectId, folder: chat.folder, kind: chat.kind, was: [...chat.was, chat.id].slice(-50) }
     chats.set(unsent.id, unsent)
     setWords(unsent.id, wordsFor(chat.id))
     dropWords(chat.id)
@@ -100,8 +103,8 @@ const emit = () => {
   // One that could not be sent is listed for as long as it holds something.
   const shown = [...chats.values()].filter((chat) => chat.state === 'sending' || (chat.state === 'failed' && holds(chat)))
   waiting = shown.length
-    ? shown.reverse().map(({ id, title, model, projectId, folder, state, sentAt }) => ({
-        id, title, model, projectId, workdir: folder, pinned: false, archived: false, createdAt: sentAt, updatedAt: sentAt, working: state === 'sending', waiting: state as WaitingChat['waiting'],
+    ? shown.reverse().map(({ id, title, model, projectId, folder, kind, state, sentAt }) => ({
+        id, title, model, projectId, workdir: folder, ...(kind === 'chat' ? { kind } : {}), pinned: false, archived: false, createdAt: sentAt, updatedAt: sentAt, working: state === 'sending', waiting: state as WaitingChat['waiting'],
       }))
     : NONE
   // Of one the server has, only what the server does not know.
@@ -167,6 +170,10 @@ export const useDraftAt = (state: unknown): string => {
 export const useNewChatReplaces = (): false | undefined => (useNewChat(useDraftAt(useLocation().state))?.state === 'unsent' ? undefined : false)
 
 export const setNewChatFolder = (draftId: string, folder: string | null): void => change(draftId, { folder })
+export const setNewChatKind = (draftId: string, kind: ChatKind): void => {
+  writeChatKind(kind)
+  change(draftId, { kind })
+}
 export const setNewChatProject = (draftId: string, projectId: string | null): void => {
   if (chats.get(draftId)?.projectId !== projectId) change(draftId, { projectId })
 }

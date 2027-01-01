@@ -4,6 +4,7 @@
 import { DurableObject } from 'cloudflare:workers'
 
 import { ToolError } from '../../shared/tools/toolError.mjs'
+import { ANYWHERE } from '../chatTools'
 import type { Env } from '../env'
 import app from '../index'
 import { requireScopes, runInScope, type Scope } from '../scope'
@@ -11,7 +12,7 @@ import { dailyIn, type Daily } from './daily'
 import { filesIn, type Files } from './files'
 import { createOutbound, guardFetch, refusal, setWayOut, type Outbound } from './outbound'
 import { d1Over } from './sqlite'
-import { CLOUD_TOOLS, cloudService, SEARCHES_A_DAY } from './tools'
+import { cloudService, SEARCHES_A_DAY } from './tools'
 
 export interface CloudEnv {
   BRAIN: DurableObjectNamespace<Brain>
@@ -58,7 +59,8 @@ export class Brain extends DurableObject<CloudEnv> {
     DB: d1Over(this.ctx.storage),
     SIRCODE_LOCAL_KEY: this.key,
     SERVICE: (path, request) => this.service(path, request),
-    CLOUD: { tools: CLOUD_TOOLS, refuse: (address) => refusal(address, { own: this.ownHosts, secure: true }) },
+    TOOLS: ANYWHERE,
+    CLOUD: { refuse: (address) => refusal(address, { own: this.ownHosts, secure: true }) },
   }
 
   constructor(ctx: DurableObjectState, env: CloudEnv) {

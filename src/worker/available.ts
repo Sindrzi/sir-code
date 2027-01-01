@@ -1,14 +1,15 @@
 // Which tools exist where the app runs. The computer has them all; the cloud
-// names its own (env.CLOUD), and the model hears nothing of the others.
+// and a chat in Chat mode have fewer (env.TOOLS), and the model hears nothing of the others.
 
 import type { Env } from './env'
 import { isMcpTool } from '../shared/mcp'
 import { ALL_TOOLS, NEEDS_COMPUTER, type ToolDef } from './tools'
 
+type Where = Pick<Env, 'TOOLS' | 'CLOUD'>
 export type Has = (name: string) => boolean
 
 /** Undefined where everything is there. */
-export const hasTool = ({ CLOUD }: Pick<Env, 'CLOUD'>): Has | undefined => CLOUD && ((name) => CLOUD.tools.has(name))
+export const hasTool = ({ TOOLS }: Where): Has | undefined => TOOLS && ((name) => TOOLS.has(name))
 
 const sentences = (text: string) => text.split(/(?<=[.!?])\s+(?=[A-Z]|[a-z]+_[a-z])/)
 const kept = new WeakMap<ReadonlySet<string>, { names: RegExp; tools: ToolDef[] }>()
@@ -28,19 +29,22 @@ function hereIn(tools: ReadonlySet<string>) {
 }
 
 /** The tools that exist here at all. */
-export const availableTools = ({ CLOUD }: Pick<Env, 'CLOUD'>): ToolDef[] => (CLOUD ? hereIn(CLOUD.tools).tools : ALL_TOOLS)
+export const availableTools = ({ TOOLS }: Where): ToolDef[] => (TOOLS ? hereIn(TOOLS).tools : ALL_TOOLS)
 
-/** What a call of a tool that is not here is answered; null when it is here or nobody knows it. */
-export const notHere = ({ CLOUD }: Pick<Env, 'CLOUD'>, name: string): string | null =>
-  CLOUD && !CLOUD.tools.has(name) && (isMcpTool(name) || name.startsWith('own__') || ALL_TOOLS.some((tool) => tool.function.name === name)) ? NEEDS_COMPUTER : null
+const CODE_ONLY = 'This chat is in Chat mode: no commands, programs or control of the computer. Tell the person that a new chat in Code mode can do it.'
+export const absent = ({ CLOUD }: Where): string => (CLOUD ? NEEDS_COMPUTER : CODE_ONLY)
+
+/** What a call of a tool that is not here is answered; null when it is here or nobody knows it. Connectors and own tools are on the computer, in both modes. */
+export const notHere = (env: Where, name: string): string | null =>
+  env.TOOLS && !env.TOOLS.has(name) && ((env.CLOUD && (isMcpTool(name) || name.startsWith('own__'))) || ALL_TOOLS.some((tool) => tool.function.name === name)) ? absent(env) : null
 
 /**
  * Advice without the tools that are not here: a sentence that names one goes,
  * and the whole point when it begins with one.
  */
-export function adviceHere(text: string, { CLOUD }: Pick<Env, 'CLOUD'>): string {
-  if (!CLOUD) return text
-  const { names } = hereIn(CLOUD.tools)
+export function adviceHere(text: string, { TOOLS }: Where): string {
+  if (!TOOLS) return text
+  const { names } = hereIn(TOOLS)
   return text
     .split('\n')
     .flatMap((line) => {

@@ -337,7 +337,7 @@ export function useComposerMentions({
   const [index, setIndex] = useState(0)
   const [answer, setAnswer] = useState<{ query: string; results: MentionResults } | null>(null)
   const query = active && active.start !== closedAt ? active.query : null
-  const { conversationId, workdir, projectId } = place
+  const { conversationId, workdir, projectId, kind } = place
 
   // The desktop service forgets picked folders when the app restarts; the chat
   // still names its own, so @ may look in it again.
@@ -355,7 +355,7 @@ export function useComposerMentions({
     const controller = new AbortController()
     const timer = window.setTimeout(
       () => {
-        const params = placeParams({ conversationId, workdir, projectId })
+        const params = placeParams({ conversationId, workdir, projectId, kind, chat })
         params.set('q', query)
         api<MentionResults>(`/mentions?${params}`, { signal: controller.signal }).then(
           (results) => {
@@ -372,7 +372,7 @@ export function useComposerMentions({
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [query, conversationId, workdir, projectId])
+  }, [query, conversationId, workdir, projectId, kind, chat])
 
   const items = flatMentions(answer?.results ?? null)
   const settled = answer?.query === query

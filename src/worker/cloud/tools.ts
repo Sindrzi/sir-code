@@ -12,21 +12,11 @@ import { ToolError } from '../../shared/tools/toolError.mjs'
 import { bodyOf, webTools, webUrl } from '../../shared/tools/webTools.mjs'
 import type { Env } from '../env'
 import type { ServiceRequest } from '../service'
-import { ALL_TOOLS } from '../tools'
+import { FILE_TOOLS } from '../../shared/chatToolNames'
+import { NEEDS_COMPUTER } from '../tools'
 import { artifactTools } from './artifacts'
 import { FileLimit, MAX_FILE, type Files } from './files'
 import type { Outbound } from './outbound'
-
-/** What the service here can run. */
-const SERVICE_TOOLS = [
-  'list_files', 'find_files', 'read_file', 'read_many', 'write_file', 'edit_file', 'edit_many', 'edit_lines', 'grep', 'file_info', 'create_dir', 'move_file', 'delete_file',
-  'diff_files', 'json_query', 'code_outline', 'fetch_url', 'http_request', 'download_file', 'web_search',
-  'artifact_create', 'artifact_update', 'artifact_read', 'artifact_list', 'artifact_delete',
-]
-/** Tools that need a computer, or what only the computer keeps: keys, programs, windows, waits and schedules. tests/cloudTools.test.ts lists the rest. */
-const NOT_HERE = /^(?:run_command|write_env_file|list_secrets|request_secret|git|port_check|wait_for_http|wait_for|system_info|notify|open_path|process_list|voice_settings)$|^(?:terminal|web|browser|preview|artifact|clipboard|computer|screen|window|mouse|keyboard|image)_|own_tool|schedule/
-
-export const CLOUD_TOOLS: ReadonlySet<string> = new Set([...SERVICE_TOOLS, ...ALL_TOOLS.map((tool) => tool.function.name).filter((name) => !SERVICE_TOOLS.includes(name) && !NOT_HERE.test(name))])
 
 const NOT_YET = 'Not available in the cloud yet.'
 const MAX_TEXT = 300_000
@@ -285,7 +275,7 @@ export function cloudService({ files, outbound, search, projectOf, fileUrl }: Op
   }
 
   const tool = async ({ name, input, chat, full }: Input) => {
-    if (!SERVICE_TOOLS.includes(name)) return { error: `This tool needs a computer. It is not available in the cloud yet.` }
+    if (!FILE_TOOLS.includes(name)) return { error: NEEDS_COMPUTER }
     return { output: await toolsFor(full === true ? MAX_SAVED : 0)[name]!(await rootOf(chat), input && typeof input === 'object' ? input : {}) }
   }
 

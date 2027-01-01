@@ -5,7 +5,7 @@ import { DEFAULT_EFFORT, effortLabel, effortNamed, MAX_MESSAGE_CHARS, MODELS, ne
 import { compactMentions, shownOffset } from '../../shared/mentions'
 import { commandMatches, modeCommand, parseSlashCommand, SLASH_COMMANDS } from '../../shared/commands'
 import { goalCommand } from '../../shared/goal'
-import type { InputImage } from '../../shared/types'
+import type { ChatKind, InputImage } from '../../shared/types'
 import { useModels } from '../lib/api'
 import { fillCommand, findCustomCommand, takesArguments, usableCommands, type CustomCommand } from '../../shared/customCommands'
 import { boxButtons, composerMode, factFromPrompt } from '../lib/composerKeys'
@@ -48,6 +48,7 @@ export function Composer({
   onChange: setFull,
   conversationId,
   workdir,
+  kind,
   projectId,
   onSend,
   onQueue,
@@ -88,6 +89,8 @@ export function Composer({
   /** Where @ looks for files: the saved chat, or what a new one will use. */
   conversationId?: string
   workdir?: string | null
+  /** Of a chat that has not begun yet. */
+  kind?: ChatKind
   projectId?: string | null
   onSend: (content?: string, images?: InputImage[]) => void
   /** A message typed while a reply is running waits for its turn. */
@@ -188,7 +191,7 @@ export function Composer({
   const phone = usePhone()
   const [error, setError] = useState<string | null>(null)
   const [attaching, setAttaching] = useState(false)
-  const place = useMemo(() => ({ conversationId, workdir, projectId }), [conversationId, workdir, projectId])
+  const place = useMemo(() => ({ conversationId, workdir, projectId, kind, chat: draftOf }), [conversationId, workdir, projectId, kind, draftOf])
   // `value` is the text as shown, with @[names]; `full` is what gets sent.
   const mentions = useComposerMentions({ chat: draftOf, full, setFull, input: ref, place, disabled, onError: setError })
   const { value, onChange, files, addAttachments } = mentions
@@ -706,7 +709,7 @@ export function Composer({
           rows={1}
           value={value}
           disabled={disabled}
-          placeholder={`${placeholder ?? 'Message'}${wide && !disabled ? '   / commands · ! shell · # memory · ↑ history' : ''}`}
+          placeholder={`${placeholder ?? 'Message'}${wide && !disabled ? `   / commands · ${kind === 'chat' ? '' : '! shell · '}# memory · ↑ history` : ''}`}
           aria-label="Message"
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={onKeyDown}
@@ -875,6 +878,7 @@ export function Composer({
             conversationId={chatId}
             projectId={projectId}
             folder={workdir}
+            kind={kind}
             model={model}
             busy={busy}
             open={contextOpen}

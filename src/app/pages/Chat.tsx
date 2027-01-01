@@ -1,14 +1,15 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { worksAlone } from '../../shared/config'
 import { motion } from 'motion/react'
-import { ArrowDown, ArrowUpRight, Folder, FolderOpen, KeyRound, RefreshCw, X } from 'lucide-react'
+import { ArrowDown, ArrowUpRight, CodeXml, Folder, FolderOpen, KeyRound, MessageCircle, RefreshCw, X } from 'lucide-react'
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 
 import { BRAND, compactLabel, DEFAULT_COMPACT_TOKENS, DEFAULT_EFFORT, DEFAULT_MODEL, MAX_COMPACT_TOKENS, MAX_MESSAGE_CHARS, MIN_COMPACT_TOKENS, otherKind, parseCompactSize, SUGGESTIONS, type ApprovalMode, type ModelMode } from '../../shared/config'
+import { chatPlace } from '../../shared/chatPlace'
 import { initPrompt } from '../../shared/initPrompt'
 import { joinPrompt, settingsFor, splitPrompt } from '../../shared/queuedPrompt'
-import type { Conversation, InputImage, Message, Project } from '../../shared/types'
+import type { ChatKind, Conversation, InputImage, Message, Project } from '../../shared/types'
 import { ApprovalCard } from '../components/ApprovalCard'
 import { ChatUsage } from '../components/ChatUsage'
 import { AttachmentPreview } from '../components/AttachmentPreview'
@@ -54,7 +55,7 @@ import {
 } from '../lib/queuedMessages'
 import { untilLabel } from '../lib/format'
 import { isNotice, isUnanswered, messageActions, writtenMessages } from '../lib/notices'
-import { chatFor, chooseIn, draftOf, isUnsure, newChat, newChatsListed, placeOf, setNewChatFolder, settle, useDraftAt, useNewChat, type Place } from '../lib/newChats'
+import { chatFor, chooseIn, draftOf, isUnsure, newChat, newChatsListed, placeOf, setNewChatFolder, setNewChatKind, settle, useDraftAt, useNewChat, type Place } from '../lib/newChats'
 import { openProjectMemory } from '../lib/projectMemory'
 import { desktop } from '../lib/desktop'
 import { arrived } from '../lib/clientIds'
@@ -207,7 +208,9 @@ export function Chat() {
   // The folder this chat works in. Null means the project's folder, and with no
   // project the whole computer; a picked folder applies to the first message too.
   const [savedWorkdir, setWorkdir] = useState<string | null>(null)
-  const workdir = id ? savedWorkdir : (fresh?.folder ?? null)
+  // Chat has only the chat's own files and no commands; chosen before the first message.
+  const kind: ChatKind = (id ? (page.data?.conversation ?? client.getQueryData<{ items: Conversation[] }>(['conversations'])?.items.find((item) => item.id === id))?.kind : fresh?.kind) ?? 'code'
+  const workdir = kind === 'chat' ? null : id ? savedWorkdir : (fresh?.folder ?? null)
   // The front of the queue is sent one at a time; a failed send goes back and
   // waits instead of disappearing or retrying in a loop.
   const sendingQueued = useRef(new Set<string>())
@@ -495,7 +498,7 @@ export function Chat() {
             // Only a new chat can choose its project and folder; an existing
             // one keeps them and changes them through the header.
             ...(!sendTo && startProject ? { projectId: startProject } : {}),
-            ...(sendTo ? {} : { workdir }),
+            ...(sendTo ? {} : { workdir, kind }),
           },
           {
             choices: { approvals: approvalsNow.current, efforts: { [model]: effort }, modelMode, costLimit },
@@ -523,7 +526,7 @@ export function Chat() {
         return false
       }
     },
-    [addressNow, chat, chatToSend, changeModelOf, client, giveBack, keepEffort, model, effort, modelMode, costLimit, startProject, workdir, toast, write, modeFailed],
+    [addressNow, chat, chatToSend, changeModelOf, client, giveBack, keepEffort, model, effort, modelMode, costLimit, startProject, workdir, kind, toast, write, modeFailed],
   )
 
   /** A message for the queue, with what it is to be sent with on top: the person and the agent both read it there. */
@@ -1061,6 +1064,7 @@ export function Chat() {
   }
   // "!": run the command, then hand what it printed to the agent as a message.
   const runShell = async (command: string) => {
+    if (kind === 'chat') return toast('This chat is in Chat mode, without commands. Start a new chat in Code mode for them.', 'danger')
     const running = { chat, command }
     setShell(running)
     try {
@@ -1292,7 +1296,7 @@ export function Chat() {
 
   // A project without a folder does not narrow anything. Until it is known, assume it has one.
   const inProjectFolder = project ? Boolean(project.path) : !projectGone && Boolean(projectId)
-  const folderLabel = workdir ? folderName(workdir) : inProjectFolder ? 'Project folder' : 'Whole PC'
+  const folderLabel = kind === 'chat' ? 'Chat mode' : workdir ? folderName(workdir) : inProjectFolder ? 'Project folder' : 'Whole PC'
   const usageMeter = id && <ChatUsage key={id} id={id} streaming={busy} version={`${saved.length}:${page.data?.marks?.length ?? 0}`} onExplain={() => setUsageOpen(true)} />
   const screen = (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -1302,7 +1306,7 @@ export function Chat() {
             title={title}
             folder={project ? (workdir ? `${project.name} · ${folderLabel}` : project.name) : folderLabel}
             project={id ? project : undefined}
-            onChoose={desktop() && (() => void chooseFolder())}
+            onChoose={kind === 'code' && desktop() ? () => void chooseFolder() : undefined}
             onClear={workdir && !isPhone() ? () => void applyWorkdir(null) : undefined}
           />
         </PhoneBar>
@@ -1325,7 +1329,13 @@ export function Chat() {
                 <span className="truncate">{project.name}</span>
               </Link>
             )}
-            {!isPhone() && <button
+            {kind === 'chat' && id && (
+              <span title="Questions, files, pages and pictures, without commands and with only this chat's own files" className="inline-flex h-7 shrink-0 items-center gap-1.5 px-2 text-[11.5px] text-faint">
+                <MessageCircle className="size-3.5 shrink-0" />
+                Chat mode
+              </span>
+            )}
+            {kind === 'code' && !isPhone() && <button
               type="button"
               onClick={() => void chooseFolder()}
               title={
@@ -1361,7 +1371,7 @@ export function Chat() {
         <div className="mx-auto w-full max-w-[760px] px-4 pb-6 pt-6 max-md:pt-4 md:px-6">
           {empty ? (
             ai ? (
-              <EmptyState onPick={(text) => void send(text)} disabled={limitReached || away} />
+              <EmptyState kind={kind} onKind={(next) => setNewChatKind(chat, next)} onPick={(text) => void send(text)} disabled={limitReached || away} />
             ) : (
               <SetupCard />
             )
@@ -1483,6 +1493,7 @@ export function Chat() {
             onChange={write}
             conversationId={id}
             workdir={workdir}
+            kind={kind}
             projectId={startProject}
             onSend={(text, images) => {
               if (!busy && queuePaused) {
@@ -1560,7 +1571,7 @@ export function Chat() {
   )
   // Paths in the messages are read from the folder the chat works in.
   return (
-    <FileBase.Provider value={workdir ?? project?.path ?? null}>
+    <FileBase.Provider value={kind === 'chat' ? chatPlace(id ?? chat) : (workdir ?? project?.path ?? null)}>
       <FileChat.Provider value={id ?? chat}>{screen}</FileChat.Provider>
     </FileBase.Provider>
   )
@@ -1629,7 +1640,39 @@ function Notice({ children }: { children: React.ReactNode }) {
   return <p className="rounded-control bg-surface-2 px-4 py-3 text-center text-[13.5px] text-muted">{children}</p>
 }
 
-function EmptyState({ onPick, disabled }: { onPick: (text: string) => void; disabled: boolean }) {
+const KINDS = [
+  { id: 'chat', label: 'Chat', Icon: MessageCircle, description: 'Questions, research, files and pictures. No commands, and only the files of this chat.' },
+  { id: 'code', label: 'Code', Icon: CodeXml, description: 'Works in your folder, with commands and everything on this computer.' },
+] as const
+
+/** Chat or Code, until the first message is sent. */
+function KindPicker({ kind, onKind }: { kind: ChatKind; onKind: (kind: ChatKind) => void }) {
+  return (
+    <>
+      <div role="radiogroup" aria-label="What this chat is for" className="mt-5 inline-flex rounded-control border border-line bg-surface-2/60 p-0.5">
+        {KINDS.map(({ id, label, Icon }) => (
+          <button
+            key={id}
+            type="button"
+            role="radio"
+            aria-checked={kind === id}
+            onClick={() => onKind(id)}
+            className={cx(
+              'inline-flex h-8 min-w-24 items-center justify-center gap-1.5 rounded-[7px] px-3 text-[13px] font-medium transition-colors pointer-coarse:h-10',
+              kind === id ? 'bg-surface text-fg shadow-[0_1px_2px_rgb(27_26_23/0.12)] ring-1 ring-line-strong' : 'text-muted hover:text-fg',
+            )}
+          >
+            <Icon className="size-3.5" />
+            {label}
+          </button>
+        ))}
+      </div>
+      <p className="mt-2.5 max-w-[440px] text-balance text-[13px] leading-relaxed text-muted">{KINDS.find(({ id }) => id === kind)!.description}</p>
+    </>
+  )
+}
+
+function EmptyState({ kind, onKind, onPick, disabled }: { kind: ChatKind; onKind: (kind: ChatKind) => void; onPick: (text: string) => void; disabled: boolean }) {
   return (
     <motion.div
       initial={{ opacity: 0, y: 8 }}
@@ -1640,8 +1683,8 @@ function EmptyState({ onPick, disabled }: { onPick: (text: string) => void; disa
       <Mark size={34} className="mb-5 rounded-[10px]" />
       <p className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-faint">Start a conversation</p>
       <h1 className="mt-2 text-balance text-[28px] font-semibold tracking-[-0.02em] md:text-[32px]">What can I help with?</h1>
-      <p className="mt-2 max-w-[420px] text-[13.5px] leading-relaxed text-muted">Ask a question, paste a link, or pick a starting point.</p>
-      <ul className="mt-7 grid w-full gap-2 sm:grid-cols-2">
+      <KindPicker kind={kind} onKind={onKind} />
+      <ul className="mt-6 grid w-full gap-2 sm:grid-cols-2">
         {SUGGESTIONS.map((text) => (
           <li key={text}>
             <button

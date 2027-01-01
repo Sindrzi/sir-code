@@ -84,19 +84,24 @@ export function projectMemoryLayer(text: string | undefined): PromptLayer | null
  * The folder a chat may work in. Without one the whole computer is open, and
  * the model is told so plainly instead of assuming a project root.
  */
-export function workdirLayer(workdir: { path: string; source: 'chat' | 'project' } | null, chat?: string, cloud?: { project: boolean }): PromptLayer {
+export function workdirLayer(workdir: { path: string; source: 'chat' | 'project' } | null, chat?: string, chatMode?: { cloud: boolean; project: boolean }): PromptLayer {
   const place = chatPlace(chat)
-  if (cloud) {
+  if (chatMode) {
+    const { cloud, project } = chatMode
+    // In the cloud a project has files of its own; on the computer its folder belongs to Code mode.
+    const shared = cloud && project
     return {
       id: 'workdir',
       source: 'context',
       content: [
         '# Where you work',
-        `This chat runs in Sir Code's cloud, not on a computer. You have files, the web and the tools listed here. There are no commands, programs, terminals, browser, version control or servers, so you cannot run or test code: say so instead of claiming it works. ${cloud.project ? 'The chats of this project share one folder of files' : 'This chat has a folder of files of its own'}, where a relative path resolves. An account may keep 100 MB of files, 25 MB each.`,
-        ...(place && cloud.project ? [`What the person attached to this chat is in ${place}/, which goes when the chat is deleted.`] : ['What the person attached is in attachments/. All of it goes when the chat is deleted.']),
-        'Nothing opens by itself here. Name a file you finished, such as a page or a document, as @ and its path, so the person can open it.',
-        'When a task needs a computer, do the part that works here, then say what is left and that the person can do it in a chat on their own computer, connected in the app.',
-        'The reply is stopped when the app is closed for more than two minutes, and goes on when it is opened again.',
+        `${cloud ? "This chat runs in Sir Code's cloud, not on a computer" : 'This chat is in Chat mode'}. You have files, the web and the tools listed here. There are no commands, programs, terminals, browser, version control or servers, so you cannot run or test code: say so instead of claiming it works. ${shared ? 'The chats of this project share one folder of files' : 'This chat has a folder of files of its own'}, where a relative path resolves${cloud ? '' : ', and no other folder is open to you'}.${cloud ? ' An account may keep 100 MB of files, 25 MB each.' : ''}`,
+        ...(place && shared ? [`What the person attached to this chat is in ${place}/, which goes when the chat is deleted.`] : ['What the person attached is in attachments/. All of it goes when the chat is deleted.']),
+        'Name a file you finished, such as a page or a document, as @ and its path, so the person can open it.',
+        cloud
+          ? 'When a task needs a computer, do the part that works here, then say what is left and that the person can do it in a chat on their own computer, connected in the app.'
+          : 'When a task needs commands, a project folder or the computer, do the part that works here, then say what is left and that a new chat in Code mode can do it.',
+        ...(cloud ? ['The reply is stopped when the app is closed for more than two minutes, and goes on when it is opened again.'] : []),
       ].join('\n'),
     }
   }
@@ -177,7 +182,7 @@ export type ChatPromptInput = {
   /** Where the chat may work, or null for the whole computer. */
   workdir?: { path: string; source: 'chat' | 'project' } | null
   /** The app runs in the cloud, without a computer. */
-  env?: Pick<Env, 'CLOUD'>
+  env?: Pick<Env, 'TOOLS' | 'CLOUD'>
   /** /think: verify the draft before it is shown. */
   think?: boolean
 }
@@ -205,7 +210,7 @@ export function chatPromptLayers(input: ChatPromptInput): PromptLayer[] {
     settingsLayer(input.instructions),
     projectLayer(input.project),
     projectMemoryLayer(input.projectMemory),
-    workdirLayer(input.workdir ?? null, input.chat, input.env?.CLOUD && { project: Boolean(input.project) }),
+    workdirLayer(input.workdir ?? null, input.chat, input.env?.TOOLS && { cloud: Boolean(input.env.CLOUD), project: Boolean(input.project) }),
     factsLayer(input.facts),
     notesLayer(input.notes),
     { id: 'skills', source: 'built-in', content: skillsGuide(input.skills) },
@@ -215,7 +220,7 @@ export function chatPromptLayers(input: ChatPromptInput): PromptLayer[] {
       content: adviceHere(toolsGuide({
         maxSubagentDepth: input.maxSubagentDepth,
         maxActiveSubagents: input.maxActiveSubagents,
-        cloud: Boolean(input.env?.CLOUD),
+        chat: Boolean(input.env?.TOOLS),
       }), input.env ?? {}),
     },
     ...(input.catalog ? [{ id: 'catalog', source: 'built-in' as const, content: input.catalog }] : []),
@@ -245,7 +250,7 @@ export type SubagentPromptInput = {
   /** The chat's skills; the built-in ones when absent. */
   skills?: SkillEntry[]
   /** Where the app runs. */
-  env?: Pick<Env, 'CLOUD'>
+  env?: Pick<Env, 'TOOLS' | 'CLOUD'>
   /** The model the helper runs on, as the person knows it. */
   model?: string
 }
@@ -261,13 +266,13 @@ export function buildSubagentPrompt(input: SubagentPromptInput): string {
     settingsLayer(input.instructions),
     projectLayer(input.project),
     projectMemoryLayer(input.projectMemory),
-    workdirLayer(input.workdir ?? null, input.chat, input.env?.CLOUD && { project: Boolean(input.project) }),
+    workdirLayer(input.workdir ?? null, input.chat, input.env?.TOOLS && { cloud: Boolean(input.env.CLOUD), project: Boolean(input.project) }),
     { id: 'skills', source: 'built-in', content: skillsGuide(input.skills) },
     {
       id: 'tools',
       source: 'built-in',
       content: adviceHere(toolsGuide({
-        cloud: Boolean(input.env?.CLOUD),
+        chat: Boolean(input.env?.TOOLS),
         chats: false,
         queue: false,
         subagents: false,

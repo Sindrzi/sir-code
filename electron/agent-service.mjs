@@ -56,6 +56,7 @@ import { createSkillFiles } from './skillFiles.mjs'
 import { createSkillPackages } from './skillPackages.mjs'
 import { fileFacts } from './fileFacts.mjs'
 import { commandEnds, commandText, readCommands } from '../src/shared/commandList.ts'
+import { FILE_TOOLS, PICTURE_TOOLS } from '../src/shared/chatToolNames.ts'
 import { chatPlace, isChatPlace, isOthers } from '../src/shared/chatPlace.ts'
 import { durationText } from '../src/shared/fileFacts.ts'
 import { belowKeys, judgeKeys } from '../src/shared/keysFolder.ts'
@@ -155,6 +156,9 @@ const namesSecrets = (given) => {
   return folder >= 0 && /\bown-tools\.json/i.test(text.slice(folder + '.sircod'.length))
 }
 
+/** All that runs here for a chat in Chat mode, whatever is asked. */
+const IN_CHAT_MODE = new Set([...FILE_TOOLS, ...PICTURE_TOOLS])
+
 const escapes = (root, target) => !within(root, target)
 
 /** The app's workspace, where the folder of each chat is; the service sets it when it starts. */
@@ -185,6 +189,8 @@ function inside(root, relative, { folder = false, writes = false } = {}) {
   if (unclear) throw new ToolError(unclear)
   const target = sharedRoot && isChatPlace(raw) ? path.resolve(sharedRoot, raw) : fullPath(root, raw, homeFolder)
   if (isOwnPlace(target)) return target
+  // All of them passed above, also where a link leads.
+  if (pathPolicy.getStore()?.own) return mayUse(relative, target, false)
   const kind = places.judge(root, target)
   if (kind === 'refused') throw new ToolError(PRIVATE)
   const steers = writes && places.steers(target)
@@ -194,7 +200,9 @@ function inside(root, relative, { folder = false, writes = false } = {}) {
 
 /** The target when the call may use it, else the question for the person; `keys` where Sir Code keeps its own things. */
 function mayUse(given, target, keys) {
-  const { allowOutside } = pathPolicy.getStore() ?? {}
+  const { allowOutside, own } = pathPolicy.getStore() ?? {}
+  // Nobody is asked there: what a chat may reach was chosen when it started.
+  if (own) throw new ToolError(`"${given}" is not among this chat's files. In Chat mode only those are open; a new chat in Code mode can work in other folders.`)
   if (allowOutside === true || (allowOutside === 'auto' && (!keys || secretUse().keys))) return target
   const error = new ToolError(keys ? `"${given}" is where Sir Code keeps its own things (${target}).` : `"${given}" is outside this chat's folder (${target}).`)
   error.outside = target
@@ -2416,7 +2424,7 @@ async function run(root, name, input, host = {}, options = {}) {
   // The policy travels with this call only, so two chats working at once never
   // see each other's permissions.
   return await pathPolicy.run(
-    { allowOutside: options.allowOutside, full: options.full === true, serve: options.serve, startedBy: options.startedBy, secretUse: options.secretUse, chat: options.chat },
+    { allowOutside: options.allowOutside, own: options.own === true, full: options.full === true, serve: options.serve, startedBy: options.startedBy, secretUse: options.secretUse, chat: options.chat },
     async () => {
       await checkMarks(root, name, input ?? {}, options.saving === true)
       return recording(options.recorder, () => tool(root, input ?? {}, host))
@@ -2494,6 +2502,18 @@ export async function startAgentService({ root, port = PORT, log: print = () => 
     const resolved = path.resolve(folder.trim())
     allowed.add(resolved)
     return resolved
+  }
+  /** Where a request about files works, and what it may do outside. With `own`, a chat in Chat mode: in its own folder, and nowhere else. */
+  const placeOfCall = async (payload) => {
+    if (payload?.own !== undefined) {
+      const place = chatPlace(payload.own)
+      if (!place || payload.chat !== payload.own) throw new ToolError('This chat has no folder.')
+      const root = path.join(defaultRoot, place)
+      await mkdir(root, { recursive: true })
+      return { root, own: true, allowOutside: false, open: true }
+    }
+    const root = typeof payload?.root === 'string' && payload.root.trim() ? path.resolve(payload.root.trim()) : defaultRoot
+    return { root, own: false, allowOutside: outsideOf(payload), open: allowed.has(root) }
   }
   const claudeAgentRoutes = createClaudeAgentRoutes({
     agent: claudeAgent,
@@ -2980,14 +3000,14 @@ export async function startAgentService({ root, port = PORT, log: print = () => 
             return respond(res, 400, { error: 'Invalid JSON.' })
           }
           try {
-            const requested = typeof payload?.root === 'string' && payload.root.trim() ? path.resolve(payload.root.trim()) : defaultRoot
-            if (!allowed.has(requested)) {
+            const { root: requested, own, allowOutside, open } = await placeOfCall(payload)
+            if (!open) {
               return respond(res, 200, { error: 'That project folder is not open in the desktop app. Reopen the project to give the tools access.' })
             }
-            await migrateOnce(requested)
+            if (!own) await migrateOnce(requested)
             let file
             try {
-              file = pathPolicy.run({ allowOutside: outsideOf(payload), chat: payload?.chat }, () => inside(requested, payload?.path, { writes: ['place', 'write'].includes(payload?.action) }))
+              file = pathPolicy.run({ allowOutside, own, chat: payload?.chat }, () => inside(requested, payload?.path, { writes: ['place', 'write'].includes(payload?.action) }))
             } catch (error) {
               if (payload?.action === 'place' && error instanceof ToolError) return respond(res, 200, { refused: error.message })
               throw error
@@ -3075,12 +3095,12 @@ export async function startAgentService({ root, port = PORT, log: print = () => 
             return respond(res, 400, { error: 'Invalid JSON.' })
           }
           try {
-            const requested = typeof payload?.root === 'string' && payload.root.trim() ? path.resolve(payload.root.trim()) : defaultRoot
-            if (!allowed.has(requested)) {
+            const { root: requested, own, allowOutside, open } = await placeOfCall(payload)
+            if (!open) {
               return respond(res, 200, { error: 'That project folder is not open in the desktop app. Reopen the project to give the tools access.' })
             }
-            await migrateOnce(requested)
-            const file = pathPolicy.run({ chat: payload?.chat }, () => inside(requested, payload?.path))
+            if (!own) await migrateOnce(requested)
+            const file = pathPolicy.run({ allowOutside: own ? allowOutside : undefined, own, chat: payload?.chat }, () => inside(requested, payload?.path))
             const info = await stat(file).catch(() => null)
             if (!info?.isFile()) return respond(res, 200, { error: `There is no file at ${display(requested, file)}.` })
             const mediaType = mimeFor(file)
@@ -3152,7 +3172,7 @@ export async function startAgentService({ root, port = PORT, log: print = () => 
           try {
             const payload = JSON.parse(rawBody) ?? {}
             const named = typeof payload.root === 'string' && payload.root.trim() ? path.resolve(payload.root.trim()) : null
-            if (address.pathname === '/resolve') return respond(res, 200, { paths: await resolvePaths(named ?? defaultRoot, payload.paths, homeFolder) })
+            if (address.pathname === '/resolve') return respond(res, 200, { paths: await resolvePaths(payload.own === undefined ? (named ?? defaultRoot) : path.join(defaultRoot, chatPlace(payload.own) ?? 'chats'), payload.paths, homeFolder) })
             const folder = named && allowed.has(named) ? named : null
             if (appRoute[1]) {
               if (secrets.marks(payload.content)) throw new Error(MARKED)
@@ -3209,8 +3229,8 @@ export async function startAgentService({ root, port = PORT, log: print = () => 
           const deadline = Math.min(MAX_BACKGROUND, Math.max(1_000, Number(payload?.timeoutMs) || 30_000))
           if (req.method === 'POST' && taskId === 'start' && !action) {
             try {
-              const requested = typeof payload?.root === 'string' && payload.root.trim() ? path.resolve(payload.root.trim()) : defaultRoot
-              const allowOutside = outsideOf(payload)
+              if (payload?.own !== undefined) return respond(res, 200, { error: 'There are no commands in Chat mode.' })
+              const { root: requested, allowOutside } = await placeOfCall(payload)
               if (allowOutside !== true && !allowed.has(requested)) {
                 return respond(res, 200, { error: 'That project folder is not open in the desktop app. Reopen the project to give the tools access.' })
               }
@@ -3257,20 +3277,21 @@ export async function startAgentService({ root, port = PORT, log: print = () => 
         try {
           // A chat inside a project names its folder; only folders the app has
           // opened are accepted.
-          const requested = typeof body?.root === 'string' && body.root.trim() ? path.resolve(body.root.trim()) : defaultRoot
           // A reply that already got the person's permission sends allowOutside;
           // a chat with no folder sends it for every call, and Auto sends 'auto'.
-          const allowOutside = outsideOf(body)
-          if (allowOutside !== true && !allowed.has(requested)) {
+          const { root: requested, own, allowOutside, open } = await placeOfCall(body)
+          if (own && !IN_CHAT_MODE.has(body?.name)) return respond(res, 200, { error: 'This tool is not in Chat mode.' })
+          if (allowOutside !== true && !open) {
             return respond(res, 200, { error: 'That project folder is not open in the desktop app. Reopen the project to give the tools access.' })
           }
-          if (allowed.has(requested)) await migrateOnce(requested)
+          if (open && !own) await migrateOnce(requested)
           const owner = { chat: typeof body?.checkpoint?.chat === 'string' ? body.checkpoint.chat : '', auto: body?.auto === true }
           if (owner.chat && !owner.auto) endServing(owner.chat)
           const chat = typeof body?.chat === 'string' ? body.chat : ''
           const result = await run(requested, body?.name, body?.input, hostOfChat(host, chat), {
             chat,
             allowOutside,
+            own,
             full: body?.full === true,
             startedBy: typeof body?.startedBy === 'string' ? body.startedBy : '',
             secretUse: body?.secretUse,
@@ -3284,7 +3305,7 @@ export async function startAgentService({ root, port = PORT, log: print = () => 
             const touched = touchedPaths(body.name, body.input)
             if (touched.length) {
               const found = await projectMemory
-                .nested(requested, pathPolicy.run({ allowOutside: true }, () => touched.map((file) => inside(requested, file))), body.memoryKey.slice(0, 200))
+                .nested(requested, pathPolicy.run({ allowOutside: true, own, chat }, () => touched.map((file) => inside(requested, file))), body.memoryKey.slice(0, 200))
                 .catch(() => null)
               const text = found ? nestedText(found) : ''
               if (text) return respond(res, 200, { output: `${result}\n\n${text}` })
@@ -3331,10 +3352,18 @@ export async function startAgentService({ root, port = PORT, log: print = () => 
       const absolute = resolveShown(path.isAbsolute(text) ? text : path.resolve(defaultRoot, text))
       return detectServerPlan(absolute, rootFor(absolute) ?? defaultRoot)
     },
-    artifacts: () => listArtifacts(defaultRoot),
+    // A chat in Chat mode keeps its artifacts in its own folder; they are listed with that folder before the name.
+    artifacts: async () => {
+      const chats = (await readdir(path.join(defaultRoot, 'chats')).catch(() => [])).map(chatPlace).filter(Boolean)
+      const lists = await Promise.all(chats.map(async (place) => (await listArtifacts(path.join(defaultRoot, place))).map((item) => ({ ...item, id: `${place}/${item.id}` }))))
+      return [...(await listArtifacts(defaultRoot)), ...lists.flat()].sort((a, b) => b.updatedAt - a.updatedAt)
+    },
     createArtifact: (input) => createArtifact(defaultRoot, input),
     importArtifact: (source) => importArtifact(defaultRoot, source),
-    removeArtifact: (id) => removeArtifact(defaultRoot, id),
+    removeArtifact: (id) => {
+      const [, place, name] = /^(chats\/[^/]+)\/(.+)$/.exec(String(id)) ?? []
+      return place && isChatPlace(place) ? removeArtifact(path.join(defaultRoot, place), name) : removeArtifact(defaultRoot, id)
+    },
     gitStatus,
     gitLog,
     gitDiff,

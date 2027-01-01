@@ -1,5 +1,5 @@
 import type { ModelMode } from '../../shared/config'
-import type { ChatEvent, InputImage } from '../../shared/types'
+import type { ChatEvent, ChatKind, InputImage } from '../../shared/types'
 import { readError } from './api'
 import { send } from './transport'
 
@@ -30,6 +30,8 @@ export type ChatRequest = {
   projectId?: string
   /** The folder a new chat works in; null means the whole computer. */
   workdir?: string | null
+  /** Chat or Code, for a new chat. */
+  kind?: ChatKind
   /** Answer once, but leave this exchange out of the context on later turns. */
   aside?: boolean
   /** The message is a condition the chat works for until it is met. */

@@ -20,7 +20,7 @@ import {
   type ModelId,
   type ApprovalMode,
 } from '../shared/config'
-import type { ChatLaunch } from '../shared/types'
+import type { ChatKind, ChatLaunch } from '../shared/types'
 import { capabilitiesOf, chatgptWithModels, missingChatgptModel, resolveModel } from './ai'
 import { deleteConversation, duplicateConversation } from './conversationOps'
 import { id, mapConversation, now, repliesToday, titleFrom } from './db'
@@ -44,6 +44,8 @@ export type ChatToolContext = {
   projectId: string | null
   /** The folder set for this chat alone. Without it a chat it makes could reach more than it does. */
   workdir: string | null
+  /** Chat or Code; the chats it makes are the same. */
+  kind: ChatKind
   /** The chat running this reply; it must never delete itself. */
   conversationId: string
   /** The scheduled task behind this chat, or ''. The chats it makes carry the mark on. */
@@ -138,9 +140,9 @@ async function createChats(ctx: ChatToolContext, input: unknown): Promise<ToolOu
     drafts.map((chat) =>
       ctx.db
         .prepare(
-          `INSERT INTO conversations (id, owner_sub, title, model, project_id, created_at, updated_at, titled, workdir, approvals, schedule_id, effort) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO conversations (id, owner_sub, title, model, project_id, created_at, updated_at, titled, workdir, approvals, schedule_id, effort, kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
-        .bind(chat.id, ctx.owner, chat.title, chat.model, ctx.projectId, t, t, chat.titled, ctx.workdir, ctx.approvals, ctx.scheduleId, chat.effort ?? ''),
+        .bind(chat.id, ctx.owner, chat.title, chat.model, ctx.projectId, t, t, chat.titled, ctx.workdir, ctx.approvals, ctx.scheduleId, chat.effort ?? '', ctx.kind === 'chat' ? 'chat' : ''),
     ),
   )
   const started: ChatLaunch[] = launches.map((chat) => ({

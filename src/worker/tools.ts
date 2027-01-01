@@ -10,6 +10,7 @@ import { COMMAND_MODES, MAX_COMMANDS } from '../shared/commandList'
 import { EFFORT_LEVELS } from '../shared/config'
 import type { ChatLaunch, ChatsChanged, MessageAttachment } from '../shared/types'
 import { runApiTool } from './apiTools'
+import { notHere } from './available'
 import type { CheckpointRef } from './checkpoints'
 import { BROWSER_TOOLS } from './browserTools'
 import { defaultTimeoutMs } from './callOptions'
@@ -1964,7 +1965,8 @@ export async function runTool(
   /** chat is whose browser page and preview the call uses. startedBy marks a command, see tasks.mjs. secretUse says which secrets the call may use; saving marks the app's own copy of a result. memoryKey names the reply, so a subfolder's SIR.md is shown to it once; checkpoint is where its file changes are kept. auto says the call runs in Auto, whatever was allowed. */
   access: { chat?: string; fullAccess?: boolean; allowOutside?: AllowOutside; auto?: boolean; full?: boolean; timeoutMs?: number; memoryKey?: string; checkpoint?: CheckpointRef; startedBy?: string; secretUse?: SecretUse; saving?: boolean } = {},
 ): Promise<ToolOutcome> {
-  if (env.CLOUD && !env.CLOUD.tools.has(name)) return { error: NEEDS_COMPUTER }
+  const missing = notHere(env, name)
+  if (missing) return { error: missing }
   if (!TOOLS.some((tool) => tool.function.name === name)) return { error: `There is no tool called ${name}.` }
   // A chat with no folder has the whole computer, but the places of the app only with a yes.
   const allowOutside: AllowOutside = access.allowOutside === true || ((access.fullAccess || access.allowOutside === 'auto') && 'auto')

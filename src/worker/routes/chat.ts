@@ -33,6 +33,7 @@ import type { ActivityStep, ApprovalRequest, ChatEvent, InputImage, Message, Rep
 import { takesLevel } from '../modelCatalog'
 import { AiError, aiConfigured, capabilitiesOf, complete, costOf, missingChatgptModel, multiplierAt, onOwnNetwork, requestCost, resolveModel, upkeepModel, type ChatMessage, type ModelCall, type ModelTarget, type Piece } from '../ai'
 import { CLAUDE_GUIDE, askClaudeCloud, chatAsText, claudeAnswers, claudeProblem, claudeStatus, asOwnCall, isHarmless, noteSession, partsOf, runClaude, sessionBefore, toolsForClaude, type GateCall } from '../claudeAgent'
+import { envFor, kindOf } from '../chatTools'
 import { callService } from '../service'
 import { isMcpTool } from '../../shared/mcp'
 import { cutAside, endedShort, rejection, toldAgent, unusableCalls } from '../modelStream'
@@ -131,6 +132,8 @@ type Input = {
   projectId?: unknown
   /** The folder a new chat should work in; null means the whole computer. */
   workdir?: unknown
+  /** Chat or Code, for a new chat; Code when it is not said. */
+  kind?: unknown
   /** Answered once, then left out of the context on later turns. */
   aside?: unknown
   /** /goal: the message is a condition, and the chat works until it is met (goals.ts). */
@@ -387,6 +390,8 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
   const existingModel = typeof conversationRow?.model === 'string' ? (conversationRow.model as string) : undefined
   const wantedModel = typeof input.model === 'string' ? input.model : existingModel
   const agent = parseClaudeAgentModelId(wantedModel) !== null
+  const kind = kindOf(conversationRow ? conversationRow.kind : input.kind)
+  if (agent && kind === 'chat') return c.json({ error: 'model', message: 'Claude Agent works with commands and a folder. Start a new chat in Code mode for it, or choose another model.' }, 400)
   // Another program keeps its own record of such a chat, so the two kinds do not take turns in one.
   if (conversationRow && existingModel && otherKind(wantedModel, existingModel) && (await db.prepare(`SELECT 1 FROM messages WHERE owner_sub = ? AND conversation_id = ? AND role = 'assistant' LIMIT 1`).bind(owner, conversationRow.id).first())) {
     return c.json({ error: 'model', message: CLAUDE_AGENT_MIX }, 400)
@@ -452,14 +457,14 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
   // The folder a new chat works in. Set when the chat is created; later changes
   // go through PATCH /conversations/:id.
   let startWorkdir: string | null = null
-  if (input.workdir !== undefined && input.workdir !== null) {
+  if (kind === 'code' && input.workdir !== undefined && input.workdir !== null) {
     if (typeof input.workdir !== 'string') return c.json({ error: 'workdir', message: 'Invalid folder.' }, 400)
     const folder = input.workdir.trim()
     if (!folder || folder.length > 500 || folder.includes('\0')) return c.json({ error: 'workdir', message: 'That folder path is not valid.' }, 400)
     startWorkdir = folder
   }
   if (startedBy && !conversationRow) {
-    const refused = await refusePhoneFolders(c.env, db, owner, [startWorkdir, startProjectPath])
+    const refused = await refusePhoneFolders(c.env, db, owner, kind === 'chat' ? [] : [startWorkdir, startProjectPath])
     if (refused) return c.json(refused.body, refused.status)
   }
   const statements: D1PreparedStatement[] = []
@@ -479,11 +484,12 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
       effort: effort ?? '',
       model_mode: modelMode,
       cost_limit: costLimit,
+      kind: kind === 'chat' ? 'chat' : '',
     }
     statements.push(
       db
-        .prepare(`INSERT INTO conversations (id, owner_sub, title, model, project_id, created_at, updated_at, titled, workdir, approvals, effort, model_mode, cost_limit) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`)
-        .bind(conversationRow.id, owner, conversationRow.title, model, startProject, t, t, startWorkdir, approvals, effort ?? '', modelMode, costLimit),
+        .prepare(`INSERT INTO conversations (id, owner_sub, title, model, project_id, created_at, updated_at, titled, workdir, approvals, effort, model_mode, cost_limit, kind) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)`)
+        .bind(conversationRow.id, owner, conversationRow.title, model, startProject, t, t, startWorkdir, approvals, effort ?? '', modelMode, costLimit, conversationRow.kind),
     )
   } else {
     conversationRow.model = model
@@ -502,6 +508,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
     if (internal && !noticeRow) statements.push(db.prepare(`UPDATE conversations SET approvals = ? WHERE owner_sub = ? AND id = ?`).bind(approvals, owner, conversationRow.id))
   }
   const conversation = mapConversation(conversationRow)
+  c.env = envFor(c.env, kind, conversation.id)
   const chosenLater = Number(conversationRow.model_at ?? 0) > chosenAt
   // What the end of a task sets going in a goal belongs to it, like the goal's own replies.
   const forGoal = noticeRow?.kind === 'goal' || (noticeRow?.kind === 'task' && (await goalActive(db, owner, conversation.id)))
@@ -743,9 +750,10 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
         .first<{ name: string; path: string; instructions: string }>()
     : null
   // Where this chat's file tools work: its own folder, else its project's, else
-  // the whole computer.
-  const ownFolder = typeof conversationRow.workdir === 'string' && conversationRow.workdir.trim() ? conversationRow.workdir.trim() : ''
-  const chatFolder = ownFolder || project?.path?.trim() || null
+  // the whole computer. In Chat mode there is only the folder of the chat itself.
+  const ownFolder = kind === 'code' && typeof conversationRow.workdir === 'string' && conversationRow.workdir.trim() ? conversationRow.workdir.trim() : ''
+  const projectFolder = (kind === 'code' && project?.path?.trim()) || null
+  const chatFolder = ownFolder || projectFolder
   const folderSource: 'chat' | 'project' = ownFolder ? 'chat' : 'project'
   const settings = await db
     .prepare(`SELECT instructions, compact_at, subagent_depth, subagent_limit, pinned_tools, smart_tool_search, share_location FROM user_settings WHERE owner_sub = ?`)
@@ -783,7 +791,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
   // the project's rules, remembered facts and notes, tool guidance, and the
   // memory check. Tool descriptions travel with the tools themselves
   // (tools.ts), not in this text.
-  const open = await openChatFolders(c.env, { project: project?.path?.trim() || null, own: ownFolder || null })
+  const open = await openChatFolders(c.env, { project: projectFolder, own: ownFolder || null })
   const [facts, notes, profile, projectMemory, skills, mcp] = await Promise.all([loadFacts(db, owner), loadNotes(db, owner), profileForModel(db, owner), loadProjectMemory(c.env, open.root, { ...open, reply: assistantMessageId }), loadSkills(c.env, db, owner, chatFolder), loadConnected(c.env, chatFolder)])
   const modelName = modelInfo?.name ?? target.name ?? target.model
   const where = {
@@ -943,7 +951,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
   const claudeSystem = () =>
     composePrompt([
       { id: 'app', source: 'built-in', content: CLAUDE_GUIDE },
-      ...chatPromptLayers({ ...where, instructions, profile, project: project ?? null, projectMemory: projectMemoryPrompt(projectMemory), facts, notes, maxSubagentDepth, maxActiveSubagents, chat: conversation.id, workdir: chatFolder ? { path: chatFolder, source: folderSource } : null, skills: skills.skills }).filter(({ id }) => ['profile', 'settings', 'project', 'projectMemory', 'workdir', 'facts', 'notes'].includes(id)),
+      ...chatPromptLayers({ ...where, instructions, profile, project: project ?? null, projectMemory: projectMemoryPrompt(projectMemory), facts, notes, maxSubagentDepth, maxActiveSubagents, chat: conversation.id, workdir: chatFolder ? { path: chatFolder, source: folderSource } : null, env: c.env, skills: skills.skills }).filter(({ id }) => ['profile', 'settings', 'project', 'projectMemory', 'workdir', 'facts', 'notes'].includes(id)),
     ]) + (voice ? `\n\n${system.slice(baseSystem.length).trim()}` : '')
 
   const startedAt = Date.now()
@@ -1362,7 +1370,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
       auto: !secretUse.asks,
       askOutside: (path, input, keys) => askOutside('run_command', input, path, keys),
     })
-    const chatToolContext = { db, env: c.env, owner, model, effort, approvals, projectId, workdir: ownFolder || null, conversationId: conversation.id, scheduleId: String(conversationRow?.schedule_id ?? '') }
+    const chatToolContext = { db, env: c.env, owner, model, effort, approvals, projectId, workdir: ownFolder || null, kind, conversationId: conversation.id, scheduleId: String(conversationRow?.schedule_id ?? '') }
     const scheduleContext = () => ({
       env: c.env,
       db,
@@ -1783,7 +1791,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
         if (missing) return { mode, refusal: missing }
         const checked =
           (await checkScheduleCall(scheduleContext(), call.name, call.input)) ??
-          (await checkReach(db, owner, { conversationId: conversation.id, folder: chatFolder, approvals: mode, unattended: scheduledReply }, call.name, call.input))
+          (await checkReach(db, owner, { conversationId: conversation.id, folder: chatFolder, approvals: mode, chatOnly: kind === 'chat', unattended: scheduledReply }, call.name, call.input))
         const inPlan = mode === 'plan' && !free && !planAllows(call.name, call.input, mcp.readers)
         const wanted = inPlan || (checked && 'refusal' in checked) ? null : await checkSecrets(c.env, call.name, call.input, secretPlace, mode, own?.secrets, chatFolder)
         const secretRefusal = wanted && ('refusal' in wanted ? wanted.refusal : mode === 'plan' ? planSecrets(wanted) : null)

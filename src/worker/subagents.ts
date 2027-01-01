@@ -36,6 +36,7 @@ import { compactPoint, contextSize, longestSummary, rebuilt, reserveOf, sizeOf, 
 import { messageNeedsApproval, runMessageTool } from './agentMessages'
 import { whyInAuto } from './chatMode'
 import { levelsOf, takesLevel } from './modelCatalog'
+import { envFor, kindOf, kindOfChat } from './chatTools'
 import { chatPlace, judgeCall } from './rules'
 import { checkSecrets, planSecrets, USES_SECRETS, type SecretUse } from './secrets'
 import { loadProjectMemory, openChatFolders, projectMemoryPrompt } from './projectMemory'
@@ -592,14 +593,14 @@ const runOneTool = async (ctx: RunContext, name: string, input: unknown, secretU
           .first<{ path: string }>()
       : null,
     ctx.db
-      .prepare(`SELECT workdir FROM conversations WHERE owner_sub = ? AND id = ?`)
+      .prepare(`SELECT workdir, kind FROM conversations WHERE owner_sub = ? AND id = ?`)
       .bind(ctx.owner, ctx.row.conversation_id)
-      .first<{ workdir: string | null }>(),
+      .first<{ workdir: string | null; kind: string }>(),
   ])
   // The same folder rule as the chat: its own, else the project's, else the
   // whole computer. A helper cannot ask the person, so outside Auto a path beyond it is a
   // refusal it has to report.
-  const workdir = (typeof chat?.workdir === 'string' && chat.workdir.trim() ? chat.workdir.trim() : '') || project?.path?.trim() || null
+  const workdir = kindOf(chat?.kind) === 'chat' ? null : (typeof chat?.workdir === 'string' && chat.workdir.trim() ? chat.workdir.trim() : '') || project?.path?.trim() || null
   const depths = await maxDepth(ctx.db, ctx.owner)
   const target: TaskTarget = {
     env: ctx.env,
@@ -690,11 +691,12 @@ async function systemPrompt(env: Env, db: D1Database, owner: string, row: Subage
           .bind(owner, row.project_id)
           .first<{ name: string; path: string; instructions: string }>()
       : null,
-    db.prepare(`SELECT workdir FROM conversations WHERE owner_sub = ? AND id = ?`).bind(owner, row.conversation_id).first<{ workdir: string | null }>(),
+    db.prepare(`SELECT workdir, kind FROM conversations WHERE owner_sub = ? AND id = ?`).bind(owner, row.conversation_id).first<{ workdir: string | null; kind: string }>(),
   ])
-  const own = typeof chat?.workdir === 'string' && chat.workdir.trim() ? chat.workdir.trim() : ''
-  const folder = own || project?.path?.trim() || ''
-  const open = await openChatFolders(env, { project: project?.path?.trim() || null, own: own || null })
+  const chatOnly = kindOf(chat?.kind) === 'chat'
+  const own = !chatOnly && typeof chat?.workdir === 'string' && chat.workdir.trim() ? chat.workdir.trim() : ''
+  const folder = own || (chatOnly ? '' : project?.path?.trim()) || ''
+  const open = await openChatFolders(env, { project: (!chatOnly && project?.path?.trim()) || null, own: own || null })
   const [memory, skills, mcp] = await Promise.all([loadProjectMemory(env, open.root, { ...open, reply: row.id }), loadSkills(env, db, owner, folder || null), loadConnected(env, folder || null)])
   const target = row.model ? await resolveModel(env, owner, row.model) : null
   const text = buildSubagentPrompt({
@@ -762,12 +764,13 @@ async function startFailed(runtime: TaskRuntime, subagentId: string, error: unkn
   await finishTask(runtime, task, { status: 'error', output: said })
 }
 
-async function runToEnd(env: Env, db: D1Database, owner: string, subagentId: string, waitUntil: (promise: Promise<unknown>) => void, controller: AbortController): Promise<void> {
+async function runToEnd(app: Env, db: D1Database, owner: string, subagentId: string, waitUntil: (promise: Promise<unknown>) => void, controller: AbortController): Promise<void> {
   const row = await loadRow(db, owner, subagentId)
   if (!row || row.status !== 'running') {
     controllers.delete(subagentId)
     return
   }
+  const env = envFor(app, await kindOfChat(db, owner, row.conversation_id), row.conversation_id)
   const pinnedRow = await db
     .prepare(`SELECT pinned_tools, smart_tool_search, compact_at FROM user_settings WHERE owner_sub = ?`)
     .bind(owner)

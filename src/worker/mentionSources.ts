@@ -41,11 +41,12 @@ export async function askService<T extends { error?: string }>(env: Env, body: R
 export async function chatFolderOf(db: D1Database, owner: string, conversationId: string): Promise<string | null> {
   const row = await db
     .prepare(
-      `SELECT c.workdir, p.path FROM conversations c LEFT JOIN projects p ON p.id = c.project_id AND p.owner_sub = c.owner_sub
+      `SELECT c.workdir, c.kind, p.path FROM conversations c LEFT JOIN projects p ON p.id = c.project_id AND p.owner_sub = c.owner_sub
        WHERE c.owner_sub = ? AND c.id = ?`,
     )
     .bind(owner, conversationId)
-    .first<{ workdir: string | null; path: string | null }>()
+    .first<{ workdir: string | null; kind: string; path: string | null }>()
+  if (row?.kind === 'chat') return null
   return row?.workdir?.trim() || row?.path?.trim() || null
 }
 
