@@ -8,11 +8,12 @@ import { parsePlan } from '../shared/plan'
 import type { Message, Question, QuestionAnswer, TokenUsage } from '../shared/types'
 import { AiError, type ChatMessage, type ModelTarget } from './ai'
 import { countTokens } from './messagesApi'
+import { claudeAgentFast, isFastTier } from './modes'
 import type { Env } from './env'
 import { callService, type ServiceEnv } from './service'
 import type { ToolDef, ToolImage, ToolOutcome } from './tools'
 
-export type ClaudeModel = { id: string; name: string; description: string; efforts: string[] }
+export type ClaudeModel = { id: string; name: string; description: string; efforts: string[]; /** It has Fast: the id of the model behind the name. */ fast?: string }
 export type ClaudeStatus = {
   enabled: boolean
   state?: 'missing' | 'old' | 'signed_out' | 'ready'
@@ -63,6 +64,7 @@ export async function claudeTarget(env: ServiceEnv, id: unknown): Promise<ModelT
   if (!known && status.models?.length) return null
   const efforts = (known?.efforts ?? []).filter((level): level is EffortLevel => isEffortLevel(level))
   const name = known?.name ?? model
+  const fast = claudeAgentFast(known?.fast)
   return {
     id: id as string,
     baseUrl: '',
@@ -70,7 +72,7 @@ export async function claudeTarget(env: ServiceEnv, id: unknown): Promise<ModelT
     model,
     name,
     kind: 'agent',
-    known: { name, streaming: true, thinking: { off: null, efforts }, images: true, tools: true, cost: { input: 0, cached: 0, output: 0 }, context: 0, multipliers: [] },
+    known: { name, streaming: true, thinking: { off: null, efforts }, images: true, tools: true, cost: { input: 0, cached: 0, output: 0 }, context: 0, multipliers: [], ...(fast ? { fast } : {}) },
   }
 }
 
@@ -285,7 +287,7 @@ export type ClaudeHost = {
   reply: string
   signal: AbortSignal
   /** What the service is told; the session and the prompt may change when a session is gone. */
-  spec: object
+  spec: { fast?: boolean; [key: string]: unknown }
   session: Session | null
   /** The prompt, with the chat as text when no session knows it. */
   prompt(resumed: boolean): Part[]
@@ -361,6 +363,16 @@ async function* linesOf(response: Response): AsyncGenerator<Line> {
 /** How often a direction of the person is looked for while nothing comes. */
 const LOOK = 900
 
+/** Why Claude Code does not answer faster, in the middle of a sentence. */
+const NO_FAST: Record<string, string> = {
+  free: 'the account has no paid plan',
+  extra_usage_disabled: 'usage credits are off for this account. Turn them on at claude.ai under Settings → Usage',
+  model_not_allowed: 'this model does not have it',
+  not_first_party: 'Claude Code does not ask Anthropic itself',
+  disabled_by_env: 'it is turned off on this computer',
+  network_error: 'Anthropic could not be asked about it',
+}
+
 /** Runs the reply to its end. Throws an AiError when Claude could not finish it. */
 export async function runClaude(host: ClaudeHost): Promise<void> {
   for (let session = host.session; ; session = null) {
@@ -420,6 +432,12 @@ async function oneRun(host: ClaudeHost, session: Session | null): Promise<'done'
   let wrong = null as { kind: string; words: string } | null
   let tokens = countTokens()
   const counted = new Set<string>()
+  const { fast } = host.spec
+  const spentBy = (counter: ReturnType<typeof countTokens>): TokenUsage | null => {
+    const piece = counter.piece()
+    return piece && { ...piece.usage, ...(fast ? { fast: piece.served === undefined || isFastTier(piece.served) } : {}) }
+  }
+  let fastTold = false
 
   const onEvent = async (event: Event) => {
     if (event.type === 'message_start') {
@@ -450,7 +468,7 @@ async function oneRun(host: ClaudeHost, session: Session | null): Promise<'done'
     }
     if (event.type === 'message_delta') {
       tokens.add(event.usage, true)
-      const usage = tokens.piece()?.usage ?? null
+      const usage = spentBy(tokens)
       host.requestDone(usage)
       if (usage) host.usage(usage)
       writing = false
@@ -462,6 +480,11 @@ async function oneRun(host: ClaudeHost, session: Session | null): Promise<'done'
     if (!parent && message.session_id && message.session_id !== sid) {
       sid = message.session_id
       await host.remember(sid, uuid)
+    }
+    const why = text(message.fast_mode_disabled_reason)
+    if (fast && !fastTold && (message.fast_mode_state === 'cooldown' || (message.fast_mode_state === 'off' && why && why !== 'pending'))) {
+      fastTold = true
+      await host.note(message.fast_mode_state === 'cooldown' ? 'Fast is at its limit right now, so Claude writes at the usual speed until it is free again.' : `Fast is not on: ${NO_FAST[why] ?? 'Claude Code did not say why'}. Claude writes at the usual speed.`)
     }
     if (message.type === 'stream_event') return parent ? undefined : onEvent(message.event ?? {})
     if (message.type === 'rate_limit_event') {
@@ -487,7 +510,7 @@ async function oneRun(host: ClaudeHost, session: Session | null): Promise<'done'
         counted.add(message.message.id)
         const spent = countTokens()
         spent.add(message.message.usage, true)
-        const usage = spent.piece()?.usage
+        const usage = spentBy(spent)
         if (usage) host.usage(usage)
       }
       for (const block of blocks) {

@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 
-import { CLAUDE_AGENT_MIX, DEFAULT_COMPACT_TOKENS, DEFAULT_EFFORT, effortNamed, isApprovalMode, isEffortLevel, otherKind } from '../../shared/config'
+import { CLAUDE_AGENT_MIX, DEFAULT_COMPACT_TOKENS, DEFAULT_EFFORT, effortNamed, isApprovalMode, isCostLimit, isEffortLevel, isModelMode, otherKind } from '../../shared/config'
 import { AiError, capabilitiesOf, missingChatgptModel, resolveModel } from '../ai'
 import { privateJson } from '../auth'
 import { saveMode } from '../chatMode'
@@ -141,10 +141,12 @@ conversations.patch('/:id', async (c) => {
   const db = c.get('db')
   const owner = c.get('user').sub
   const conversationId = c.req.param('id')
-  const input = await c.req.json<{ title?: unknown; model?: unknown; effort?: unknown; pinned?: unknown; projectId?: unknown; archived?: unknown; workdir?: unknown }>().catch(() => ({}) as {
+  const input = await c.req.json<{ title?: unknown; model?: unknown; effort?: unknown; modelMode?: unknown; costLimit?: unknown; pinned?: unknown; projectId?: unknown; archived?: unknown; workdir?: unknown }>().catch(() => ({}) as {
     title?: unknown
     model?: unknown
     effort?: unknown
+    modelMode?: unknown
+    costLimit?: unknown
     pinned?: unknown
     projectId?: unknown
     archived?: unknown
@@ -172,6 +174,24 @@ conversations.patch('/:id', async (c) => {
     const level = typeof input.effort === 'string' ? effortNamed(input.effort) : ''
     if (level !== DEFAULT_EFFORT && !isEffortLevel(level)) return c.json({ error: 'effort', message: 'Unknown thinking effort.' }, 400)
     effort = level === DEFAULT_EFFORT ? '' : level
+  }
+  // Another model goes on with Fast where it has that, and never by itself with persistent.
+  let modelMode = isModelMode(existing.model_mode) ? existing.model_mode : ''
+  let costLimit = Number(existing.cost_limit ?? 0)
+  if (input.modelMode !== undefined) {
+    if (input.modelMode !== '' && !isModelMode(input.modelMode)) return c.json({ error: 'mode', message: 'Unknown way to work.' }, 400)
+    if (input.costLimit !== undefined && input.costLimit !== 0 && !isCostLimit(input.costLimit)) return c.json({ error: 'limit', message: 'Give the limit in dollars, above 0.' }, 400)
+    modelMode = input.modelMode
+    costLimit = modelMode === 'persistent' && isCostLimit(input.costLimit) ? input.costLimit : 0
+  }
+  const setsMode = input.modelMode !== undefined || (Boolean(modelMode) && model !== existing.model)
+  if (setsMode && modelMode) {
+    const target = await resolveModel(c.env, owner, model)
+    const can = target && (await capabilitiesOf(c.env, target))
+    if (!(modelMode === 'fast' ? can?.fast : input.modelMode === 'persistent' && can?.persistent)) {
+      if (input.modelMode) return c.json({ error: 'mode', message: `${can?.name ?? target?.name ?? model} does not have this.` }, 400)
+      modelMode = ''
+    }
   }
   const chosenAt = input.model !== undefined || input.effort !== undefined ? now() : Number(existing.model_at ?? 0)
   // Null leaves these too: another request may be changing them.
@@ -206,8 +226,8 @@ conversations.patch('/:id', async (c) => {
     } else return c.json({ error: 'workdir', message: 'Invalid folder.' }, 400)
   }
   await db
-    .prepare(`UPDATE conversations SET title = COALESCE(?, title), titled = MAX(titled, ?), model = CASE WHEN ? THEN ? ELSE model END, effort = CASE WHEN ? THEN ? ELSE effort END, model_at = MAX(model_at, ?), pinned = COALESCE(?, pinned), project_id = CASE WHEN ? THEN ? ELSE project_id END, archived = COALESCE(?, archived), workdir = CASE WHEN ? THEN ? ELSE workdir END WHERE owner_sub = ? AND id = ?`)
-    .bind(title, title === null ? 0 : 1, input.model === undefined ? 0 : 1, model, input.effort === undefined ? 0 : 1, effort, chosenAt, pinned === null ? null : Number(pinned), input.projectId === undefined ? 0 : 1, projectId, archived === null ? null : Number(archived), input.workdir === undefined ? 0 : 1, workdir, owner, conversationId)
+    .prepare(`UPDATE conversations SET title = COALESCE(?, title), titled = MAX(titled, ?), model = CASE WHEN ? THEN ? ELSE model END, effort = CASE WHEN ? THEN ? ELSE effort END, model_mode = CASE WHEN ? THEN ? ELSE model_mode END, cost_limit = CASE WHEN ? THEN ? ELSE cost_limit END, model_at = MAX(model_at, ?), pinned = COALESCE(?, pinned), project_id = CASE WHEN ? THEN ? ELSE project_id END, archived = COALESCE(?, archived), workdir = CASE WHEN ? THEN ? ELSE workdir END WHERE owner_sub = ? AND id = ?`)
+    .bind(title, title === null ? 0 : 1, input.model === undefined ? 0 : 1, model, input.effort === undefined ? 0 : 1, effort, setsMode ? 1 : 0, modelMode, setsMode ? 1 : 0, modelMode === 'persistent' ? costLimit : 0, chosenAt, pinned === null ? null : Number(pinned), input.projectId === undefined ? 0 : 1, projectId, archived === null ? null : Number(archived), input.workdir === undefined ? 0 : 1, workdir, owner, conversationId)
     .run()
   if (title !== null) tellName(conversationId, title)
   // Put away with its goal: the reply that works on it stops too.

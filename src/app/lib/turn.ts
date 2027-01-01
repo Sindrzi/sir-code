@@ -7,7 +7,7 @@ import { useSyncExternalStore } from 'react'
 import type { QueryClient, QueryKey } from '@tanstack/react-query'
 
 import type { ApprovalMode } from '../../shared/config'
-import type { ActivityStep, ApprovalRequest, ChatEvent, Conversation, InputImage, Me, Message, NewName, PlanDecision, PlanRequest, QuestionAnswer, QuestionRequest, TodoItem, ToolCall } from '../../shared/types'
+import type { ActivityStep, ApprovalRequest, ChatEvent, Conversation, InputImage, Me, Message, NewName, PersistentState, PlanDecision, PlanRequest, QuestionAnswer, QuestionRequest, TodoItem, ToolCall } from '../../shared/types'
 import type { SecretRequest } from '../../shared/secrets'
 import { api, ApiError, renamedSince, type ConversationPage } from './api'
 import { clientIdFor, giveUpClientId, settleClientId, underOneId, untilAnswered } from './clientIds'
@@ -52,12 +52,16 @@ export type Turn = {
   secret: SecretRequest | null
   /** A plan waiting for the person's decision; its card is open while this is set. */
   plan: PlanRequest | null
+  /** Where the work stands of a reply in persistent mode. */
+  persistent: PersistentState | null
   /** The plan the model keeps for this reply, newest version. */
   todos: TodoItem[] | null
   status: 'waiting' | 'streaming' | 'error'
   /** Set on a failed one when the chat on the server has something of it: the question stands there as it was asked. */
   saved: boolean
   error: string | null
+  /** What kind of end that was. */
+  errorCode: string | null
   model: string
   /** Ends the reply on the server; it keeps what it had. One that failed is over, and goes to the saved messages. */
   stop(): Promise<void>
@@ -231,11 +235,13 @@ export async function startTurn(
     questions: null,
     secret: null,
     plan: null,
+    persistent: null,
     todos: null,
     mode: null,
     status: 'waiting',
     saved: false,
     error: null,
+    errorCode: null,
     model: request.model ?? '',
     ...(options.shown && { ...options.shown, key }),
     stop: () => stop(),
@@ -334,7 +340,7 @@ export async function startTurn(
         else change(() => ({ replacedIds: event.replacedIds ?? [] }))
         // The reply comes again from its beginning.
         if (draftId) newChatNamed(draftId, event.conversation.id)
-        if (options.shown) change(() => ({ text: '', activity: [], tools: [], approval: null, questions: null, secret: null, plan: null, todos: null }))
+        if (options.shown) change(() => ({ text: '', activity: [], tools: [], approval: null, questions: null, secret: null, plan: null, persistent: null, todos: null }))
         change((turn) => ({
           conversationId: event.conversation.id,
           userMessage: event.userMessage,
@@ -364,7 +370,7 @@ export async function startTurn(
           change(() => ({ userMessage: null }))
         }
         // The chat goes on with what this reply works with, unless something else was chosen since.
-        if (!live && !isNew && !event.chosenLater) client.setQueryData<ConversationPage>(['conversation', event.conversation.id], (old) => old && { ...old, conversation: { ...old.conversation, model: event.conversation.model, effort: event.conversation.effort } })
+        if (!live && !isNew && !event.chosenLater) client.setQueryData<ConversationPage>(['conversation', event.conversation.id], (old) => old && { ...old, conversation: { ...old.conversation, model: event.conversation.model, effort: event.conversation.effort, modelMode: event.conversation.modelMode, costLimit: event.conversation.costLimit } })
         options.onStart?.(event.conversation.id, event.chosenLater === true)
         break
       }
@@ -372,6 +378,11 @@ export async function startTurn(
         // Auto answers the card for a path outside the chat's folder, unless the app's own keys could be there.
         change((turn) => ({ mode: event.mode, ...((event.mode === 'all' || (event.mode === 'auto' && !turn.approval?.keys)) && turn.approval?.kind === 'outside' ? { approval: null } : {}) }))
         break
+      case 'persistent': {
+        const { type: _, ...state } = event
+        change(() => ({ persistent: state }))
+        break
+      }
       case 'delta':
         endThought()
         change((turn) => ({ text: turn.text + event.text, status: 'streaming' }))
@@ -505,6 +516,8 @@ export async function startTurn(
           const { id, title } = event.conversation
           client.setQueryData<ConversationPage>(['conversation', id], (old) => old && { ...old, conversation: { ...old.conversation, title } })
         }
+        // The picker compares the speeds of the person's own replies.
+        if (event.message.speed?.fast?.served) void client.invalidateQueries({ queryKey: ['models'] })
         finish(event.message, event.usage)
         break
       case 'error':
@@ -513,7 +526,7 @@ export async function startTurn(
         markShown(current()?.assistantMessageId)
         // Its list was read again: the model may be gone from it.
         if (event.code === 'model_refused') void client.invalidateQueries({ queryKey: ['models'] })
-        change(() => ({ status: 'error', saved: failed.kept || failed.below, error: event.message, approval: null, questions: null, secret: null, plan: null }))
+        change(() => ({ status: 'error', saved: failed.kept || failed.below, error: event.message, errorCode: event.code ?? null, persistent: null, approval: null, questions: null, secret: null, plan: null }))
         notify('error', current()?.conversationId ?? null)
         break
     }

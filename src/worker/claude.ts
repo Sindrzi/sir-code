@@ -12,6 +12,7 @@ import type { ChatMessage, ModelTarget, Piece, Sending } from './ai'
 import { HOST, claudeClient } from './claudeModels'
 import type { Env } from './env'
 import { MAX_OUTPUT, conversation, countTokens, type Block } from './messagesApi'
+import type { FastMode } from './modelCatalog'
 import { AiError, DEADLINE, contextFull, cutOff, isTooLong, notRun, readAhead, toToolCall } from './modelStream'
 import { shownReason } from './providerReason'
 import { claudeThinking } from './thinking'
@@ -23,7 +24,7 @@ const TIMEOUT = 10 * 60_000
 /** The SDK waits for as long as it is told before it tries again. A longer wait is said to the person instead. */
 const LONGEST_WAIT = 10_000
 
-type Input = { messages: ChatMessage[]; tools?: ToolDef[]; signal?: AbortSignal; level?: EffortLevel } & Sending
+type Input = { messages: ChatMessage[]; tools?: ToolDef[]; signal?: AbortSignal; level?: EffortLevel; fast?: FastMode } & Sending
 
 export async function* claudeComplete(_env: Env, target: ModelTarget, input: Input): AsyncGenerator<Piece, ToolCall[]> {
   const { speed } = input
@@ -37,7 +38,7 @@ export async function* claudeComplete(_env: Env, target: ModelTarget, input: Inp
   let answering = false
   try {
     const client = claudeClient(target.apiKey, target.baseUrl, { timeout: TIMEOUT, maxRetries: input.once ? 0 : 2, fetch: sender(input) })
-    const stream = await new Messages(client).create(body, { signal })
+    const stream = await new Messages(client).create(body, { signal, ...(input.fast?.headers ? { headers: input.fast.headers } : {}) })
     answering = true
     const events = stream[Symbol.asyncIterator]()
     const incoming = readAhead({ read: () => events.next(), cancel: () => stream.controller.abort() }, sizeOf)
@@ -92,7 +93,7 @@ export async function* claudeComplete(_env: Env, target: ModelTarget, input: Inp
 /** What stood before the blocks of an answer: a thought is only taken back after the same system text and tools. */
 const writtenAfter = new WeakMap<unknown[], string>()
 
-function bodyFor(target: ModelTarget, { messages, tools, level, apart, cache }: Input): [body: MessageCreateParamsStreaming, basis: string] {
+function bodyFor(target: ModelTarget, { messages, tools, level, fast, apart, cache }: Input): [body: MessageCreateParamsStreaming, basis: string] {
   const { system } = conversation(messages)
   const byName = [...(tools ?? [])].sort((a, b) => (a.function.name < b.function.name ? -1 : 1))
   const basis = JSON.stringify([system, byName.map((tool) => tool.function)])
@@ -114,6 +115,7 @@ function bodyFor(target: ModelTarget, { messages, tools, level, apart, cache }: 
     messages: turns,
     ...(tools?.length ? { tools: tools.map(({ function: tool }) => ({ name: tool.name, description: tool.description, input_schema: tool.parameters, ...(eager ? { eager_input_streaming: true } : {}) })) } : {}),
     ...claudeThinking(target.known?.thinking, level),
+    ...fast?.body,
   }
   // The blocks are made from the app's own messages, or are Claude's.
   return [body as unknown as MessageCreateParamsStreaming, basis]
@@ -131,7 +133,7 @@ function fitting(messages: ChatMessage[], basis: string): ChatMessage[] {
 
 /** The app's own fetch, which says when a request goes out and whether it was taken, and keeps the SDK from a long silent wait. */
 const sender =
-  ({ onSent, onRefused, signal }: Input): typeof fetch =>
+  ({ onSent, onRefused, signal, fast }: Input): typeof fetch =>
   async (url, init) => {
     const work = fetch(url, init)
     onSent?.()
@@ -140,7 +142,9 @@ const sender =
       throw error
     })
     if (!response.ok) onRefused?.()
-    if (response.ok || (waitOf(response.headers) ?? 0) <= LONGEST_WAIT) return response
+    // Fast has a limit of its own, and the usual speed is free to go on with.
+    const noWait = Boolean(fast) && (response.status === 429 || response.status === 529)
+    if (response.ok || (!noWait && (waitOf(response.headers) ?? 0) <= LONGEST_WAIT)) return response
     const headers = new Headers(response.headers)
     headers.set('x-should-retry', 'false')
     return new Response(response.body, { status: response.status, headers })

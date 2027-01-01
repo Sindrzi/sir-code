@@ -267,6 +267,7 @@ export function AssistantMessage({
   onContinue,
   error,
   onRetry,
+  onGoOn,
   dim,
   fileChanges,
 }: {
@@ -299,6 +300,8 @@ export function AssistantMessage({
   onContinue?: () => void
   error?: string | null
   onRetry?: () => void
+  /** Takes the place of trying again where the reply only came to its limit. */
+  onGoOn?: () => void
   /** An aside (/btw): shown, but not part of what the model remembers. */
   dim?: boolean
   /** The line about files this reply changed. */
@@ -386,7 +389,12 @@ export function AssistantMessage({
         {error && (
           <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-danger">
             <span className="min-w-0 break-words">{withLinks(error)}</span>
-            {onRetry && (
+            {onGoOn && (
+              <button type="button" onClick={onGoOn} className="font-medium underline underline-offset-2 hover:text-fg">
+                Go on
+              </button>
+            )}
+            {onRetry && !onGoOn && (
               <button type="button" onClick={onRetry} className="font-medium underline underline-offset-2 hover:text-fg">
                 Try again
               </button>

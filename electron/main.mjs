@@ -218,7 +218,7 @@ async function askToQuit(count) {
     type: 'warning',
     title: 'Sir Code',
     message: count === 1 ? 'A chat is still working. Quit anyway?' : `${count} chats are still working. Quit anyway?`,
-    detail: 'Quitting stops the work. What is done so far stays, and you can continue it later. To let it go on, only close the window.',
+    detail: 'Quitting stops the work. What is done so far stays, and you can continue it later. Only work in persistent mode goes on, at OpenAI. To let the rest go on too, only close the window.',
     buttons: ['Quit', 'Cancel'],
     defaultId: 1,
     cancelId: 1,

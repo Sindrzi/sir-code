@@ -77,8 +77,8 @@ export function chatgptError(status: number, error: ResponsesError, asked?: Aske
     case 'invalid_user':
       return new AiError('invalid_key', SIGN_IN_ENDED, 401)
     case 'unsupported_capability':
-      // Only a refused level is worth another request, without it.
-      return new AiError(param?.startsWith('reasoning') ? 'refused' : 'unsupported', `A ChatGPT plan does not take this part of the request: ${shownReason(param, asked) || detail || 'not named'}.`, 400)
+      // Only a refused level or speed is worth another request, without it.
+      return new AiError(param?.startsWith('reasoning') || param === 'service_tier' ? 'refused' : 'unsupported', `A ChatGPT plan does not take this part of the request: ${shownReason(param, asked) || detail || 'not named'}.`, 400)
   }
   if ((!status || status === 400 || status === 413 || status === 422) && isTooLong(code, message)) return contextFull('this model', detail)
   if (/is not supported when using codex/i.test(message ?? '')) return new AiError(MODEL_REFUSED, detail, 400)

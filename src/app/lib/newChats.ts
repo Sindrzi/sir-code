@@ -10,7 +10,7 @@ import { useMemo, useSyncExternalStore } from 'react'
 import { useLocation } from 'react-router'
 
 import { titleFrom } from '../../shared/title'
-import { isApprovalMode, type ApprovalMode } from '../../shared/config'
+import { isApprovalMode, isCostLimit, isModelMode, type ApprovalMode, type ModelMode } from '../../shared/config'
 import type { Conversation } from '../../shared/types'
 import { useConversations } from './api'
 import { forgetClientIds } from './clientIds'
@@ -19,7 +19,7 @@ import { changeQueue, LEFT_QUEUE, moveQueue, newChatQueue, onQueues, pauseQueue,
 import { dropWords, dropWordsOf, onWords, returnWords, setWords, takeWords, wordsFor } from './returnedWords'
 
 /** What was chosen beside the message box: the mode, and the effort of each model. */
-export type Choices = { approvals: ApprovalMode; efforts: Record<string, string> }
+export type Choices = { approvals: ApprovalMode; efforts: Record<string, string>; /** Fast or persistent, for the chat's model. */ modelMode?: ModelMode | ''; costLimit?: number }
 
 export type NewChat = {
   id: string
@@ -54,7 +54,7 @@ const string = (value: unknown) => (typeof value === 'string' ? value : '')
 const chosen = (value: unknown): Choices | null => {
   if (!isKept(value) || !isApprovalMode(value.approvals)) return null
   const efforts = Object.entries(isKept(value.efforts) ? value.efforts : {}).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
-  return { approvals: value.approvals, efforts: Object.fromEntries(efforts) }
+  return { approvals: value.approvals, efforts: Object.fromEntries(efforts), ...(isModelMode(value.modelMode) ? { modelMode: value.modelMode } : {}), ...(isCostLimit(value.costLimit) ? { costLimit: value.costLimit } : {}) }
 }
 const readChat = (value: Kept): NewChat | null => {
   const { state, was, sentAt } = value
@@ -183,7 +183,7 @@ export function newChatFailed(draftId: string): void {
   change(draftId, { state: 'failed' })
 }
 /** Chosen in a chat that was sent: its own from now on. */
-export const chooseIn = (draftId: string, choices: { model?: string; approvals?: ApprovalMode; efforts?: Record<string, string> }): void => {
+export const chooseIn = (draftId: string, choices: { model?: string; approvals?: ApprovalMode; efforts?: Record<string, string>; modelMode?: ModelMode | ''; costLimit?: number }): void => {
   const chat = chats.get(draftId)
   if (!chat || chat.state === 'unsent') return
   const { model = chat.model, ...rest } = choices

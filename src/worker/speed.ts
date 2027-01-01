@@ -178,6 +178,7 @@ export function createSpeedMeter(now: () => number = Date.now): SpeedMeter {
       // A request that came whole has tokens and no pieces: when its first one was written is not known.
       const opening = requests.find((request) => request.firstAt !== null || request.usage)
       const unreported = requests.filter((request) => !request.usage).length
+      const asked = requests.filter(({ usage }) => usage?.fast !== undefined)
       const waits = requests.flatMap((request) => (request.firstAt === null ? [] : [request.firstAt - request.sentAt]))
       return {
         average,
@@ -193,6 +194,7 @@ export function createSpeedMeter(now: () => number = Date.now): SpeedMeter {
         hidden,
         ...(overcounted ? { overcounted } : {}),
         requests: requests.length,
+        ...(asked.length ? { fast: { asked: asked.length, served: asked.filter(({ usage }) => usage!.fast).length } } : {}),
         measured,
         ...(unreported ? { unreported } : {}),
         points: typical ? thinned(points) : [],
@@ -202,7 +204,7 @@ export function createSpeedMeter(now: () => number = Date.now): SpeedMeter {
     spent() {
       const reported = requests.flatMap((request) => (request.usage ? [request.usage] : []))
       if (!reported.length) return null
-      const sum = (key: keyof TokenUsage) => reported.reduce((total, usage) => total + (usage[key] ?? 0), 0)
+      const sum = (key: Exclude<keyof TokenUsage, 'fast'>) => reported.reduce((total, usage) => total + (usage[key] ?? 0), 0)
       const [cached, cacheWrite, reasoning] = [sum('cached'), sum('cacheWrite'), sum('reasoning')]
       return { prompt: sum('prompt'), completion: sum('completion'), ...(cached ? { cached } : {}), ...(cacheWrite ? { cacheWrite } : {}), ...(reasoning ? { reasoning } : {}) }
     },
@@ -290,6 +292,7 @@ export function readSpeed(stored: unknown): ReplySpeed | undefined {
     typeof speed.estimated === 'boolean' &&
     (speed.overcounted === undefined || speed.overcounted === true) &&
     (speed.unreported === undefined || isNumber(speed.unreported)) &&
+    (speed.fast === undefined || (isNumber(speed.fast?.asked) && isNumber(speed.fast.served) && (speed.fast.extra === undefined || isNumber(speed.fast.extra)))) &&
     Array.isArray(points) &&
     points.length <= MAX_POINTS &&
     points.every((point) => isNumber(point?.ms) && isNumber(point.rate) && isNumber(point.round)) &&

@@ -1,3 +1,4 @@
+import type { ModelMode } from '../../shared/config'
 import type { ChatEvent, InputImage } from '../../shared/types'
 import { readError } from './api'
 import { send } from './transport'
@@ -18,6 +19,10 @@ export type ChatRequest = {
   /** Rewrite this user message and answer it again in place. */
   editMessageId?: string
   effort?: string
+  /** Fast or persistent; '' for neither. */
+  modelMode?: ModelMode | ''
+  /** The most a persistent reply may cost, in dollars; 0 for no limit. */
+  costLimit?: number
   approvals?: string
   /** Pictures to show the model with this message. */
   images?: InputImage[]

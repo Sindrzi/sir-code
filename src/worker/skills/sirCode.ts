@@ -224,6 +224,12 @@ ${list(AI_PROVIDERS.map((provider) => `**${provider.name}**${provider.note ? `: 
 
 **Thinking effort** is how long a model thinks first: ${EFFORT_LEVELS.map((level) => `${level} (${effortLabel(level)})`).join(', ')}. Each model takes only some of them, and the slider beside the message box shows which. Off answers without thinking first; a model without Off always thinks. Default sends nothing, so the model decides. More effort costs more and takes longer. A chat that changes its model keeps the level when the new one takes it. If a provider refuses a level, the reply goes on without it and says so.
 
+**Fast** is the same model with more tokens a second, for more money. The switch is under the effort slider, with the price beside it, or /fast. OpenAI models that have it (API key, ChatGPT sign-in, OpenRouter) and some Claude models (Anthropic key, OpenRouter, Claude Agent) offer it; a model without it shows no switch. With ChatGPT it uses more of the plan, with Claude Agent it is paid from usage credits. When Fast is at its limit the reply goes on at the usual speed and says so. The speed panel of a reply (click its tok/s) shows how many requests were fast and how much more they cost.
+
+**Persistent** (the ∞ button by the slider, or /persistent) lets GPT-6.3 Astra work on one task for up to 24 hours, only with an OpenAI API key. The work runs at OpenAI and goes on when the connection is lost or Sir Code is closed; a tool it needs waits until the app is open. The person can set the highest cost of a reply: it stops after the step that reaches it. The line over the message box shows the time left, the tokens and the cost. A direction is read after the step it is on. New chats start without it.
+
+Only the person turns Fast and persistent on. You cannot, neither for this chat nor for a subagent, another chat or a scheduled task: tell them where the switch is.
+
 Change the model with /model or the picker, for the next message on, also while a reply runs. ${MODELS.find((model) => model.id === SUMMARY_MODEL)?.name ?? SUMMARY_MODEL} names a chat right after its first message, whatever model the chat uses; without a key for the built-in API, the chat's own model does.`,
   },
   {
@@ -401,6 +407,8 @@ Notes a model provider keeps are governed by that provider; say so rather than p
 | The request was refused. | The provider rejected this request; the reason follows when it gave one. Often the context is too long or the model does not take pictures or this effort. |
 | The model is unavailable right now. Try again shortly. | The provider has a fault. Retry later or change the model. |
 | Could not reach the model API. | No connection, a wrong address, or a local server that is not running. |
+| This reply reached the highest cost you set for it | Persistent mode, with a limit of the person's own. Its work is kept: "Go on" continues with the same limit for the next reply, or they change it at the slider. |
+| The time for this task is over | Persistent mode works for up to 24 hours. Its work is kept, and "Go on" gives it another 24. |
 | The model took too long to answer. | Try again, with less effort or a smaller request. |
 | The model returned an empty reply. / The model returned no reply. | /retry. If it repeats, change the model. |
 | The reply was interrupted. / The model stopped unexpectedly. | The connection broke. Type "continue": the finished work is kept. |

@@ -22,6 +22,8 @@ main. GitHub Actions builds the installers and publishes them.
 - Sir Code installs on macOS (`.dmg`, for Macs with an M1 chip or later) and on Linux (`.AppImage`, or `.deb` for Ubuntu and Debian). It updates itself there as on Windows; for the `.deb` the system asks for your password. The app has no paid Apple certificate, so at the first start on a Mac press "Open Anyway" in System Settings, Privacy & Security.
 - The `.deb` brings `pkexec`, with which Linux asks for your password when the app updates or is removed.
 - On a Mac and on Linux you uninstall it in Settings, Data, and choose what stays on the computer: chats, settings, keys, models.
+- Fast: the same model answers sooner for more money. The switch is at the thinking effort slider, with the price, how much faster it is said to be, and the speed of your own replies with it and without. For OpenAI models with an API key or the ChatGPT sign-in, for Claude Opus 5.5 and Fable 5.2 with an Anthropic key, for both through OpenRouter, and in Claude Agent. The speed panel of a reply shows how much more it cost. Also `/fast`.
+- Persistent mode for GPT-6.3 Astra with an OpenAI API key: one task for up to 24 hours. It asks before it is turned on, and you can set the highest cost of a reply. The work goes on when the connection is lost or Sir Code is closed, and you see the time left, the tokens and the cost. Also `/persistent`.
 - Started from the Dock or a menu, the agent finds the same programs as in your terminal, such as node from Homebrew or nvm.
 
 ## 1.1.0-beta

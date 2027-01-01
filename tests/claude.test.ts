@@ -382,7 +382,7 @@ test('a level that is refused is left out once, and said', async () => {
   server.answers = [() => refused(400, 'invalid_request_error', 'effort is not supported'), say()]
   const { pieces, text } = await ask({ effort: 'max' })
   expect(text).toBe('Hello')
-  expect(pieces[0]).toEqual({ kind: 'notice', text: 'Claude Opus 5.6 refused the thinking level Max, so this reply uses its default.' })
+  expect(pieces[0]).toEqual({ kind: 'notice', about: 'level', text: 'Claude Opus 5.6 refused the thinking level Max, so this reply uses its default.' })
   expect(server.asked[1]!.body).not.toHaveProperty('output_config')
 })
 

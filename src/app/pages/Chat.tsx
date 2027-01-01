@@ -5,7 +5,7 @@ import { ArrowDown, ArrowUpRight, Folder, FolderOpen, KeyRound, RefreshCw, X } f
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 
-import { BRAND, compactLabel, DEFAULT_COMPACT_TOKENS, DEFAULT_EFFORT, DEFAULT_MODEL, MAX_COMPACT_TOKENS, MAX_MESSAGE_CHARS, MIN_COMPACT_TOKENS, otherKind, parseCompactSize, SUGGESTIONS, type ApprovalMode } from '../../shared/config'
+import { BRAND, compactLabel, DEFAULT_COMPACT_TOKENS, DEFAULT_EFFORT, DEFAULT_MODEL, MAX_COMPACT_TOKENS, MAX_MESSAGE_CHARS, MIN_COMPACT_TOKENS, otherKind, parseCompactSize, SUGGESTIONS, type ApprovalMode, type ModelMode } from '../../shared/config'
 import { initPrompt } from '../../shared/initPrompt'
 import { joinPrompt, settingsFor, splitPrompt } from '../../shared/queuedPrompt'
 import type { Conversation, InputImage, Message, Project } from '../../shared/types'
@@ -16,6 +16,7 @@ import { Composer } from '../components/Composer'
 import { FileBase, FileChat } from '../components/FileLink'
 import { AssistantMessage, UserMessage } from '../components/Message'
 import { MessageQueue } from '../components/MessageQueue'
+import { PersistentStatus } from '../components/ModelModes'
 import { PlanCard } from '../components/PlanCard'
 import { ProjectPicker } from '../components/ProjectPicker'
 import { QuestionCard } from '../components/QuestionCard'
@@ -76,6 +77,8 @@ import { answerQuestions, closeSecret, decideApproval, decidePlan, dismissTurn, 
 import { usePhone } from '../lib/phoneLayout'
 
 const EFFORTS_KEY = 'efforts'
+/** The models that new chats use Fast with. Persistent is never kept for the next chat. */
+const FAST_KEY = 'fast-models'
 /** How many rows of a chat are drawn at once, newest first. */
 const OPENING_ROWS = 30
 
@@ -172,6 +175,16 @@ export function Chat() {
       return {}
     }
   })
+  const [fastModels, setFastModels] = useState<string[]>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(FAST_KEY) ?? '[]') as unknown
+      return Array.isArray(saved) ? saved.filter((entry): entry is string => typeof entry === 'string') : []
+    } catch {
+      return []
+    }
+  })
+  /** Persistent work that was turned on for the new chat on screen. */
+  const [persistentIn, setPersistentIn] = useState<{ chat: string; model: string; costLimit: number } | null>(null)
   const keepEffort = useCallback((of: string, level: string) => {
     // A chat begun in this window has its own, which goes first.
     chooseIn(chat, { efforts: { ...newChat(chat)?.choices?.efforts, [of]: level } })
@@ -299,6 +312,11 @@ export function Chat() {
   // last choice for a model is only where a new chat starts, or one of an older computer.
   const ownEffort = conversation?.effort === undefined ? undefined : conversation.effort || DEFAULT_EFFORT
   const effort = carryEffort(ownEffort ?? fresh?.choices?.efforts[model] ?? efforts[model] ?? DEFAULT_EFFORT, infoOf(model))
+  const startMode = persistentIn?.chat === chat && persistentIn.model === model ? 'persistent' : fastModels.includes(model) ? 'fast' : ''
+  const ownMode = conversation ? (conversation.modelMode ?? '') : (fresh?.choices?.modelMode ?? startMode)
+  const offered = infoOf(model)
+  const modelMode: ModelMode | '' = !offered || (ownMode === 'fast' ? offered.fast : offered.persistent) ? ownMode : ''
+  const costLimit = modelMode !== 'persistent' ? 0 : conversation ? (conversation.costLimit ?? 0) : (fresh?.choices?.costLimit ?? (persistentIn?.chat === chat ? persistentIn.costLimit : 0))
   const mine = turn !== null
   const busy = mine && turn.status !== 'error'
   const neverAuto = useNeverAuto()
@@ -466,6 +484,8 @@ export function Chat() {
             queued: options?.queued,
             model: using.model,
             effort: using.effort === DEFAULT_EFFORT ? undefined : using.effort,
+            // A queued one may name another model; the server then looks at what the chat has.
+            ...(using.model === model ? { modelMode, costLimit } : {}),
             approvals: sent,
             images,
             ...(mode === 'aside' ? { aside: true } : {}),
@@ -478,7 +498,7 @@ export function Chat() {
             ...(sendTo ? {} : { workdir }),
           },
           {
-            choices: { approvals: approvalsNow.current, efforts: { [model]: effort } },
+            choices: { approvals: approvalsNow.current, efforts: { [model]: effort }, modelMode, costLimit },
             // Chosen while the message was on its way: a new chat had no id to send it to.
             onStart: (started, chosenLater) => {
               if (options?.queued && !chosenLater && (options.model !== undefined || options.effort !== undefined)) keepEffort(using.model, using.effort)
@@ -503,7 +523,7 @@ export function Chat() {
         return false
       }
     },
-    [addressNow, chat, chatToSend, changeModelOf, client, giveBack, keepEffort, model, effort, startProject, workdir, toast, write, modeFailed],
+    [addressNow, chat, chatToSend, changeModelOf, client, giveBack, keepEffort, model, effort, modelMode, costLimit, startProject, workdir, toast, write, modeFailed],
   )
 
   /** A message for the queue, with what it is to be sent with on top: the person and the agent both read it there. */
@@ -734,6 +754,8 @@ export function Chat() {
       content,
       model,
       effort: effort === DEFAULT_EFFORT ? undefined : effort,
+      modelMode,
+      costLimit,
       approvals,
     }).catch((error) => {
       // The save was refused: put the original text back and let the person try
@@ -742,7 +764,7 @@ export function Chat() {
       setEditing(target)
       toast(error instanceof Error ? error.message : 'Could not edit this message', 'danger')
     })
-  }, [client, id, model, effort, approvals, toast])
+  }, [client, id, model, effort, modelMode, costLimit, approvals, toast])
   const submitEdit = useCallback(() => saveEdit(editing), [editing, saveEdit])
 
   const regenerate = useCallback(
@@ -755,13 +777,15 @@ export function Chat() {
           ...(replyId ? { replyId } : {}),
           model,
           effort: effort === DEFAULT_EFFORT ? undefined : effort,
+          modelMode,
+          costLimit,
           approvals,
         })
       } catch (error) {
         toast(error instanceof Error ? error.message : 'Could not regenerate', 'danger')
       }
     },
-    [client, id, model, effort, approvals, toast],
+    [client, id, model, effort, modelMode, costLimit, approvals, toast],
   )
 
   const changeModel = (next: string) => {
@@ -783,7 +807,7 @@ export function Chat() {
       )
     } else if (conversation) setConversationModel.mutate({ id: conversation.id, model: next, effort: level })
     else {
-      chooseIn(chat, { model: next })
+      chooseIn(chat, { model: next, modelMode: fastModels.includes(next) ? 'fast' : '', costLimit: 0 })
       setSavedModel(next)
       localStorage.setItem(MODEL_STORAGE_KEY, next)
     }
@@ -792,6 +816,17 @@ export function Chat() {
   const changeEffort = (next: string) => {
     keepEffort(model, next)
     if (conversation) setConversationModel.mutate({ id: conversation.id, model, effort: next })
+  }
+
+  const changeModelMode = (next: ModelMode | '', limit = 0) => {
+    if (next !== 'persistent') {
+      const kept = [...fastModels.filter((entry) => entry !== model), ...(next ? [model] : [])].slice(-50)
+      setFastModels(kept)
+      localStorage.setItem(FAST_KEY, JSON.stringify(kept))
+    }
+    if (conversation) return setConversationModel.mutate({ id: conversation.id, model, modelMode: next, costLimit: limit }, { onError: (error) => toast(error instanceof Error ? error.message : 'Could not change this', 'danger') })
+    chooseIn(chat, { modelMode: next, costLimit: limit })
+    setPersistentIn(next === 'persistent' ? { chat, model, costLimit: limit } : null)
   }
 
   const setMode = (next: ApprovalMode) => {
@@ -1353,6 +1388,7 @@ export function Chat() {
                   replyId={turn.approval ? null : turn.assistantMessageId}
                   dim={turn.aside}
                   error={turn.status === 'error' ? turn.error : null}
+                  onGoOn={turn.errorCode === 'time_over' || turn.errorCode === 'cost_limit' ? () => void send('Continue') : undefined}
                   onRetry={() => {
                     const { editMessageId, saved: stands, userMessage } = turn
                     dismissTurn(turn.key)
@@ -1382,6 +1418,7 @@ export function Chat() {
       <div className="phone-dock mx-auto w-full max-w-[760px] px-4 pb-4 md:px-6 md:pb-6">
         <div className="phone-dock-cards">
         {otherMode && <ReplyMode mode={otherMode} onChange={() => void changeApprovals(shownMode)} />}
+        {busy && turn?.persistent && <PersistentStatus state={turn.persistent} waiting={Boolean(turn.approval || turn.questions || turn.secret || turn.plan)} />}
         {mine && turn?.todos && <TodoCard todos={turn.todos} />}
         {mine && turn?.approval && (
           <ApprovalCard
@@ -1467,6 +1504,9 @@ export function Chat() {
             onModelChange={changeModel}
             effort={effort}
             onEffortChange={changeEffort}
+            modelMode={modelMode}
+            costLimit={costLimit}
+            onModelModeChange={changeModelMode}
             approvals={approvals}
             onApprovalsChange={changeApprovals}
             onCommand={(name, arg) => {

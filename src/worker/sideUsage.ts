@@ -3,7 +3,7 @@
 // added to its chat's running total, so the totals are what was really spent.
 
 import type { TokenUsage } from '../shared/types'
-import { capabilitiesOf, costOf, multiplierAt, resolveModel } from './ai'
+import { capabilitiesOf, requestCost, resolveModel } from './ai'
 import { id, now } from './db'
 import type { Env } from './env'
 
@@ -55,7 +55,7 @@ export function sideMeter(env: Env, db: D1Database, owner: string, entry: Omit<S
       if (!usage) return await saveSideUsage(db, owner, row, { prompt: 0, completion: 0 }, 0, 1, 1)
       const target = await resolveModel(env, owner, entry.model)
       const capabilities = target ? await capabilitiesOf(env, target) : undefined
-      await saveSideUsage(db, owner, row, usage, capabilities ? costOf(capabilities.cost, usage, multiplierAt(capabilities.multipliers)) : 0)
+      await saveSideUsage(db, owner, row, usage, capabilities ? requestCost(capabilities, usage) : 0)
     } catch (error) {
       console.error('Could not save what a request spent', error)
     }

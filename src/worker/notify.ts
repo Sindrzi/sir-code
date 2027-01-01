@@ -6,7 +6,7 @@ import type { ApprovalRequest } from '../shared/types'
 import type { Env } from './env'
 import { callService } from './service'
 
-export type PersonNotice = { kind: 'done' | 'error' | 'approval' | 'question'; conversationId: string; title: string; body: string; /** The card that Allow and Deny on the notification answer. */ approvalId?: string }
+export type PersonNotice = { kind: 'done' | 'error' | 'approval' | 'question' | 'time'; conversationId: string; title: string; body: string; /** The card that Allow and Deny on the notification answer. */ approvalId?: string }
 
 const TITLE_CHARS = 80
 const BODY_CHARS = 200
@@ -17,6 +17,7 @@ const LEAD: Record<PersonNotice['kind'], string> = {
   error: 'Stopped with an error',
   approval: 'Needs your permission',
   question: 'Asks you',
+  time: 'Little time is left',
 }
 
 const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text)

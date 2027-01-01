@@ -1,7 +1,7 @@
 // Types shared by the Worker (src/worker) and the app (src/app).
 
 import type { AgentMessageMeta } from './agentMessage'
-import type { ApprovalMode } from './config'
+import type { ApprovalMode, ModelMode } from './config'
 import type { OwnProposal } from './ownTools'
 import type { RuleOffer } from './rules'
 import type { SecretRequest } from './secrets'
@@ -16,6 +16,10 @@ export interface Conversation {
   model: string
   /** Its thinking level; empty is the model's default. An older computer does not say. */
   effort?: string
+  /** Fast or persistent, while its model can. An older computer does not say. */
+  modelMode?: ModelMode | ''
+  /** The most one persistent reply may cost, in dollars; 0 for no limit. */
+  costLimit?: number
   createdAt: number
   updatedAt: number
   /** The project this chat belongs to, when it belongs to one. */
@@ -172,6 +176,8 @@ export interface TokenUsage {
   cacheWrite?: number
   /** Tokens spent thinking, when the API reports them. */
   reasoning?: number
+  /** Of one request that asked for Fast: whether it was served so, and is paid so. */
+  fast?: boolean
 }
 
 /**
@@ -201,6 +207,8 @@ export interface ReplySpeed {
   /** Set when a request counted more tokens than it sent bytes, and did not say which; it has no speed. */
   overcounted?: true
   requests: number
+  /** Of a reply that asked for Fast: how many requests asked, how many were served so, and the dollars that cost more, where they are known. */
+  fast?: { asked: number; served: number; extra?: number }
   /** Requests the average is made of. */
   measured: number
   /** Requests whose tokens the API did not say, such as one that was stopped early. Missing when there is none. */
@@ -458,6 +466,28 @@ export interface ModelInfo {
   context?: number
   /** Dollars per million tokens. */
   price?: { input: number; output: number; /** With a longer prompt a request costs more. */ dearerAbove?: number }
+  /** It can answer faster for more. */
+  fast?: FastOffer
+  /** It can work on one task for up to a day. */
+  persistent?: true
+  /** It can, but only with a key of the maker's API. */
+  persistentByKey?: true
+}
+
+export type PersistentState = { since: number; deadline: number; tokens: number; cost: number; costLimit?: number; lost?: true }
+
+/** What Fast costs and brings, as far as somebody says. */
+export interface FastOffer {
+  /** How many times as much as usual: in dollars, or of a plan's allowance. */
+  times?: number
+  /** Dollars per million tokens. */
+  price?: { input: number; output: number }
+  /** What pays for it, where that is not a key's balance. */
+  from?: 'plan' | 'credits'
+  /** Up to how many times as many tokens a second, where the maker says. */
+  upTo?: number
+  /** Tokens a second in this person's own replies, without Fast and with it. */
+  measured?: { usual?: number; fast?: number }
 }
 
 export interface Me {
@@ -573,6 +603,8 @@ export type ChatEvent =
   | { type: 'approval'; approval: ApprovalRequest }
   /** The reply works in another mode from here on. */
   | { type: 'mode'; mode: ApprovalMode }
+  /** Where a persistent reply stands: since when it works, until when (0 before the API said), and what it used. `lost`: no connection right now; the work goes on without it. */
+  | ({ type: 'persistent' } & PersistentState)
   /** The model asked the person something; the popup shows these questions. */
   | { type: 'questions'; request: QuestionRequest }
   /** The model needs a key or a password; the form shows this. Its value never comes back here. */

@@ -119,6 +119,13 @@ export const effortLabel = (id: string) => EFFORT_LABELS[id] ?? id
 export const effortShortLabel = (id: string) => EFFORT_SHORT[id] ?? id
 /** The slider's last stop: it sends nothing and lets the model decide. */
 export const DEFAULT_EFFORT = 'default'
+/** Ways a model can be asked to work besides its thinking level; only the person chooses one. */
+export const MODEL_MODES = ['fast', 'persistent'] as const
+export type ModelMode = (typeof MODEL_MODES)[number]
+export const isModelMode = (value: unknown): value is ModelMode => typeof value === 'string' && (MODEL_MODES as readonly string[]).includes(value)
+/** The highest cost a person can name for one persistent reply, in dollars. */
+export const MAX_COST_LIMIT = 10_000
+export const isCostLimit = (value: unknown): value is number => typeof value === 'number' && value > 0 && value <= MAX_COST_LIMIT
 export const isEffortLevel = (value: unknown): value is EffortLevel => typeof value === 'string' && (EFFORT_LEVELS as readonly string[]).includes(value)
 /** A level as a person or an agent writes it: "off" is `none`. */
 export const effortNamed = (value: string) => (value.trim().toLowerCase() === 'off' ? 'none' : value.trim().toLowerCase())

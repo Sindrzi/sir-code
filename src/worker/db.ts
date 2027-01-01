@@ -1,6 +1,6 @@
 import type { MiddlewareHandler } from 'hono'
 
-import { isApprovalMode, isEffortLevel } from '../shared/config'
+import { isApprovalMode, isCostLimit, isEffortLevel, isModelMode } from '../shared/config'
 import { fold } from '../shared/fold'
 import type { ActivityStep, Conversation, Message, ReplySpeed, ToolCall, TokenUsage } from '../shared/types'
 import type { AppContext } from './env'
@@ -639,6 +639,11 @@ const MIGRATIONS = [
   // The session of Claude Code that wrote an answer, and its last message there.
   `CREATE TABLE IF NOT EXISTS claude_turns (message_id TEXT PRIMARY KEY, owner_sub TEXT NOT NULL, conversation_id TEXT NOT NULL, session_id TEXT NOT NULL, uuid TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS claude_turns_session ON claude_turns(owner_sub, session_id)`,
+  // Fast or persistent, and the most one persistent reply may cost, in dollars; 0 is no limit.
+  `ALTER TABLE conversations ADD COLUMN model_mode TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE conversations ADD COLUMN cost_limit REAL NOT NULL DEFAULT 0`,
+  // Persistent replies that work right now, as JSON (persistent.ts).
+  `CREATE TABLE IF NOT EXISTS persistent_runs (reply_id TEXT PRIMARY KEY, owner_sub TEXT NOT NULL, conversation_id TEXT NOT NULL, model TEXT NOT NULL, boot TEXT NOT NULL, run TEXT NOT NULL)`,
 ]
 
 /**
@@ -704,6 +709,8 @@ export function mapConversation(r: Row): Conversation {
     title: r.title as string,
     model: r.model as string,
     effort: isEffortLevel(r.effort) ? r.effort : '',
+    modelMode: isModelMode(r.model_mode) ? r.model_mode : '',
+    costLimit: isCostLimit(r.cost_limit) ? r.cost_limit : 0,
     createdAt: Number(r.created_at),
     updatedAt: Number(r.updated_at),
     projectId: (r.project_id as string | null | undefined) ?? null,

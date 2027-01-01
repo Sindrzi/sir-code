@@ -2,22 +2,29 @@ import { motion } from 'motion/react'
 import { Brain } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 
-import { DEFAULT_EFFORT, effortLabel, effortShortLabel } from '../../shared/config'
+import { DEFAULT_EFFORT, effortLabel, effortShortLabel, type ModelMode } from '../../shared/config'
 import { useModels } from '../lib/api'
 import { cx } from '../lib/cx'
 import { effortStops } from '../lib/modelGroups'
+import { ModelModes, ModeMark, PersistentButton } from './ModelModes'
 import { Popover } from './ui'
 
 /**
  * Thinking effort as a slider. The stops are not ours: they are the levels the
  * model's provider names, from Off where the model can answer without thinking
  * to its strongest, so a model without a choice gets no slider at all. Default
- * stands apart at the end: it sends nothing and leaves it to the model.
+ * stands apart at the end: it sends nothing and leaves it to the model. Under
+ * it is Fast, and beside it persistent work, for the models that have them.
  */
 export function EffortPicker({
   model,
   value,
   onChange,
+  mode = '',
+  costLimit = 0,
+  onModeChange,
+  asking = false,
+  onAsk,
   disabled,
   open: openProp,
   onOpenChange,
@@ -25,6 +32,13 @@ export function EffortPicker({
   model: string
   value: string
   onChange: (id: string) => void
+  mode?: ModelMode | ''
+  costLimit?: number
+  /** Without it there is only the slider. */
+  onModeChange?: (mode: ModelMode | '', costLimit?: number) => void
+  /** The question before persistent work is open. */
+  asking?: boolean
+  onAsk?: (open: boolean) => void
   disabled?: boolean
   /** Controlled open state, so a slash command can open the slider. */
   open?: boolean
@@ -45,6 +59,7 @@ export function EffortPicker({
   const open = openProp ?? ownOpen
   const setOpen = (next: boolean) => {
     if (openProp === undefined) setOwnOpen(next)
+    if (!next) onAsk?.(false)
     onOpenChange?.(next)
   }
   const root = useRef<HTMLDivElement>(null)
@@ -63,8 +78,14 @@ export function EffortPicker({
     }
   }, [open])
 
-  // A model with no reasoning control has nothing to choose.
-  if (options.length === 0) return null
+  const modes = Boolean(onModeChange && info && (info.fast || info.persistent || info.persistentByKey))
+  const leveled = options.length > 0
+  // A model with no reasoning control and one way to work has nothing to choose.
+  if (!leveled && !modes) return null
+  const persistent = mode === 'persistent'
+  const question = asking && Boolean(info?.persistent)
+  const heading = leveled ? 'Thinking effort' : 'Speed'
+  const modeName = persistent ? 'Persistent' : mode === 'fast' ? 'Fast' : ''
 
   const pickAt = (clientX: number) => {
     const box = track.current?.getBoundingClientRect()
@@ -86,16 +107,16 @@ export function EffortPicker({
         disabled={disabled}
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={`Thinking effort: ${label}`}
+        aria-label={`${heading}: ${persistent ? modeName : [leveled ? label : '', modeName].filter(Boolean).join(', ') || 'Usual'}`}
         title={always || undefined}
         onClick={() => setOpen(!open)}
         className={cx(
           'inline-flex h-8 items-center gap-1.5 rounded-tile px-2 text-[12.5px] max-md:hidden font-medium transition-colors hover:bg-surface-2 hover:text-fg disabled:opacity-50',
-          byDefault ? 'text-faint' : 'text-muted',
+          byDefault && !mode ? 'text-faint' : 'text-muted',
         )}
       >
-        <Brain className="size-3.5 shrink-0" />
-        <span>{byDefault ? 'Default' : label}</span>
+        {mode ? <ModeMark mode={mode} /> : <Brain className="size-3.5 shrink-0" />}
+        <span>{persistent || !leveled ? modeName || 'Usual speed' : byDefault ? 'Default' : label}</span>
       </button>
 
       <Popover
@@ -103,14 +124,19 @@ export function EffortPicker({
         onClose={() => setOpen(false)}
         from="top"
         role="dialog"
-        aria-label="Thinking effort"
+        aria-label={heading}
         className="absolute bottom-full right-0 z-40 mb-1 w-[320px] rounded-[14px] bg-surface px-3 pb-2.5 pt-2 shadow-pop"
       >
-        <div className="flex items-baseline justify-between gap-2 pb-2.5">
-          <span className="text-[11.5px] font-medium uppercase tracking-[0.04em] text-faint">Thinking effort</span>
-          <span className="truncate text-[11.5px] text-faint">{info?.name ?? model}</span>
+        {!question && (
+        <>
+        <div className="flex items-center justify-between gap-2 pb-2.5">
+          <span className="text-[11.5px] font-medium uppercase tracking-[0.04em] text-faint">{heading}</span>
+          <span className="ml-auto truncate text-[11.5px] text-faint">{info?.name ?? model}</span>
+          {modes && info?.persistent && <PersistentButton on={persistent} onClick={() => (persistent ? onModeChange?.('') : onAsk?.(true))} />}
         </div>
 
+        {leveled && (
+        <div inert={persistent} className={cx('transition-opacity', persistent && 'opacity-40')}>
         <div
           ref={track}
           role="slider"
@@ -173,10 +199,19 @@ export function EffortPicker({
             </button>
           ))}
         </div>
-        {(always || info?.defaultEffort) && (
+        </div>
+        )}
+        {leveled && !persistent && (always || info?.defaultEffort) && (
           <p className="pt-1 text-[11.5px] leading-snug text-faint max-md:text-[13px]">
             {[always, info?.defaultEffort ? `Its default is ${effortLabel(info.defaultEffort)}.` : ''].filter(Boolean).join(' ')}
           </p>
+        )}
+        </>
+        )}
+        {modes && info && onModeChange && onAsk && (
+          <div className={cx(!question && leveled && 'mt-2.5 border-t border-line/70 pt-2.5')}>
+            <ModelModes info={info} mode={mode} costLimit={costLimit} onChange={onModeChange} asking={question} onAsk={onAsk} />
+          </div>
         )}
       </Popover>
     </div>

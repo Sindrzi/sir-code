@@ -5,7 +5,7 @@ import { APIConnectionError, APIError, BaseAnthropic, type ClientOptions } from 
 import { Models, type ModelCapabilities, type ModelInfo } from '@anthropic-ai/sdk/resources/models'
 
 import { AI_PROVIDERS } from '../shared/config'
-import { NO_THINKING, type Capabilities, type Price, type Thinking } from './modelCatalog'
+import { NO_THINKING, type Capabilities, type FastMode, type Price, type Thinking } from './modelCatalog'
 import { shownReason } from './providerReason'
 
 export type ClaudeModel = { id: string; name: string; capabilities: Capabilities }
@@ -62,10 +62,28 @@ const PRICES: Record<string, Price> = {
   'claude-haiku-4-5': price(1, 1.25, 0.1, 5),
 }
 
+/**
+ * Fast, read on 1 January 2027 at platform.claude.com/docs/en/build-with-claude/fast-mode:
+ * up to two and a half times as many tokens a second. Opus 5 has it as a
+ * preview, for accounts that were let in. Opus 5.6 does not have it here.
+ */
+const fast = (price: Price, headers?: Record<string, string>): FastMode => ({ body: { speed: 'fast' }, ...(headers ? { headers } : {}), price, upTo: 2.5 })
+const FAST: Record<string, FastMode> = {
+  'claude-fable-5-2': fast(price(16, 20, 0.4, 80)),
+  'claude-mythos-5-2': fast(price(16, 20, 0.4, 80)),
+  'claude-opus-5-5': fast(price(8, 10, 0.4, 40)),
+  'claude-opus-5': fast(price(10, 12.5, 1, 50), { 'anthropic-beta': 'fast-mode-2026-02-01' }),
+}
+const undated = (id: string) => id.replace(/-\d{8}$/, '')
+const own = <T>(table: Record<string, T>, id: string): T | undefined => (Object.hasOwn(table, undated(id)) ? table[undated(id)] : undefined)
+export const claudeFast = (id: string) => own(FAST, id)
+export const claudePrice = (id: string) => own(PRICES, id)
+
 /** What a model costs. Some ids end with a date. */
-function costFor(id: string): Pick<Capabilities, 'cost' | 'priced'> {
-  const known = PRICES[id.replace(/-\d{8}$/, '')]
-  return known ? { cost: known, priced: true } : { cost: { input: 0, cached: 0, output: 0 }, priced: false }
+function costFor(id: string): Pick<Capabilities, 'cost' | 'priced' | 'fast'> {
+  const known = claudePrice(id)
+  const quick = claudeFast(id)
+  return known ? { cost: known, priced: true, ...(quick ? { fast: quick } : {}) } : { cost: { input: 0, cached: 0, output: 0 }, priced: false }
 }
 
 /** What a list says of a model. Anthropic's names every ability; a gateway in its place may leave some out. */
@@ -130,11 +148,11 @@ export async function claudeModels(apiKey: string, baseUrl = HOST): Promise<Clau
 }
 
 /** The abilities as the connection keeps them: reading them again needs the key. */
-export const claudeDetails = (models: ClaudeModel[]) => JSON.stringify(Object.fromEntries(models.map(({ id, capabilities: { cost: _, priced: __, ...abilities } }) => [id, abilities])))
+export const claudeDetails = (models: ClaudeModel[]) => JSON.stringify(Object.fromEntries(models.map(({ id, capabilities: { cost: _, priced: __, fast: ___, ...abilities } }) => [id, abilities])))
 
 /** What is known about a model of a connection. The price is always today's from the table. */
 export function claudeCapabilities(details: string, id: string): Capabilities {
-  let kept: Record<string, Omit<Capabilities, 'cost'>> = {}
+  let kept: Record<string, Omit<Capabilities, 'cost' | 'fast'>> = {}
   try {
     kept = JSON.parse(details || '{}') as typeof kept
   } catch {

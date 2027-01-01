@@ -27,11 +27,11 @@ import {
   isEffortLevel,
   worksAlone,
 } from '../../shared/config'
-import { CLAUDE_AGENT_MIX, CLAUDE_AGENT_ONLY_CHATS, CLAUDE_CLOUD, otherKind, THINK_PROMPT, parseClaudeAgentModelId } from '../../shared/config'
+import { isCostLimit, isModelMode, CLAUDE_AGENT_MIX, CLAUDE_AGENT_ONLY_CHATS, CLAUDE_CLOUD, otherKind, THINK_PROMPT, parseClaudeAgentModelId } from '../../shared/config'
 import { parseMentions, plainMentions, type Mention } from '../../shared/mentions'
 import type { ActivityStep, ApprovalRequest, ChatEvent, InputImage, Message, ReplySpeed, TokenUsage, ToolCall } from '../../shared/types'
 import { takesLevel } from '../modelCatalog'
-import { AiError, aiConfigured, capabilitiesOf, complete, costOf, missingChatgptModel, multiplierAt, onOwnNetwork, resolveModel, upkeepModel, type ChatMessage, type ModelCall, type ModelTarget, type Piece } from '../ai'
+import { AiError, aiConfigured, capabilitiesOf, complete, costOf, missingChatgptModel, multiplierAt, onOwnNetwork, requestCost, resolveModel, upkeepModel, type ChatMessage, type ModelCall, type ModelTarget, type Piece } from '../ai'
 import { CLAUDE_GUIDE, askClaudeCloud, chatAsText, claudeAnswers, claudeProblem, claudeStatus, asOwnCall, isHarmless, noteSession, partsOf, runClaude, sessionBefore, toolsForClaude, type GateCall } from '../claudeAgent'
 import { callService } from '../service'
 import { isMcpTool } from '../../shared/mcp'
@@ -94,9 +94,14 @@ import { answersForModel, parseAnswers, questionRequest } from '../questions'
 import { alreadyThere, answerForModel, askSecrets, checkSecrets, planSecrets, secretRequest, USES_SECRETS, type SecretUse } from '../secrets'
 import type { Secret } from '../../shared/secrets'
 import { scoped } from '../scope'
+import { newRun, type Persistent } from '../persistent'
+import { endRun, saveRun, takeRun } from '../persistentRuns'
 import { parseTodos, todosForModel } from '../todos'
 
 export const chat = new Hono<AppContext>()
+
+/** So long before persistent work runs out of time the person is told. */
+const TIME_IS_SHORT = 30 * 60_000
 
 type Input = {
   conversationId?: unknown
@@ -112,6 +117,9 @@ type Input = {
   /** A user prompt to rewrite and answer again in place. */
   editMessageId?: unknown
   effort?: unknown
+  /** Fast or persistent, and the most a persistent reply may cost. Without them the chat's own count. */
+  modelMode?: unknown
+  costLimit?: unknown
   /** A phone that may not use Auto sends a queued message: it goes in no freer mode than Ask. */
   neverAuto?: unknown
   /** The id the app already lists a new chat under, so the chat is the same one everywhere from the start. */
@@ -415,6 +423,15 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
   // model's own, as after changing the model of a chat.
   const modelInfo = await capabilitiesOf(c.env, target)
   if (effort && !takesLevel(modelInfo?.thinking, effort)) effort = undefined
+  // Only the person turns these on, for a chat: nothing that sends by itself can name one, and a queued message goes as its chat is set then.
+  const named = !internal && !queuedId && input.modelMode !== undefined
+  if (named && input.modelMode !== '' && !isModelMode(input.modelMode)) return c.json({ error: 'mode', message: 'Unknown way to work.' }, 400)
+  if (named && input.costLimit !== undefined && input.costLimit !== 0 && !isCostLimit(input.costLimit)) return c.json({ error: 'limit', message: 'Give the limit in dollars, above 0.' }, 400)
+  const wantedMode = named ? input.modelMode : conversationRow?.model_mode
+  const modelMode = wantedMode === 'fast' && modelInfo?.fast ? 'fast' : wantedMode === 'persistent' && modelInfo?.persistent ? 'persistent' : ''
+  const wantedLimit = named ? input.costLimit : conversationRow?.cost_limit
+  const costLimit = modelMode === 'persistent' && isCostLimit(wantedLimit) ? wantedLimit : 0
+  let fast = modelMode === 'fast'
   // Sending a picture to a model that only reads text would cost a request and
   // fail; say so here with the model's own name instead.
   if (images.length && modelInfo && !modelInfo.images) {
@@ -459,11 +476,13 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
       titled: 0,
       workdir: startWorkdir,
       effort: effort ?? '',
+      model_mode: modelMode,
+      cost_limit: costLimit,
     }
     statements.push(
       db
-        .prepare(`INSERT INTO conversations (id, owner_sub, title, model, project_id, created_at, updated_at, titled, workdir, approvals, effort) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`)
-        .bind(conversationRow.id, owner, conversationRow.title, model, startProject, t, t, startWorkdir, approvals, effort ?? ''),
+        .prepare(`INSERT INTO conversations (id, owner_sub, title, model, project_id, created_at, updated_at, titled, workdir, approvals, effort, model_mode, cost_limit) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`)
+        .bind(conversationRow.id, owner, conversationRow.title, model, startProject, t, t, startWorkdir, approvals, effort ?? '', modelMode, costLimit),
     )
   } else {
     conversationRow.model = model
@@ -474,6 +493,10 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
         .prepare(`UPDATE conversations SET model = CASE WHEN model_at > ? THEN model ELSE ? END, effort = CASE WHEN model_at > ? THEN effort ELSE ? END, updated_at = ? WHERE owner_sub = ? AND id = ?`)
         .bind(chosenAt, model, chosenAt, effort ?? '', t, owner, conversationRow.id),
     )
+    if (named) {
+      Object.assign(conversationRow, { model_mode: modelMode, cost_limit: costLimit })
+      statements.push(db.prepare(`UPDATE conversations SET model_mode = ?, cost_limit = ? WHERE owner_sub = ? AND id = ? AND model_at <= ?`).bind(modelMode, costLimit, owner, conversationRow.id, chosenAt))
+    }
     // A person's message carries its mode as a choice, below; a notice has none of its own.
     if (internal && !noticeRow) statements.push(db.prepare(`UPDATE conversations SET approvals = ? WHERE owner_sub = ? AND id = ?`).bind(approvals, owner, conversationRow.id))
   }
@@ -981,8 +1004,16 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
     let asking: Promise<void> = Promise.resolve()
     const speed = createSpeedMeter()
     let measured: ReplySpeed | undefined
+    /** The persistent run this reply is a part of. */
+    let chain = null as Persistent | null
+    let toldTime = false
     // The dollars those tokens cost, at the model's prices and today's window: by request, as a long one may cost more.
-    const costNow = () => (modelInfo ? requests.reduce((sum, usage) => sum + costOf(modelInfo.cost, usage, multiplierAt(modelInfo.multipliers)), 0) : 0)
+    const costNow = () => (modelInfo ? requests.reduce((sum, usage) => sum + requestCost(modelInfo, usage), 0) : 0)
+    /** What Fast cost more than the usual speed would have. */
+    const fastExtra = () => {
+      const price = modelInfo?.fast?.price
+      return price && requests.reduce((sum, usage) => sum + (usage.fast ? requestCost(modelInfo, usage) - (modelInfo.cost.output ? costOf(modelInfo.cost, usage, multiplierAt(modelInfo.multipliers)) : 0) : 0), 0)
+    }
     // Set when the person stops the reply.
     let gone = false
     let reading = true
@@ -1017,12 +1048,16 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
       }
       return activity
     }
+    const withExtra = (result: ReplySpeed): ReplySpeed => {
+      const extra = result.fast && modelInfo?.cost.output ? fastExtra() : undefined
+      return extra ? { ...result, fast: { ...result.fast!, extra } } : result
+    }
     const workOf = (activity: ActivityStep[]) => ({
       ...toolUsageOf(activity),
       requests,
       unknown,
       effort,
-      speed: (measured = speed.result()),
+      speed: (measured = withExtra(speed.result())),
       source: noticeRow ? String(noticeRow.kind || 'task') : scheduleId ? 'schedule' : internal ? 'launch' : '',
     })
     // The app can be closed at any moment, and then nothing below runs.
@@ -1246,6 +1281,11 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
     let stopping: Promise<void> | null = null
     const watch = setInterval(() => {
       if (entry.stopRequested) stopping ??= abandon()
+      const left = chain?.run.deadline ? chain.run.deadline - Date.now() : Infinity
+      if (!toldTime && left > 0 && left < TIME_IS_SHORT) {
+        toldTime = true
+        announce('time', `${Math.max(1, Math.round(left / 60_000))} minutes for the persistent work, then it stops and keeps what it did.`)
+      }
     }, 200)
     let failed: string | null = null
     let limited = false
@@ -1563,9 +1603,11 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
         .prepare(`SELECT 1 FROM turn_steering WHERE owner_sub = ? AND reply_id = ? AND taken = 0 LIMIT 1`)
         .bind(owner, assistantMessageId)
         .first()
-    /** Says once in the chat that the model did not take its thinking level; the rest of the reply goes without. */
-    const refusedLevel = (text: string) => {
-      effort = undefined
+    /** Says once in the chat what the model was asked for and did not take; the rest of the reply goes without. */
+    const refusedPart = ({ text, about }: Extract<Piece, { kind: 'notice' }>) => {
+      if (about === 'level') effort = undefined
+      if (about === 'fast') fast = false
+      if (about === 'persistent') chain = null
       steps.push({ kind: 'note', text, startedAt: Date.now(), ms: 0, notice: true })
       return send({ type: 'note', text, at: steps.length - 1, notice: true })
     }
@@ -1575,7 +1617,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
      * The request then ends at once, as it does when the person stops the reply,
      * but it is read to its end all the same: what it has used counts.
      */
-    const ask = (call: Pick<ModelCall, 'tools' | 'session' | 'cache'>, take: (piece: Piece) => Promise<boolean>): Promise<ToolCall[]> => {
+    const ask = (call: Pick<ModelCall, 'tools' | 'session' | 'cache'>, take: (piece: Piece) => Promise<boolean>, once = false): Promise<ToolCall[]> => {
       const read = async () => {
         // Its own controller ends this one call; the turn's controller is only
         // for the person stopping the whole reply.
@@ -1587,7 +1629,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
           onSent()
         }
         try {
-          const pieces = complete(c.env, { ...call, model: target, messages, signal, effort, onSent: goesOut, speed, onRefused: () => void (sent = false), inputOf: (name) => inputOf(name, [...ALL_TOOLS, ...META_TOOLS], mcp) })
+          const pieces = complete(c.env, { ...call, model: target, messages, signal, effort, fast, ...(chain && !once ? { persistent: chain } : {}), onSent: goesOut, speed, onRefused: () => void (sent = false), inputOf: (name) => inputOf(name, [...ALL_TOOLS, ...META_TOOLS], mcp) })
           let step = await pieces.next()
           for (; !step.done; step = await pieces.next()) {
             if (step.value.kind === 'usage') {
@@ -1639,7 +1681,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
       let checkedAt = Date.now()
       const take = async (piece: Piece): Promise<boolean> => {
         if (piece.kind === 'reasoning') return addThought(piece.text)
-        if (piece.kind === 'notice') return refusedLevel(piece.text)
+        if (piece.kind === 'notice') return refusedPart(piece)
         if (piece.kind === 'tool') {
           // Deciding to call a tool ends that stretch of thinking.
           endThought()
@@ -1656,7 +1698,8 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
         if (!(await take(piece))) return false
         // Checking once a second keeps the read cheap while still making a
         // direction land promptly in a long stream.
-        if (Date.now() - checkedAt <= 700) return true
+        // Cut short, a persistent step would lose what it thought of; it takes the direction when it is over.
+        if (chain || Date.now() - checkedAt <= 700) return true
         checkedAt = Date.now()
         return !(await steeringWaiting())
       })
@@ -2021,7 +2064,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
         signal: controller.signal,
         gone: () => gone,
         session: resumed,
-        spec: { root: chatFolder ?? undefined, model: target.model, effort, plan: approvals === 'plan', append: claudeSystem(), tools: toolsForClaude([...ALL_TOOLS, ...mcp.tools]) },
+        spec: { root: chatFolder ?? undefined, model: target.model, effort, fast, plan: approvals === 'plan', append: claudeSystem(), tools: toolsForClaude([...ALL_TOOLS, ...mcp.tools]) },
         prompt: (goesOn) => {
           // Written since the session's last answer: by another chat, or a question that never got one.
           const since = goesOn && resumed ? past.slice(past.length - (before.length - resumed.place - 1)) : past
@@ -2110,6 +2153,49 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
       endThought()
     }
 
+    /** Shows the person where the persistent work stands. */
+    let lostConnection = false
+    const showPersistent = async () => {
+      if (!chain) return true
+      const { since, deadline, spent, used } = chain.run
+      return send({ type: 'persistent', since, deadline, tokens: used + totalUsage.prompt + totalUsage.completion, cost: spent + costNow(), ...(costLimit ? { costLimit } : {}), ...(lostConnection ? { lost: true as const } : {}) })
+    }
+    const startPersistent = async () => {
+      const meta = userMessage.kind === 'task' && userMessage.meta && 'taskId' in userMessage.meta ? userMessage.meta : null
+      const left = meta?.kind === 'persistent' ? await takeRun(db, owner, meta.taskId, target.id) : null
+      if (!modelInfo?.persistent || (!left && (modelMode !== 'persistent' || internal || agentQueued || aside))) return
+      const run = left ?? newRun()
+      const own: Persistent = {
+        run,
+        known: null,
+        heard: Date.now(),
+        save: () => saveRun(db, owner, { reply: assistantMessageId, chat: conversation.id, model: target.id }, { ...run, spent: run.spent + costNow(), used: run.used + totalUsage.prompt + totalUsage.completion }).run(),
+        changed: (lost) => {
+          if (lost === lostConnection && shownDeadline === run.deadline) return
+          lostConnection = lost
+          shownDeadline = run.deadline
+          void showPersistent()
+        },
+      }
+      let shownDeadline = 0
+      if (left) {
+        // The server knows everything up to here but what the tools gave that ran when the app ended.
+        own.known = messages.at(-1) ?? null
+        if (!run.open) {
+          const row = await db.prepare(`SELECT steps FROM message_activity WHERE owner_sub = ? AND message_id = ?`).bind(owner, meta!.taskId).first<{ steps: string }>()
+          const done = new Map((JSON.parse(row?.steps ?? '[]') as ActivityStep[]).flatMap((step) => (step.kind === 'tool' ? [[step.tool.id, step.tool] as const] : [])))
+          if (run.calls.length) messages.push({ role: 'assistant', content: '', tool_calls: run.calls.map((call) => ({ id: call.id, type: 'function' as const, function: { name: call.name, arguments: typeof call.input === 'string' ? call.input : JSON.stringify(call.input ?? {}) } })) })
+          for (const { id: callId } of run.calls) {
+            const tool = done.get(callId)
+            messages.push({ role: 'tool', tool_call_id: callId, content: tool ? (tool.error ? `Error: ${tool.error}` : (tool.output ?? 'Done.')) : 'Error: Not run: Sir Code was closed before its turn came.' })
+          }
+          messages.push({ role: 'user', content: userMessage.content })
+        }
+        await own.save()
+      }
+      chain = own
+    }
+
     try {
       if (!(await send({ type: 'start', conversation, userMessage, assistantMessageId, startedAt, approvals, ...(chosenLater ? { chosenLater } : {}), ...(replacing?.ids.length ? { replacedIds: replacing.ids } : {}), ...(editMessageId ? { edited: true as const } : {}) }))) return await abandon()
       // /think: the first pass is a draft the person never sees. It is saved,
@@ -2124,8 +2210,8 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
         try {
           await ask({ session: `${conversation.id}-think`, cache: 'none' }, async (piece) => {
             if (piece.kind === 'text') draft += piece.text
-            return piece.kind !== 'notice' || refusedLevel(piece.text)
-          })
+            return piece.kind !== 'notice' || refusedPart(piece)
+          }, true)
         } catch (error) {
           const code = error instanceof AiError ? error.code : ''
           // A draft that was cut at its length is good as far as it goes.
@@ -2160,6 +2246,8 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
           })
         }
       }
+      await startPersistent()
+      await showPersistent()
       const unusable = unusableCalls(modelInfo?.name ?? target.name ?? target.model)
       /** The last request was refused as too long. */
       let refusedFull = false
@@ -2168,6 +2256,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
       while (!agent) {
         const before = await pendingSteering()
         if (before.gone) return await abandon()
+        if (chain && costLimit && chain.run.spent + costNow() >= costLimit) throw new AiError('cost_limit', `This reply reached the highest cost you set for it, $${costLimit}: it has cost about $${(chain.run.spent + costNow()).toFixed(2)}. What it did is kept. Write "continue" to go on, or set another limit first.`, 402)
         await tellWindow()
         await makeRoom()
         if (gone) return
@@ -2188,6 +2277,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
         }
         refusedFull = false
         if (gone) return
+        await showPersistent()
         if (requests.length > counted) size.counted(requests.at(-1)!, messages)
         if (!calls.length) {
           // A direction that arrived while the model was answering: the model
@@ -2310,6 +2400,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
         await stopping
       } finally {
         await draft.close().catch((error) => console.error('Could not clear a finished draft', error))
+        if (chain) c.executionCtx.waitUntil(endRun(db, owner, assistantMessageId, target, chain.run).catch((error) => console.error('Could not clear persistent work', error)))
         // Before anything can wake the chat in the mode that was only this message's.
         if (modeAfter && chosenMode.n === modeChoice) {
           replies.choose(conversation.id, modeAfter)

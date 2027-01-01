@@ -104,6 +104,7 @@ const modelOf = (model) => ({
   name: String(model.displayName ?? model.value),
   description: String(model.description ?? ''),
   efforts: Array.isArray(model.supportedEffortLevels) ? model.supportedEffortLevels.map(String) : [],
+  ...(model.supportsFastMode === true ? { fast: String(model.resolvedModel ?? model.value) } : {}),
 })
 
 /** A list a reply's input is read from; it ends with `end`. */
@@ -353,7 +354,8 @@ export function createClaudeAgent({ begin, mask = (value) => value, log = () => 
         ...(spec.effort ? { effort: spec.effort } : {}),
         settingSources: trust ? ['user', 'project', 'local'] : ['user'],
         // Lines in a skill that run when it is opened would pass the gate by.
-        settings: { disableSkillShellExecution: true },
+        // Fast is paid from the account's credits, so the person's own setting for a terminal does not count here.
+        settings: { disableSkillShellExecution: true, fastMode: spec.fast === true },
         settingsDelivery: 'argv',
         permissionMode: spec.plan ? 'plan' : 'default',
         systemPrompt: { type: 'preset', preset: 'claude_code', append: spec.append ?? '' },

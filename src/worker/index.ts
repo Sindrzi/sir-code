@@ -36,6 +36,7 @@ import { shell } from './routes/shell'
 import { subagents } from './routes/subagents'
 import { voice } from './routes/voice'
 import { usage } from './routes/usage'
+import { revivePersistent } from './persistentRuns'
 import { recoverOnce } from './replyDrafts'
 import { setAppFetch } from './wake'
 
@@ -64,6 +65,8 @@ api.use('*', async (c, next) => {
   waitUntil(moveKeys(c.env, c.get('db'), c.get('user').sub).catch((error) => console.error('Could not move the keys:', error instanceof Error ? error.message : 'failed')))
   // Awaited: a chat that is opened has to show the reply the last run left in it.
   await recoverOnce(c.get('db'), c.get('user').sub).catch((error) => console.error('Could not bring back interrupted replies', error))
+  // After that, as the reply it goes on from has to be in its chat.
+  waitUntil(revivePersistent({ env: c.env, db: c.get('db'), owner: c.get('user').sub, waitUntil }).catch((error) => console.error('Could not go on with persistent work', error)))
   await next()
 })
 api.route('/', account)

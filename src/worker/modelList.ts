@@ -10,6 +10,7 @@ import { claudeDetails, claudeModels } from './claudeModels'
 import { cloudflareModels, isCloudflare } from './cloudflareAi'
 import { now } from './db'
 import type { Env } from './env'
+import { claudeAgentFast, fastOffer, isPersistent } from './modes'
 import { levelsOf, readModelList, type Capabilities, type CatalogEntry } from './modelCatalog'
 import { readKey } from './keyStore'
 import { OPENCODE_ACCOUNT, connectModels } from './opencodeAccount'
@@ -78,6 +79,8 @@ function describe(id: string, fallback: string, known: Capabilities | undefined)
     ...(now() - released < NEW_FOR ? { isNew: true } : {}),
     ...(known?.context ? { context: known.context } : {}),
     ...(known?.priced && (known.cost.input || known.cost.output) ? { price: { input: known.cost.input, output: known.cost.output, ...(known.cost.long ? { dearerAbove: known.cost.long.above } : {}) } } : {}),
+    ...(known?.fast ? { fast: fastOffer(known.fast, known.cost) } : {}),
+    ...(known?.persistent ? { persistent: true as const } : {}),
   }
 }
 
@@ -122,7 +125,7 @@ export async function listedModels(env: Env, db: D1Database, owner: string, behi
       // Its name said nothing, but the catalog knows it makes pictures or sound.
       if (target.kind !== 'chatgpt' && known && 'chat' in known && !(known as CatalogEntry).chat) return []
       const notReady = target.provider && NOT_READY[target.provider]
-      return [{ ...describe(id, target.model, known), provider, description, ...(notReady ? { available: false, notReady } : {}) }]
+      return [{ ...describe(id, target.model, known), provider, description, ...(target.kind === 'chatgpt' && isPersistent(target.model) ? { persistentByKey: true as const } : {}), ...(notReady ? { available: false, notReady } : {}) }]
     }),
   )
   // Starting Claude Code to ask it takes seconds, which the other models need not wait for.
@@ -130,12 +133,35 @@ export async function listedModels(env: Env, db: D1Database, owner: string, behi
   const agent: ClaudeStatus & { slow?: true } = (await Promise.race([asking, new Promise<null>((resolve) => setTimeout(() => resolve(null), 700))])) ?? { enabled: false, slow: true }
   if (agent.slow) behind(asking)
   const problem = claudeProblem(agent)
-  const claude = (agent.models ?? []).map(({ id, name, description, efforts }): ModelInfo => ({
+  const claude = (agent.models ?? []).map(({ id, name, description, efforts, fast: behindName }): ModelInfo => ({
     id: claudeAgentModelId(id), name, description, provider: 'Claude Agent', images: true, multiplier: 1, efforts: efforts.filter(isEffortLevel), available: !problem, ...(problem ? { notReady: problem } : {}),
+    ...(behindName ? { fast: fastOffer(claudeAgentFast(behindName)!, { input: 0, cached: 0, output: 0 }) } : {}),
   }))
   // It needs a Claude account; a key of the API has no cloud.
   if (!problem && agent.state === 'ready' && !agent.apiKey) claude.push({ id: claudeAgentModelId(CLAUDE_CLOUD), name: CLOUD_NAME, description: 'Starts a session at Claude, on a GitHub branch. You read its answers there', provider: 'Claude Agent', images: false, multiplier: 1, efforts: [], available: true })
-  return { items: [...own, ...others, ...mine.flat(), ...claude], chatgpt: list, claude: { reading: agent.slow === true, commands: agent.commands ?? [], ...(problem && !agent.slow ? { problem } : {}) } }
+  const items = [...own, ...others, ...mine.flat(), ...claude]
+  await addSpeeds(db, owner, items)
+  return { items, chatgpt: list, claude: { reading: agent.slow === true, commands: agent.commands ?? [], ...(problem && !agent.slow ? { problem } : {}) } }
+}
+
+/** How fast this person's own replies came from the models that have Fast, without it and with it. */
+async function addSpeeds(db: D1Database, owner: string, items: ModelInfo[]): Promise<void> {
+  const quick = new Map(items.flatMap((item) => (item.fast ? [[item.id, item.fast] as const] : [])))
+  if (!quick.size) return
+  // A reply that changed its speed on the way says nothing about either.
+  const rows = await db
+    .prepare(
+      `SELECT model, served > 0 AS fast, AVG(average) AS speed FROM (
+         SELECT model, json_extract(speed, '$.average') AS average, COALESCE(json_extract(speed, '$.fast.served'), 0) AS served, json_extract(speed, '$.requests') AS requests
+         FROM message_usage WHERE owner_sub = ? AND speed != '' AND model IN (SELECT value FROM json_each(?)))
+       WHERE average IS NOT NULL AND (served = 0 OR served = requests) GROUP BY model, served > 0`,
+    )
+    .bind(owner, JSON.stringify([...quick.keys()]))
+    .all<{ model: string; fast: number; speed: number }>()
+  for (const { model, fast, speed } of rows.results) {
+    const offer = quick.get(model)!
+    offer.measured = { ...offer.measured, [fast ? 'fast' : 'usual']: Math.round(speed) }
+  }
 }
 
 /**
@@ -213,6 +239,7 @@ export function describeModels(models: ModelInfo[], query: string): string {
       ...(model.price ? [`$${model.price.input}/$${model.price.output} per M${model.price.dearerAbove ? `, more for prompts above ${Math.round(model.price.dearerAbove / 1000)}k` : ''}`] : []),
       ...(model.free ? ['free'] : []),
       ...(model.isNew ? ['new'] : []),
+      ...(model.fast ? ['has Fast, which only the person turns on'] : []),
       ...(model.multiplier !== 1 ? [`price ×${model.multiplier}`] : []),
     ]
     return `- ${model.id} — ${facts.join(' · ')}`

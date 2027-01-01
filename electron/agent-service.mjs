@@ -2470,7 +2470,7 @@ async function previewFile(root, input, host) {
   return `Showing ${display(root, target)} in the right sidebar preview.`
 }
 
-const NOTICE_KINDS = ['done', 'error', 'approval', 'question']
+const NOTICE_KINDS = ['done', 'error', 'approval', 'question', 'time']
 
 async function notifyUser(root, input, host) {
   if (!host.notify) throw new ToolError('Notifications are only available in the desktop app.')

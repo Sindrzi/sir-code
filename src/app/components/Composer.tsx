@@ -1,7 +1,7 @@
-import { ArrowUp, ArrowUpRight, AtSign, AudioLines, BookOpenText, Bookmark, Brain, ChartNoAxesColumn, CircleGauge, Copy, Download, Eraser, FilePlus2, FileText, FolderOpen, Hand, Layers, ListChecks, MessageSquareQuote, Mic, Minimize2, Pencil, Play, Plus, RotateCcw, ScanSearch, Scissors, ShieldAlert, SlidersHorizontal, Sparkles, Square, SquareSlash, SquareTerminal, Sun, Target, Undo2 } from 'lucide-react'
+import { ArrowUp, ArrowUpRight, AtSign, AudioLines, BookOpenText, Bookmark, Brain, ChartNoAxesColumn, CircleGauge, Copy, Download, Eraser, FilePlus2, FileText, FolderOpen, Hand, Infinity as Endless, Layers, ListChecks, MessageSquareQuote, Mic, Minimize2, Pencil, Play, Plus, RotateCcw, ScanSearch, Scissors, ShieldAlert, SlidersHorizontal, Sparkles, Square, SquareSlash, SquareTerminal, Sun, Target, Undo2, Zap } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react'
 
-import { DEFAULT_EFFORT, effortLabel, effortNamed, MAX_MESSAGE_CHARS, MODELS, nextApprovalMode, parseClaudeAgentModelId, type ApprovalMode } from '../../shared/config'
+import { DEFAULT_EFFORT, effortLabel, effortNamed, MAX_MESSAGE_CHARS, MODELS, nextApprovalMode, parseClaudeAgentModelId, type ApprovalMode, type ModelMode } from '../../shared/config'
 import { compactMentions, shownOffset } from '../../shared/mentions'
 import { commandMatches, modeCommand, parseSlashCommand, SLASH_COMMANDS } from '../../shared/commands'
 import { goalCommand } from '../../shared/goal'
@@ -64,6 +64,9 @@ export function Composer({
   onModelChange,
   effort,
   onEffortChange,
+  modelMode,
+  costLimit,
+  onModelModeChange,
   approvals,
   onApprovalsChange,
   onCommand,
@@ -106,6 +109,10 @@ export function Composer({
   onModelChange: (id: string) => void
   effort: string
   onEffortChange: (id: string) => void
+  /** Fast or persistent, and the most a persistent reply may cost. */
+  modelMode: ModelMode | ''
+  costLimit: number
+  onModelModeChange: (mode: ModelMode | '', costLimit?: number) => void
   /** Whether dangerous tools wait for the person's OK. */
   approvals: ApprovalMode
   /** False when the change was not allowed. */
@@ -164,6 +171,8 @@ export function Composer({
     ask: Hand,
     model: Sparkles,
     effort: Brain,
+    fast: Zap,
+    persistent: Endless,
   } as const
   const ref = useRef<HTMLTextAreaElement>(null)
   const commandList = useRef<HTMLUListElement>(null)
@@ -173,6 +182,7 @@ export function Composer({
   const [menuClosed, setMenuClosed] = useState(false)
   const [modelOpen, setModelOpen] = useState(false)
   const [effortOpen, setEffortOpen] = useState(false)
+  const [askingPersistent, setAskingPersistent] = useState(false)
   const [contextOpen, setContextOpen] = useState(false)
   const wide = useWide()
   const phone = usePhone()
@@ -420,6 +430,28 @@ export function Composer({
       onEffortChange(level)
       onChange('')
       setError(null)
+      return true
+    }
+    if (command.name === 'fast' || command.name === 'persistent') {
+      const word = arg.toLowerCase()
+      const name = modelInfo?.name ?? model
+      if (word && word !== 'on' && word !== 'off') setError(`Usage: /${command.name} [on|off]`)
+      else if (word === 'off') {
+        if (modelMode === command.name) onModelModeChange('')
+        onChange('')
+        setError(null)
+      } else if (command.name === 'fast' ? !modelInfo?.fast : !modelInfo?.persistent) {
+        setError(command.name === 'persistent' && modelInfo?.persistentByKey ? 'Persistent mode needs an OpenAI API key. Signing in with ChatGPT does not have it.' : `${name} has no ${command.name === 'fast' ? 'Fast' : 'persistent'} mode.`)
+      } else {
+        if (command.name === 'fast') onModelModeChange(!word && modelMode === 'fast' ? '' : 'fast')
+        // The same question as with the button.
+        else {
+          setEffortOpen(true)
+          setAskingPersistent(true)
+        }
+        onChange('')
+        setError(null)
+      }
       return true
     }
     if (command.name === 'goal') {
@@ -813,11 +845,11 @@ export function Composer({
                   Commands and skills…
                 </button>
                 <hr className="my-1" />
-                {Boolean(modelInfo?.efforts.length) && (
+                {Boolean(modelInfo?.efforts.length || modelInfo?.fast || modelInfo?.persistent) && (
                   <button type="button" onClick={() => openFromMenu(setEffortOpen)} className={menuRow}>
                     <Brain className="size-4 text-faint" />
-                    Thinking effort
-                    <span className="ml-auto text-faint">{effort === DEFAULT_EFFORT ? 'Default' : effortLabel(effort)}</span>
+                    {modelInfo?.efforts.length ? 'Thinking effort' : 'Speed'}
+                    <span className="ml-auto text-faint">{modelMode === 'persistent' ? 'Persistent' : modelMode === 'fast' ? 'Fast' : effort === DEFAULT_EFFORT ? 'Default' : effortLabel(effort)}</span>
                   </button>
                 )}
                 <button type="button" onClick={() => openFromMenu(setContextOpen)} className={menuRow}>
@@ -853,6 +885,11 @@ export function Composer({
             model={model}
             value={effort}
             onChange={onEffortChange}
+            mode={modelMode}
+            costLimit={costLimit}
+            onModeChange={onModelModeChange}
+            asking={askingPersistent}
+            onAsk={setAskingPersistent}
             disabled={disabled}
             open={effortOpen}
             onOpenChange={setEffortOpen}

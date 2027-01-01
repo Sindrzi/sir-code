@@ -219,6 +219,6 @@ test('a level that is not supported is left out, and the reply says so', async (
   server.state.efforts = ['low']
   const { text, pieces } = await ask({ effort: 'high' })
   expect(text).toBe('Hello')
-  expect(pieces[0]).toEqual({ kind: 'notice', text: expect.stringContaining('Luna refused the thinking level High') })
+  expect(pieces[0]).toEqual({ kind: 'notice', about: 'level', text: expect.stringContaining('Luna refused the thinking level High') })
   expect(server.sent.map(({ body }) => body.reasoning?.effort)).toEqual(['high', undefined])
 })

@@ -2,7 +2,7 @@
 // sent to the model: /compact, /cut and /clear change what the next reply can
 // see, /retry, /copy, /export and /continue act on the thread, /new, /stop and
 // /rename control the chat, /usage explains what was spent, /remember saves a fact, /theme changes appearance,
-// while /model and /effort change how the reply is produced and /mode what it
+// while /model, /effort, /fast and /persistent change how the reply is produced and /mode what it
 // may do.
 
 import type { ApprovalMode } from './config'
@@ -44,6 +44,8 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { name: 'ask', usage: '/ask [message]', description: 'Ask mode: writes, deletes and commands wait for your OK' },
   { name: 'model', usage: '/model [id]', description: 'Change the model, or open the picker' },
   { name: 'effort', usage: '/effort [level]', description: 'Set thinking effort, or open the picker' },
+  { name: 'fast', usage: '/fast [on|off]', description: 'Answer faster for more money, with models that can' },
+  { name: 'persistent', usage: '/persistent [off]', description: 'Work on one task for up to 24 hours, with models that can' },
 ]
 
 /** Whether a command goes by this name; with `start`, whether one of its names begins with it. */

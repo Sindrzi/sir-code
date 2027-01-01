@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 
 import type { ReplySpeed as Speed, TokenUsage } from '../../shared/types'
 import { useModels } from '../lib/api'
+import { costLabel } from '../lib/format'
 import { rateLabel, speedLabel, speedLines, timeLabel, wholeLabels } from '../lib/replySpeed'
 import { TimeChart } from './Chart'
 import { Popover } from './ui'
@@ -140,6 +141,8 @@ export function SpeedDetails({ speed, usage, model }: Props) {
         ? [['Tokens', 'not known'] as [string, string]]
         : []),
     ['Requests', count(requests)],
+    ...(speed.fast ? [['Answered in Fast', `${speed.fast.served} of ${speed.fast.asked}`] as [string, string]] : []),
+    ...(speed.fast?.extra ? [['Fast cost more by', costLabel(speed.fast.extra)] as [string, string]] : []),
   ]
   const notes = [
     average === null && !speed.overcounted && 'There is no speed: the reply did not come piece by piece, was too short, or its tokens were not reported.',
@@ -149,6 +152,7 @@ export function SpeedDetails({ speed, usage, model }: Props) {
     hidden > 0 && `The model counted ${count(hidden)} thinking tokens that it did not send. They are left out${average === null ? '' : ', so the speed is about right, not exact'}.`,
     average !== null && measured < requests && `The speed is of ${measured} of ${requests} requests. The others did not come piece by piece, were too short, or their tokens were not reported.`,
     Boolean(usage) && unreported > 0 && `The tokens are those of ${requests - unreported} of ${requests} requests. The API did not say what the ${unreported === 1 ? 'other' : 'others'} used.`,
+    speed.fast !== undefined && speed.fast.served < speed.fast.asked && 'The other requests were answered at the usual speed, for the usual price.',
     speed.toolsMs > 0 && 'Tools include the time they waited for your answer.',
   ].filter((note) => note !== false)
 

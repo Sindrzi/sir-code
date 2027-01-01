@@ -1170,7 +1170,7 @@ async function collectRound(ctx: RunContext, model: ModelTarget, messages: ChatM
       }
       // Its model did not take the level, so the rest of this run does not ask for it again.
       else if (piece.kind === 'notice') {
-        ctx.row.effort = ''
+        if (piece.about === 'level') ctx.row.effort = ''
         await addMessage(ctx.db, ctx.owner, ctx.row.id, 'assistant', '', { note: piece.text })
       }
     }
