@@ -1,4 +1,4 @@
-// What the person's own phone may ask of the app in the cloud. It starts from
+// What the person's own phone may ask of an app without a computer. It starts from
 // what a phone may ask of a computer (electron/remote/routes.mjs). There the
 // computer decides over keys, settings and permissions; here there is no
 // computer, so the person does all that on the phone. What needs a computer is
@@ -12,6 +12,7 @@ const YES = [
   'GET /providers', 'POST /providers', 'POST /providers/catalog', 'POST /providers/:id/test', 'DELETE /providers/:id',
   'POST /providers/opencode/start', 'POST /providers/opencode/poll', 'DELETE /providers/opencode',
   'GET /providers/keys', 'DELETE /providers/keys',
+  'GET /search-apis', 'PUT /search-apis', 'POST /search-apis/:id/test',
   'POST /phone-jobs/:id/take', 'POST /phone-jobs/:id/alive', 'PUT /phone-jobs/:id/file', 'POST /phone-jobs/:id/done',
 ]
 /** Programs, folders and waits of a computer. */

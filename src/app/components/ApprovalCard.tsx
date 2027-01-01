@@ -5,7 +5,7 @@ import { isOwnTool, ownNames } from '../../shared/ownTools'
 import { shownLine } from '../../shared/shownText'
 import type { ApprovalRequest } from '../../shared/types'
 import { byComputer, isPhone, ON_COMPUTER } from '../lib/platform'
-import { inCloud } from '../lib/transport'
+import { noComputer } from '../lib/transport'
 import { AlwaysAllow } from './AlwaysAllow'
 import { CallInput } from './CallInput'
 import { CallText, CallValue, type CallPart } from './CallText'
@@ -164,7 +164,7 @@ export function ApprovalCard({
                 ? 'This sends the text above to an MCP server you connected, which acts on it.'
                 : approval.tool === 'http_request' || approval.tool === 'download_file'
                 ? 'This sends a request to a website.'
-                : inCloud() ? 'This changes something.' : 'This changes something on your computer.'}
+                : noComputer() ? 'This changes something.' : 'This changes something on your computer.'}
           </p>
         </div>
       </div>

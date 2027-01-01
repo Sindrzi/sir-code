@@ -5,6 +5,7 @@
 import type { Query, QueryClient } from '@tanstack/react-query'
 
 import { platform } from '../lib/platform'
+import { toBase64url } from './bytes'
 
 /** Binary values are base64url. */
 export type Saved = {
@@ -24,11 +25,11 @@ export type Saved = {
 const COMPUTER = 'computer'
 
 /** Where Sir Code works for this phone. */
-export type Place = 'cloud' | 'computer'
+export type Place = 'phone' | 'cloud' | 'computer'
 export const PLACE = 'sircode.place'
 export const readPlace = (): Place | null => {
   const kept = localStorage.getItem(PLACE)
-  return kept === 'cloud' || kept === 'computer' ? kept : null
+  return kept === 'phone' || kept === 'cloud' || kept === 'computer' ? kept : null
 }
 export const writePlace = (place: Place): void => localStorage.setItem(PLACE, place)
 
@@ -57,6 +58,19 @@ export async function readCloud(): Promise<CloudSaved | null> {
 }
 export const writeCloud = (saved: CloudSaved): Promise<void> => platform().keys.set(ACCOUNT, JSON.stringify(saved))
 export const forgetCloud = (): Promise<void> => platform().keys.remove(ACCOUNT)
+
+/** What seals the keys of an agent in this phone. Made with the first one; without it the chats still open, and the keys have to be given again. */
+const GUEST = 'guest'
+export const isGuest = async (): Promise<boolean> => Boolean(await platform().keys.get(GUEST).catch(() => null))
+export async function guestSecret(): Promise<string> {
+  // A key store that does not answer now is no reason for another one.
+  const kept = await platform().keys.get(GUEST)
+  if (kept) return kept
+  const made = toBase64url(crypto.getRandomValues(new Uint8Array(32)))
+  await platform().keys.set(GUEST, made)
+  return made
+}
+export const forgetGuest = (): Promise<void> => platform().keys.remove(GUEST)
 
 export type Copy = { data: unknown; at: number }
 /** A place for the copies: IndexedDB in the app, a Map in tests. */
@@ -133,8 +147,12 @@ export function keepCopies(client: QueryClient, shelf: Shelf, wait = 500): () =>
 const DATABASES = { computer: 'sircode-phone', cloud: 'sircode-phone-cloud' }
 const TABLE = 'copies'
 
+/** Chats that are on this phone anyway need no copy. */
+const NO_SHELF: Shelf = { all: async () => [], put: async () => {}, remove: async () => {}, clear: async () => {} }
+
 /** The browser's own database. Without one there are simply no copies. */
 export function databaseShelf(place: Place): Shelf {
+  if (place === 'phone') return NO_SHELF
   let opening: Promise<IDBDatabase> | null = null
   const open = () =>
     (opening ??= new Promise((resolve, reject) => {

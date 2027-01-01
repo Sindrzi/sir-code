@@ -8,10 +8,10 @@ export type TransportRequest = { method?: string; headers?: Record<string, strin
  * and stopping is the request's signal.
  */
 export type Transport = {
-  /** `cloud`: the agent works at the Sir Code service, and no computer has a say. */
-  kind: 'local' | 'relay' | 'direct' | 'cloud'
+  /** Without a computer: `cloud` is the agent at the Sir Code service, `phone` the one in this phone itself. */
+  kind: 'local' | 'relay' | 'direct' | 'cloud' | 'phone'
   send(path: string, request?: TransportRequest): Promise<Response>
-  /** A file of the agent in the cloud, by the address the service gave it. Only there. */
+  /** A file of an agent without a computer, by the address it gave it. Only there. */
   file?(path: string): Promise<Response>
   /**
    * After a lost connection: true once requests can leave again, false when that

@@ -17,7 +17,7 @@ import { desktop, type AppNotice } from '../lib/desktop'
 import { DAY_GROUPS, dayGroup } from '../lib/format'
 import { draftOf, useChats, useDraftAt, useNewChat, useNewChatReplaces } from '../lib/newChats'
 import { isPhone } from '../lib/platform'
-import { inCloud } from '../lib/transport'
+import { noComputer } from '../lib/transport'
 import { isLoose } from '../lib/projects'
 import { ConnectionBar } from '../remote/ConnectionBar'
 import { usePhone } from '../lib/phoneLayout'
@@ -644,7 +644,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
           <Search className="size-4 shrink-0" />
           Search
         </button>
-        {!inCloud() && <NavLink
+        {!noComputer() && <NavLink
           to="/artifacts"
           onClick={() => onClose?.()}
           className={({ isActive }) =>
@@ -657,7 +657,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
           <Boxes className="size-4 shrink-0" />
           Artifacts
         </NavLink>}
-        {!inCloud() && <NavLink
+        {!noComputer() && <NavLink
           to="/scheduled"
           onClick={() => onClose?.()}
           className={({ isActive }) =>

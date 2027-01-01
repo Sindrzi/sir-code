@@ -7,7 +7,7 @@ import { useSyncExternalStore } from 'react'
 import { platform } from '../lib/platform'
 import { setTransport } from '../lib/transport'
 import type { RemoteConnection } from './connection'
-import { PLACE, databaseShelf, forgetCloud, forgetComputer, keepCopies, loadCopies, writeComputer, type Place, type Saved, type Shelf } from './store'
+import { PLACE, databaseShelf, forgetCloud, forgetComputer, forgetGuest, keepCopies, loadCopies, writeComputer, type Place, type Saved, type Shelf } from './store'
 
 let connection: RemoteConnection | null = null
 let release = () => {}
@@ -19,8 +19,8 @@ const tell = () => {
   for (const listener of [...listeners]) listener()
 }
 
-/** Sends every request of the screens through `next` from now on. `saved` is the computer's entry, null for the cloud. */
-export function attach(client: QueryClient, next: RemoteConnection, saved: Saved | null, shelf: Shelf = databaseShelf(saved ? 'computer' : 'cloud')): void {
+/** Sends every request of the screens through `next` from now on. `saved` is the computer's entry, null without one. */
+export function attach(client: QueryClient, next: RemoteConnection, saved: Saved | null, shelf: Shelf = databaseShelf(saved ? 'computer' : next.transport.kind === 'phone' ? 'phone' : 'cloud')): void {
   release()
   connection?.close()
   connection = next
@@ -63,13 +63,18 @@ export async function openCopies(client: QueryClient, place: Place): Promise<voi
   await loadCopies(client, databaseShelf(place))
 }
 
-/** Takes the computer, or the account, and everything read from it off this phone. Only the theme and the other place stay. False when something is left. */
+/** Takes the computer, the account, or the guest's own chats and keys, and everything read from there off this phone. Only the theme and the other place stay. False when something is left. */
 export async function forgetEverything(place: Place): Promise<boolean> {
   release()
+  if (place === 'phone') {
+    // While its chats are there, the secret of their keys stays too.
+    const emptied = connection?.transport.kind === 'phone' && (await connection.forget!().then(() => true, () => false))
+    if (!emptied) return false
+  }
   connection?.close()
   await stopKeeping()
   await writing
-  const done = await Promise.allSettled([place === 'computer' ? forgetComputer() : forgetCloud(), databaseShelf(place).clear()])
+  const done = await Promise.allSettled([place === 'computer' ? forgetComputer() : place === 'cloud' ? forgetCloud() : forgetGuest(), databaseShelf(place).clear()])
   for (const name of Object.keys(localStorage)) if (name !== 'sircode.theme' && name !== PLACE) localStorage.removeItem(name)
   sessionStorage.clear()
   return done.every(({ status }) => status === 'fulfilled')
@@ -85,7 +90,7 @@ const subscribe = (listener: () => void) => {
 
 /** Null on the computer itself. */
 export function useRemote(): RemoteConnection | null {
-  const read = () => connection && `${connection.state} ${connection.neverAuto} ${connection.computer}`
+  const read = () => connection && `${connection.state} ${connection.neverAuto} ${connection.computer} ${connection.problem ?? ''}`
   useSyncExternalStore(subscribe, read, read)
   return connection
 }

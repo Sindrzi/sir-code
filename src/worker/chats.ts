@@ -7,7 +7,6 @@
 import {
   CLAUDE_AGENT_MIX,
   CLAUDE_AGENT_ONLY_CHATS,
-  DAILY_MESSAGE_LIMIT,
   DEFAULT_EFFORT,
   EFFORT_LEVELS,
   MAX_MESSAGE_CHARS,
@@ -23,7 +22,7 @@ import {
 import type { ChatKind, ChatLaunch } from '../shared/types'
 import { capabilitiesOf, chatgptWithModels, missingChatgptModel, resolveModel } from './ai'
 import { deleteConversation, duplicateConversation } from './conversationOps'
-import { id, mapConversation, now, repliesToday, titleFrom } from './db'
+import { dailyReplies, id, mapConversation, now, repliesToday, titleFrom } from './db'
 import type { Env } from './env'
 import { pauseGoal } from './goals'
 import { replies } from './replyRegistry'
@@ -129,7 +128,7 @@ async function createChats(ctx: ChatToolContext, input: unknown): Promise<ToolOu
   // includes it. Refuse the whole batch rather than starting some chats and
   // failing the rest.
   const used = await repliesToday(ctx.db, ctx.owner)
-  const remaining = Math.max(0, DAILY_MESSAGE_LIMIT - used)
+  const remaining = Math.max(0, (dailyReplies(ctx.env) ?? Infinity) - used)
   if (launches.length > remaining) {
     return {
       error: `Only ${remaining} more ${remaining === 1 ? 'reply is' : 'replies are'} available today after this one, so no chats were started. Ask again when the limit resets.`,
@@ -251,9 +250,9 @@ async function startChat(ctx: ChatToolContext, input: unknown): Promise<ToolOutc
   // Without one asked for, that chat goes on with its own level, not with this chat's.
   const picked = await pickEffort(ctx, model, value.effort, row.effort)
   if ('error' in picked) return { error: picked.error }
-  const used = await repliesToday(ctx.db, ctx.owner)
-  if (used >= DAILY_MESSAGE_LIMIT) {
-    return { error: `Today's limit of ${DAILY_MESSAGE_LIMIT} replies is reached. Try again when it resets.` }
+  const limit = dailyReplies(ctx.env)
+  if (limit !== null && (await repliesToday(ctx.db, ctx.owner)) >= limit) {
+    return { error: `Today's limit of ${limit} replies is reached. Try again when it resets.` }
   }
   await ctx.db
     .prepare(`UPDATE conversations SET model = ?, effort = ?, updated_at = ? WHERE owner_sub = ? AND id = ?`)

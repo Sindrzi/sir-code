@@ -5,6 +5,6 @@
     "allowJs": true,
     "checkJs": false
   },
-  "include": ["../src/worker/cloud"],
+  "include": ["../src/worker/cloud", "../src/worker/phone", "../mobile/src/engine.ts"],
   "exclude": []
 }

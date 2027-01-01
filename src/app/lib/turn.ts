@@ -17,7 +17,7 @@ import { newChatFailed, newChatNamed, newChatSent, type Choices } from './newCha
 import { isPhone } from './platform'
 import { promptQueueKey, type PromptQueuePage } from './promptQueue'
 import { streamChat, streamLive, type ChatRequest } from './stream'
-import { inCloud, reconnected } from './transport'
+import { noComputer, reconnected } from './transport'
 
 export type Turn = {
   /** Stable id of this turn, used to update and dismiss it. */
@@ -813,8 +813,8 @@ export function watchReplies(client: QueryClient): () => void {
     } catch {
       /* the server is restarting; look again */
     }
-    // Each look costs the service a request, so in the cloud it is often only while there is work.
-    const calm = inCloud() && !running.length && ![...turns.values()].some((turn) => turn.status !== 'error')
+    // Each look costs the service a request, or the phone some power, so it is often only while there is work.
+    const calm = noComputer() && !running.length && ![...turns.values()].some((turn) => turn.status !== 'error')
     if (!stopped) timer = setTimeout(() => void look(), typeof document !== 'undefined' && document.hidden && isPhone() ? WATCH_HIDDEN : calm ? WATCH_CALM : WATCH_EVERY)
   }
   lookSoon = () => {

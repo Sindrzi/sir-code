@@ -5,6 +5,7 @@ def androidxCoordinatorLayoutVersion = rootProject.ext.androidxCoordinatorLayout
 def coreSplashScreenVersion = rootProject.ext.coreSplashScreenVersion
 def junitVersion = rootProject.ext.junitVersion
 def androidxBiometricVersion = rootProject.ext.androidxBiometricVersion
+def okhttpVersion = rootProject.ext.okhttpVersion
 
 android {
     namespace = "app.sircode.mobile"
@@ -36,6 +37,7 @@ dependencies {
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation project(':capacitor-android')
     implementation "androidx.biometric:biometric:$androidxBiometricVersion"
+    implementation "com.squareup.okhttp3:okhttp:$okhttpVersion"
     testImplementation "junit:junit:$junitVersion"
 }
 

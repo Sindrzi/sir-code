@@ -5,7 +5,7 @@ import { useMe } from '../lib/api'
 import { cx } from '../lib/cx'
 import { byComputer } from '../lib/platform'
 import { useProfile, useSaveProfile } from '../lib/profile'
-import { inCloud } from '../lib/transport'
+import { inPhone, noComputer } from '../lib/transport'
 import { Switch } from './McpView'
 import { Choices } from './ProfileAnswer'
 import { ProfileCard } from './ProfileCard'
@@ -70,7 +70,7 @@ function OwnProfile() {
   return (
     <>
       <section>
-        <SettingsIntro title="Profile" description="Your picture and names. Click one to change it." action={<Badge>{inCloud() ? 'In the cloud' : 'On this computer'}</Badge>} />
+        <SettingsIntro title="Profile" description="Your picture and names. Click one to change it." action={<Badge>{inPhone() ? 'On this phone' : noComputer() ? 'In the cloud' : 'On this computer'}</Badge>} />
         <div className="mt-3 rounded-card border border-line/70 bg-surface px-4 py-7 shadow-card">
           <ProfileCard profile={profile} onSave={save} />
         </div>

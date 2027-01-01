@@ -50,7 +50,7 @@ export function createPhoneAccount({ service = SERVICE, request = (url: string, 
     if (!response.ok || !said) throw Object.assign(new Error(said?.message ?? 'Sir Code’s service did not answer as expected. Try again in a moment.'), { status: response.status })
     return said
   }
-  const status = (): SyncStatus => ({ service: Boolean(service), device: phoneName(navigator.userAgent), start: saved ? 'account' : null, account: saved?.account ?? null, place: null, paused: false, state: 'off', message: '', last: 0, problems: [], waiting: 0, changes: 0 })
+  const status = (): SyncStatus => ({ service: Boolean(service), device: phoneName(navigator.userAgent), start: saved ? 'account' : 'guest', account: saved?.account ?? null, place: null, paused: false, state: 'off', message: '', last: 0, problems: [], waiting: 0, changes: 0 })
   const tell = () => {
     for (const listener of [...listeners]) listener(status())
   }

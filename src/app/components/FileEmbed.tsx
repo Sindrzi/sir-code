@@ -9,7 +9,7 @@ import { findCloudFile, isCloudFile, useShownUrl } from '../lib/cloudFiles'
 import { desktop, type EmbeddedFile } from '../lib/desktop'
 import { answerRun, commandOf, plainOutput, startRun, stopRun, useRun } from '../lib/fileRuns'
 import { isPhone } from '../lib/platform'
-import { inCloud } from '../lib/transport'
+import { noComputer } from '../lib/transport'
 import { FileBase, FileChat, useOpenPath } from './FileLink'
 import { PageFrame, SaveLink } from './Shown'
 import { useToast } from './ui'
@@ -33,7 +33,7 @@ export function FileEmbed({ file, written }: { file: string; written: string }) 
   const shows = useContext(Embeds)
   const base = useContext(FileBase)
   const chat = useContext(FileChat)
-  const cloud = inCloud()
+  const cloud = noComputer()
   const [found, setFound] = useState<{ file: string; embed: EmbeddedFile | null } | null>(null)
   useEffect(() => {
     if (!shows) return
@@ -60,7 +60,7 @@ export function useToolMedia(files: MediaFile[]): EmbeddedFile[] {
   const key = files.map(({ file }) => file).join('\n')
   const [found, setFound] = useState<{ key: string; embeds: EmbeddedFile[] }>({ key: '', embeds: [] })
   useEffect(() => {
-    const embed = inCloud() ? (file: string) => findCloudFile(chat, file) : desktop()?.files?.embed
+    const embed = noComputer() ? (file: string) => findCloudFile(chat, file) : desktop()?.files?.embed
     if (!key || !embed) return
     let live = true
     void Promise.all(key.split('\n').map((file) => embed(file, base, chat, true).catch(() => null))).then((all) => {
@@ -149,7 +149,7 @@ function Framed({ embed, extra, small = false, children }: { embed: Shown; extra
 /** The menu of a file belongs to the computer; in the cloud there is the one thing to do with it. */
 function More({ embed, onMenu }: { embed: Shown; onMenu: (event: MouseEvent) => void }) {
   const name = nameOf(embed.path)
-  if (inCloud())
+  if (noComputer())
     return embed.source ? (
       <SaveLink href={embed.source} name={name} label={`Save ${name}`} className={iconButton}>
         <Download />

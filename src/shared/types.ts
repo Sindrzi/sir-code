@@ -504,7 +504,8 @@ export interface Me {
     ai: boolean
     database: boolean
   }
-  usage: { used: number; limit: number; resetsAt: number }
+  /** Without a limit, `limit` is null. */
+  usage: { used: number; limit: number | null; resetsAt: number }
 }
 
 /** An AI API a person connected: Claude, or chat, images or sound through an OpenAI-compatible endpoint. */

@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { KeyRound, TriangleAlert } from 'lucide-react'
 import { useState } from 'react'
 
-import { KEYS_IN_CLOUD, STORE_NAME, leftText, type KeysPlace } from '../../shared/keyStore'
+import { KEYS_IN_CLOUD, KEYS_IN_PHONE, STORE_NAME, leftText, type KeysPlace } from '../../shared/keyStore'
 import { api } from '../lib/api'
 import { desktop } from '../lib/desktop'
 import { Button, ConfirmDialog, useToast } from './ui'
@@ -25,6 +25,7 @@ export function keysPlaceText({ gone = 0, leaving = 0, ...place }: KeysPlace, in
 function whereKeysAre({ kind, reason, left, kept }: KeysPlace, open: boolean, inApp: boolean): { text: string; problem?: string } {
   const store = STORE_NAME[kind]
   if (kind === 'cloud') return { text: KEYS_IN_CLOUD }
+  if (kind === 'phone') return { text: KEYS_IN_PHONE }
   const others =
     kind === 'macos'
       ? 'macOS asks you before another program reads one.'
@@ -102,7 +103,7 @@ export function KeysPlaceLine({ onChange }: { onChange: () => void }) {
         onClose={() => setRemoving(false)}
         onConfirm={() => void removeAll()}
         title="Remove all keys?"
-        description={`Every API key and sign-in under AI providers${inApp ? ' and Search' : ''} is deleted, together with its connection. Chats stay. To use one again, connect it again.`}
+        description={`Every API key and sign-in under AI providers${inApp || place.kind === 'phone' || place.kind === 'cloud' ? ' and Search' : ''} is deleted, together with its connection. Chats stay. To use one again, connect it again.`}
         confirmLabel="Remove all"
       />
     </div>

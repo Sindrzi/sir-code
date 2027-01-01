@@ -1,4 +1,4 @@
-// The cloud's own service for files and tools, in place of the computer's
+// An account's own service for files and tools, in place of the computer's
 // (env.SERVICE). A chat works in the files of its project, or in its own; a
 // target is the root and the path in it, with a character between that no path has.
 
@@ -6,7 +6,7 @@ import { fuzzyScore, holdsPrivateKey, isSecret, safeName, SKIPPED } from '../../
 import { isChatId, isChatPlace } from '../../shared/chatPlace'
 import { IGNORED, fileTools, MAX_WHOLE_READ, size, textFacts } from '../../shared/tools/fileTools.mjs'
 import { mimeFor } from '../../shared/tools/mime.mjs'
-import { readPage, SEARCH_PROVIDERS, searchEvidence, searchWith } from '../../shared/tools/pages.mjs'
+import type { createSearchApis } from '../../shared/tools/searchApis.mjs'
 import { cleanPath } from '../../shared/tools/paths.mjs'
 import { ToolError } from '../../shared/tools/toolError.mjs'
 import { bodyOf, webTools, webUrl } from '../../shared/tools/webTools.mjs'
@@ -18,15 +18,14 @@ import { artifactTools } from './artifacts'
 import { FileLimit, MAX_FILE, type Files } from './files'
 import type { Outbound } from './outbound'
 
-const NOT_YET = 'Not available in the cloud yet.'
+const NOT_YET = 'Not available without a computer.'
 const MAX_TEXT = 300_000
 const MAX_IMAGE = 10 * 1024 * 1024
 const MAX_ANSWER = 400_000
 const MAX_SAVED = 20_000_000
 const MODEL_IMAGES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
 
-export const SEARCHES_A_DAY = 30
-export type Search = { provider: string; key: string; take(): boolean }
+type SearchApis = ReturnType<typeof createSearchApis>
 
 export const projectRoot = (project: string) => `project/${project}`
 export const chatRoot = (chat: string) => `chat/${chat.toLowerCase()}`
@@ -42,7 +41,7 @@ const textOf = (bytes: Uint8Array) => new TextDecoder('utf-8', { ignoreBOM: true
 type Options = {
   files: Files
   outbound: Outbound
-  search: Search | null
+  search: Pick<SearchApis, 'search' | 'list' | 'save' | 'test'>
   /** The project a chat is in. */
   projectOf(chat: string): Promise<string | null>
   /** Where the phone asks for a file. */
@@ -52,7 +51,7 @@ type Input = Record<string, any>
 
 export function cloudService({ files, outbound, search, projectOf, fileUrl }: Options): NonNullable<Env['SERVICE']> {
   const rootOf = async (chat: unknown) => {
-    if (!isChatId(chat)) throw new ToolError('Only a chat has files in the cloud.')
+    if (!isChatId(chat)) throw new ToolError('Only a chat has files here.')
     const project = await projectOf(chat)
     return project ? projectRoot(project) : chatRoot(chat)
   }
@@ -64,7 +63,7 @@ export function cloudService({ files, outbound, search, projectOf, fileUrl }: Op
   const inside = (root: string, given: unknown, { folder = false } = {}) => {
     const raw = typeof given === 'string' ? given.trim() : ''
     if (!raw && folder && typeof given === 'string') return `${root}\0`
-    if (/^~(?:[\\/]|$)/.test(raw)) throw new ToolError('There is no home folder in the cloud. Use a path in the files of this chat.')
+    if (/^~(?:[\\/]|$)/.test(raw)) throw new ToolError('There is no home folder here. Use a path in the files of this chat.')
     const path = cleanPath(given)
     if (!isChatPlace(path)) return `${root}\0${path}`
     const [, chat, ...rest] = path.split('/')
@@ -146,7 +145,7 @@ export function cloudService({ files, outbound, search, projectOf, fileUrl }: Op
       ...fileTools({
         inside, display, look, bytesOf, walk, cut,
         nameIn: (_root: string, entry: Entry) => entry.rel,
-        where: (root: string) => `Workspace folder: the files of this ${root.startsWith('project/') ? 'project' : 'chat'} in the cloud`,
+        where: (root: string) => `Workspace folder: the files of this ${root.startsWith('project/') ? 'project' : 'chat'}`,
         write: (target: string, text: string) => write(target, new TextEncoder().encode(text)),
         hide: (text: string) => text,
       }),
@@ -260,14 +259,11 @@ export function cloudService({ files, outbound, search, projectOf, fileUrl }: Op
   async function webSearch(_root: string, input: Input) {
     const query = typeof input.query === 'string' ? input.query.trim() : ''
     if (!query) throw new ToolError('A search query is required.')
-    if (!search) throw new ToolError('Web search is not set up in the cloud. Open a page you know with fetch_url.')
-    if (!search.take()) throw new ToolError(`Today's ${SEARCHES_A_DAY} web searches of this account are used up; there are new ones after midnight UTC. Open a page you know with fetch_url.`)
     const site = typeof input.site === 'string' ? input.site.trim().replace(/^site:/i, '') : ''
     const whole = site ? `${query} site:${site}` : query
     const max = Math.min(10, Math.max(1, Number(input.max_results) || 6))
     try {
-      const results = await searchWith(search.provider, search.key, whole, { max, depth: input.depth === 'deep' ? 'deep' : 'auto', fetchImpl: outbound as typeof fetch })
-      return await searchEvidence(whole, { name: SEARCH_PROVIDERS[search.provider as keyof typeof SEARCH_PROVIDERS].name, results }, (url: string) => readPage(url, outbound))
+      return await search.search({ query: whole, max, depth: input.depth === 'deep' ? 'deep' : 'auto' })
     } catch (error) {
       // The provider's own words could quote the key.
       throw error instanceof ToolError ? error : new ToolError('The search did not work. Try again, or open a page you know with fetch_url.')
@@ -368,7 +364,7 @@ export function cloudService({ files, outbound, search, projectOf, fileUrl }: Op
 
   const upload = async (address: URL, body: BodyInit | undefined) => {
     const chat = address.searchParams.get('chat')
-    if (!isChatId(chat)) return { error: 'Only a chat has files in the cloud.' }
+    if (!isChatId(chat)) return { error: 'Only a chat has files here.' }
     const name = safeName(address.searchParams.get('name'))
     if (isSecret(name)) return { error: 'That file holds keys or passwords, so it is never shared.' }
     const bytes = new Uint8Array(await new Response(body).arrayBuffer())
@@ -399,6 +395,9 @@ export function cloudService({ files, outbound, search, projectOf, fileUrl }: Op
     return { output: `Saved ${display(root, target)} (${size(bytes.length)})` }
   }
 
+  /** What is wrong with an entry is for the person to read. */
+  const searchSettings = (work: () => Promise<object>) => work().catch((error: Error) => ({ error: error.message }))
+
   const chats = (action: string, input: Input) => {
     if (action === 'forget') {
       for (const chat of Array.isArray(input.chats) ? input.chats : []) if (isChatId(chat)) files.removeRoot(chatRoot(chat))
@@ -423,6 +422,9 @@ export function cloudService({ files, outbound, search, projectOf, fileUrl }: Op
         case '/job/save': return Response.json(await jobSave(address, request.body))
         case '/chats/forget': return Response.json(chats('forget', input))
         case '/chats/copy': return Response.json(chats('copy', input))
+        case '/search-apis': return Response.json(await searchSettings(search.list))
+        case '/search-apis/save': return Response.json(await searchSettings(() => search.save(input.entries)))
+        case '/search-apis/test': return Response.json(await searchSettings(() => search.test(input.id)))
         // There are no secrets here, so no call wants one.
         case '/secrets/wanted': return Response.json({ items: [] })
       }

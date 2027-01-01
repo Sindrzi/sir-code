@@ -1,9 +1,5 @@
-// One account of the cloud: a Durable Object with the whole app in it. The app
-// is the computer's own; only its database, files and tools come from here.
-//
-// ANY /v1/app/api/...                 the app, as far as door.ts lets a phone in
-// GET /v1/app/files/<root>/<path>     a file of a chat or project
-// GET /v1/app/find?chat=&path=        what a path in a chat is, or {error}
+// One account of the cloud: a Durable Object with the whole app in it, asked at
+// /v1/app/... (accountApp.ts).
 //
 // An object lives as long as something comes in. While a reply works, an alarm
 // every ten seconds is that something, and it also renews what one call may
@@ -14,25 +10,18 @@
 
 import { DurableObject } from 'cloudflare:workers'
 
-import { mimeFor } from '../../shared/tools/mime.mjs'
+import { SEARCH_PROVIDERS, searchWith } from '../../shared/tools/pages.mjs'
 import { ToolError } from '../../shared/tools/toolError.mjs'
 import { bootId } from '../backgroundTasks'
-import { CLOUD_TOOLS } from '../chatTools'
 import type { Env } from '../env'
-import app from '../index'
 import { replies } from '../replyRegistry'
 import { requireScopes, runInScope, type Scope } from '../scope'
 import { say, signedOut, tokenOf, type Account } from './account'
+import { createAccountApp, type AccountApp } from './accountApp'
 import { createChatSync } from './chatSync'
 import { dailyIn } from './daily'
 import type { Desk } from './desk'
-import { mayAsk } from './door'
-import { filesIn } from './files'
-import { keysIn } from './keys'
-import { createOutbound, refusal, setWayOut, type Outbound } from './outbound'
 import { send } from './realFetch'
-import { d1Over } from './sqlite'
-import { cloudService, SEARCHES_A_DAY } from './tools'
 
 export interface CloudEnv {
   BRAIN: DurableObjectNamespace<Brain>
@@ -65,13 +54,12 @@ export interface CloudEnv {
 
 /** Requests of the agent's tools, for an account and a day. */
 const REQUESTS_A_DAY = 500
+const SEARCHES_A_DAY = 30
 /** The free plan has 28 hours a day for the objects of everyone together. */
 const REPLIES_AT_ONCE = 3
 
 /** Out of the 50 requests between two beats. The rest is for the other objects. */
 const REQUESTS_A_BEAT = 40
-
-const ORIGIN = 'https://brain.internal'
 
 // Several accounts can share this process, so state kept outside every scope is a mistake here.
 requireScopes()
@@ -97,7 +85,7 @@ export class Brain extends DurableObject<CloudEnv> {
   protected get made() {
     return (this.parts ??= this.make())
   }
-  private parts?: ReturnType<Brain['make']>
+  private parts?: AccountApp
   protected get files() {
     return this.made.files
   }
@@ -108,55 +96,32 @@ export class Brain extends DurableObject<CloudEnv> {
   private make() {
     const { env } = this
     const { storage } = this.ctx
-    const ownHosts = (env.OWN_HOSTS ?? '').split(',').map((host) => host.trim().toLowerCase()).filter(Boolean)
-    const wayOut = ({ secure = false, take }: { secure?: boolean; take?: () => void }): Outbound =>
-      createOutbound({
-        send,
-        own: () => ownHosts,
-        secure,
-        before: async () => {
-          take?.()
-          await this.turn()
-        },
-      })
-    this.inScope(() => setWayOut(wayOut({ secure: true })))
-
-    const files = filesIn(storage)
     const daily = dailyIn(storage)
-    storage.sql.exec('CREATE TABLE IF NOT EXISTS cloud_pause (one INTEGER PRIMARY KEY CHECK (one = 1)) WITHOUT ROWID')
-    const paused = storage.sql.exec('DELETE FROM cloud_pause RETURNING one').toArray().length > 0
-    const keys = keysIn(storage, env.KEYS_SECRET ?? '', this.scope.id)
-    const service = cloudService({
-      files,
-      outbound: wayOut({
-        take: () => {
-          if (!daily.take('requests', REQUESTS_A_DAY)) throw new ToolError(`Today's ${REQUESTS_A_DAY} web requests of this account are used up. There are new ones after midnight UTC.`)
-        },
-      }),
-      search: env.SEARCH_KEY && ['brave', 'exa'].includes(env.SEARCH_PROVIDER ?? '') ? { provider: env.SEARCH_PROVIDER!, key: env.SEARCH_KEY, take: () => daily.take('searches', SEARCHES_A_DAY) } : null,
-      projectOf: async (chat) => (await DB.prepare('SELECT project_id FROM conversations WHERE id = ?').bind(chat).first<string>('project_id')) || null,
-      fileUrl: (root, path) => `/files/${[...root.split('/'), ...path.split('/')].map(encodeURIComponent).join('/')}`,
+    return createAccountApp({
+      storage,
+      secret: env.KEYS_SECRET ?? '',
+      id: this.scope.id,
+      send,
+      own: (env.OWN_HOSTS ?? '').split(',').map((host) => host.trim().toLowerCase()).filter(Boolean),
+      before: () => this.turn(),
+      take: () => {
+        if (!daily.take('requests', REQUESTS_A_DAY)) throw new ToolError(`Today's ${REQUESTS_A_DAY} web requests of this account are used up. There are new ones after midnight UTC.`)
+      },
+      search: async ({ query, max, depth }, fetchImpl) => {
+        const { SEARCH_PROVIDER: provider = '', SEARCH_KEY: key } = env
+        if (!key || !['brave', 'exa'].includes(provider)) throw new ToolError('Web search is not set up here. The person can add their own search API in Settings → Search. Open a page you know with fetch_url.')
+        if (!daily.take('searches', SEARCHES_A_DAY)) throw new ToolError(`Today's ${SEARCHES_A_DAY} web searches of this account are used up; there are new ones after midnight UTC. Open a page you know with fetch_url.`)
+        return { name: SEARCH_PROVIDERS[provider as 'brave' | 'exa'].name, results: await searchWith(provider, key, query, { max, depth, fetchImpl: fetchImpl as typeof fetch }) }
+      },
+      env: { draftEvery: this.times.draft },
+      ctx: this.ctx,
+      inScope: this.inScope,
     })
-    const DB = d1Over(storage)
-    /** What the app gets. The owner's own model key is never among it. */
-    const app: Env = {
-      ASSETS: { fetch: async () => new Response(null, { status: 404 }) } as unknown as Fetcher,
-      DB,
-      // New with each start and known only here, so that nothing but this object speaks to its app.
-      SIRCODE_LOCAL_KEY: crypto.randomUUID() + crypto.randomUUID(),
-      SERVICE: (path, request) => (path.startsWith('/keys/') ? keys(path.slice('/keys/'.length), request) : service(path, request)),
-      TOOLS: CLOUD_TOOLS,
-      CLOUD: { refuse: (address) => refusal(address, { own: ownHosts, secure: true }), paused: () => paused, draftEvery: this.times.draft },
-    }
-    return { files, service, app }
   }
 
   /** One request to the account's app, from this object itself. */
   protected ask(path: string, init: RequestInit = {}): Promise<Response> {
-    const headers = new Headers(init.headers)
-    headers.set('x-sircode-key', this.app.SIRCODE_LOCAL_KEY!)
-    headers.set('origin', ORIGIN)
-    return this.inScope(async () => app.fetch(new Request(`${ORIGIN}${path}`, { ...init, headers }), this.app, this.ctx as unknown as ExecutionContext))
+    return this.made.ask(path, init)
   }
 
   // ---------------------------------------------------------------- beats
@@ -198,7 +163,7 @@ export class Brain extends DurableObject<CloudEnv> {
   }
 
   private async letGo(): Promise<void> {
-    this.ctx.storage.sql.exec('INSERT OR IGNORE INTO cloud_pause (one) VALUES (1)')
+    this.made.pause()
     await this.ctx.storage.sync()
     this.ctx.abort('Paused until a phone is there again.')
   }
@@ -243,32 +208,16 @@ export class Brain extends DurableObject<CloudEnv> {
 
   override async fetch(request: Request): Promise<Response> {
     if (!(await this.knows(request))) return signedOut()
-    const { pathname, search, searchParams } = new URL(request.url)
-    const [what, ...rest] = pathname.slice('/v1/app/'.length).split('/')
+    const { pathname, search } = new URL(request.url)
+    const path = pathname.slice('/v1/app'.length)
     this.seen = Date.now()
     this.free()
     if (this.sync.due()) this.ctx.waitUntil(this.sync.run())
-    if (what === 'api') return this.toApp(request, `/${rest.join('/')}`, search)
-    if (request.method !== 'GET') return say(404, 'not_found', 'There is nothing here.')
-    if (what === 'files') return this.file(rest.map(decodeURIComponent))
-    if (what === 'find') return this.made.service('/attach', { json: { chat: searchParams.get('chat'), path: searchParams.get('path') } })
-    return say(404, 'not_found', 'There is nothing here.')
-  }
-
-  private async toApp(request: Request, path: string, search: string): Promise<Response> {
-    const { method } = request
-    if (!mayAsk(method, path)) return say(403, 'needs-computer', 'This needs a computer. It is not available in the cloud yet.')
-    if (method === 'POST' && path === '/chat' && this.inScope(() => replies.running().length) >= REPLIES_AT_ONCE) {
+    const { method, headers, body } = request
+    if (method === 'POST' && path === '/api/chat' && this.inScope(() => replies.running().length) >= REPLIES_AT_ONCE) {
       return say(429, 'limit', `${REPLIES_AT_ONCE} replies are running. Wait until one of them has ended.`)
     }
     if (method !== 'GET') this.sync.changed()
-    const headers = new Headers()
-    for (const name of ['content-type', 'accept', 'if-none-match']) if (request.headers.has(name)) headers.set(name, request.headers.get(name)!)
-    return this.ask(`/api${path}${search}`, { method, headers, ...(method === 'GET' ? {} : { body: request.body }) })
-  }
-
-  private file([kind = '', owner = '', ...path]: string[]): Response {
-    const bytes = this.files.read(`${kind}/${owner}`, path.join('/'))
-    return bytes ? new Response(bytes as Uint8Array<ArrayBuffer>, { headers: { 'content-type': mimeFor(path.at(-1) ?? '') } }) : say(404, 'not_found', 'This file is not here any more.')
+    return this.made.serve(`${path}${search}`, { method, headers, ...(method === 'GET' ? {} : { body }) })
   }
 }

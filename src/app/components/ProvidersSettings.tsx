@@ -7,7 +7,7 @@ import type { ChatGptStatus, OpenCodeStatus, ProviderConnection } from '../../sh
 import { api, lookAgain } from '../lib/api'
 import { cx } from '../lib/cx'
 import { desktop } from '../lib/desktop'
-import { inCloud } from '../lib/transport'
+import { inPhone, noComputer } from '../lib/transport'
 import { ClaudeAgentCard } from './ClaudeAgentCard'
 import { ChatGptNames, ChatGptUnread } from './ChatGptModels'
 import { KeysPlaceLine } from './KeysPlaceLine'
@@ -52,7 +52,7 @@ export function ProvidersSettings() {
   const client = useQueryClient()
   const toast = useToast()
   const bridge = desktop()?.chatgpt
-  const cloud = inCloud()
+  const cloud = noComputer()
   const { data, isLoading } = useQuery({ queryKey: ['providers'], queryFn: () => api<ProvidersPage>('/providers'), staleTime: 15_000, refetchInterval: (query) => lookAgain(query.state.data?.chatgpt.list) })
   const [adding, setAdding] = useState(false)
   const [draft, setDraft] = useState(() => draftFor('openai'))
@@ -185,7 +185,7 @@ export function ProvidersSettings() {
       <SettingsIntro
         Icon={Server}
         title="AI providers"
-        description={cloud ? 'Chat model access needs an OpenCode account or an API key from any supported provider. This is for the agent in the cloud; your computers have their own.' : 'Chat model access needs one of these: an OpenCode account, your ChatGPT plan, or an API key from any supported provider. Images work without a key through a built-in default, and a connected image API offers other models. No account is needed to use the app.'}
+        description={cloud ? `Chat model access needs an OpenCode account or an API key from any supported provider. ${inPhone() ? 'This is for the agent on this phone' : 'This is for the agent in the cloud'}; your computers have their own.` : 'Chat model access needs one of these: an OpenCode account, your ChatGPT plan, or an API key from any supported provider. Images work without a key through a built-in default, and a connected image API offers other models. No account is needed to use the app.'}
       />
 
       <KeysPlaceLine onChange={refresh} />
@@ -279,7 +279,7 @@ export function ProvidersSettings() {
         <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
           <div>
             <h3 className="text-[14px] font-semibold">Your APIs</h3>
-            <p className="text-[12px] text-muted">{cloud ? 'Keys are never sent back to this phone.' : 'Keys stay on this computer and are never sent back to this page.'}</p>
+            <p className="text-[12px] text-muted">{inPhone() ? 'Once saved, a key is not shown again.' : cloud ? 'Keys are never sent back to this phone.' : 'Keys stay on this computer and are never sent back to this page.'}</p>
           </div>
           <Button size="sm" onClick={() => setAdding((value) => !value)}>
             <Plus /> Add API
@@ -387,7 +387,7 @@ export function ProvidersSettings() {
                 type="password"
                 autoComplete="off"
                 value={draft.apiKey}
-                placeholder={preset.keyPlaceholder}
+                placeholder={cloud && draft.provider === 'custom' ? 'API key' : preset.keyPlaceholder}
                 onChange={(event) => {
                   setCatalog(null)
                   setDraft({ ...draft, apiKey: event.target.value })

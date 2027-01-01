@@ -39,7 +39,7 @@ const secretsProp = {
   description: 'Names of saved secrets the program gets as environment variables, e.g. ["OPENAI_API_KEY"]. The person is asked. Read them as variables in the program; never write a value into the command.',
 }
 
-export const NEEDS_COMPUTER = 'This tool needs a computer. It is not available in the cloud yet.'
+export const NEEDS_COMPUTER = 'This tool needs a computer, and this chat works without one.'
 
 export const ALL_TOOLS: ToolDef[] = [
   {

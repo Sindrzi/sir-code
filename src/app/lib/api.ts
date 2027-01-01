@@ -59,7 +59,7 @@ export function meRefetch(me: Me | undefined, now = Date.now()): number | false 
   // At the limit typing is closed until it renews. A timer stands still while
   // the computer sleeps, so a long wait is taken in short steps.
   const { used, limit, resetsAt } = me.usage
-  return used >= limit ? Math.min(30_000, Math.max(5_000, resetsAt - now)) : false
+  return limit !== null && used >= limit ? Math.min(30_000, Math.max(5_000, resetsAt - now)) : false
 }
 
 export const useMe = () =>

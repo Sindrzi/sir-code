@@ -1,9 +1,9 @@
 import type { MiddlewareHandler } from 'hono'
 
-import { isApprovalMode, isCostLimit, isEffortLevel, isModelMode } from '../shared/config'
+import { DAILY_MESSAGE_LIMIT, isApprovalMode, isCostLimit, isEffortLevel, isModelMode } from '../shared/config'
 import { fold } from '../shared/fold'
 import type { ActivityStep, Conversation, Message, ReplySpeed, ToolCall, TokenUsage } from '../shared/types'
-import type { AppContext } from './env'
+import type { AppContext, Env } from './env'
 import { readSpeed } from './speed'
 
 export { titleFrom } from '../shared/title'
@@ -929,6 +929,9 @@ const generatedToday = async (db: D1Database, owner: string, only = '') =>
  * importing and deleting chats change nothing.
  */
 export const repliesToday = (db: D1Database, owner: string): Promise<number> => generatedToday(db, owner)
+
+/** How many a day may have, or null for a guest in the phone: only their own provider is asked there. */
+export const dailyReplies = (env: Pick<Env, 'CLOUD'>): number | null => (env.CLOUD?.phone ? null : DAILY_MESSAGE_LIMIT)
 
 /** Today's replies that scheduled tasks started, directly or through a chat of theirs. */
 export const scheduledRepliesToday = (db: D1Database, owner: string): Promise<number> => generatedToday(db, owner, ' AND scheduled = 1')

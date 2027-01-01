@@ -1,4 +1,4 @@
-// An account's files, kept in its object's SQLite. Each root is a folder of its
+// An account's files, kept in its SQLite. Each root is a folder of its
 // own (a project's or a chat's), and a path is clean when it comes here
 // (shared/tools/paths.mjs).
 
@@ -33,7 +33,7 @@ export type Files = {
 
 const size = (bytes: number) => `${Math.round((bytes / MB) * 10) / 10} MB`
 
-export function filesIn(storage: DurableObjectStorage): Files {
+export function filesIn(storage: Pick<DurableObjectStorage, 'sql' | 'transactionSync'>, most = MAX_FILES): Files {
   const { sql } = storage
   sql.exec('CREATE TABLE IF NOT EXISTS cloud_files (id INTEGER PRIMARY KEY, root TEXT NOT NULL, path TEXT NOT NULL, bytes INTEGER NOT NULL, folder INTEGER NOT NULL DEFAULT 0, changed_at INTEGER NOT NULL, UNIQUE(root, path))')
   sql.exec('CREATE TABLE IF NOT EXISTS cloud_pieces (file INTEGER NOT NULL, part INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (file, part)) WITHOUT ROWID')
@@ -57,9 +57,9 @@ export function filesIn(storage: DurableObjectStorage): Files {
     return gone.length > 0
   }
   const refuse = (bytes: number, more: number) => {
-    if (bytes > MAX_FILE) throw new FileLimit(`That file is ${size(bytes)}; the limit in the cloud is ${size(MAX_FILE)} a file.`)
+    if (bytes > MAX_FILE) throw new FileLimit(`That file is ${size(bytes)}; the limit here is ${size(MAX_FILE)} a file.`)
     const total = used() + more
-    if (total > MAX_FILES) throw new FileLimit(`There is no room for it: the files of this account may take ${size(MAX_FILES)} together and would take ${size(total)}. Delete what is not needed any more.`)
+    if (total > most) throw new FileLimit(`There is no room for it: all files together may take ${size(most)} and would take ${size(total)}. Delete what is not needed any more.`)
   }
 
   return {

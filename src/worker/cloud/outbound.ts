@@ -1,7 +1,8 @@
-// The only way out of the cloud. Every address is looked at first, also each
-// one that a redirect leads to. Names are judged as they are written: what one
-// stands for cannot be seen here, and Cloudflare itself (global_fetch_strictly_public)
-// reaches nothing private through it.
+// The only way out of the cloud, and of the agent in a phone. Every address is
+// looked at first, also each one that a redirect leads to. Names are judged as
+// they are written: what one stands for cannot be seen here. Cloudflare itself
+// (global_fetch_strictly_public) reaches nothing private through it, and on a
+// phone its own side looks (mobile/android, Web.java).
 
 import { ToolError } from '../../shared/tools/toolError.mjs'
 import { scopedValue } from '../scope'
@@ -43,13 +44,13 @@ export function refusal(address: string | URL, { own = [], secure = false }: { o
   } catch {
     return 'That is not a valid URL.'
   }
-  if (secure ? url.protocol !== 'https:' : !/^https?:$/.test(url.protocol)) return secure ? 'In the cloud the address has to start with https://.' : 'Only http and https URLs can be fetched.'
-  if (url.username || url.password) return 'An address with a user name or a password in it is not opened from the cloud.'
+  if (secure ? url.protocol !== 'https:' : !/^https?:$/.test(url.protocol)) return secure ? 'The address has to start with https://.' : 'Only http and https URLs can be fetched.'
+  if (url.username || url.password) return 'An address with a user name or a password in it is not opened.'
   // The port a protocol has anyway is not in `port`.
-  if (url.port && url.port !== '80' && url.port !== '443') return 'From the cloud only the ports 80 and 443 can be reached.'
+  if (url.port && url.port !== '80' && url.port !== '443') return 'Only the ports 80 and 443 can be reached from here.'
   const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '')
   const refused = /^\d+\.\d+\.\d+\.\d+$/.test(host) ? isPrivate4(host) : host.includes(':') ? !isPublic6(host) : !host.includes('.') || OWN_NAMES.test(host)
-  if (refused) return 'That address is on a private network or a computer of its own, which the cloud cannot reach.'
+  if (refused) return 'That address is on a private network or a computer of its own, which cannot be reached from here.'
   if (own.some((name) => host === name || host.endsWith(`.${name}`))) return "That is Sir Code's own address, which no tool may open."
   return null
 }

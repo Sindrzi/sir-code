@@ -15,16 +15,19 @@ import { cx } from '../lib/cx'
 import { shortDay } from '../lib/format'
 import { useChats } from '../lib/newChats'
 import { byComputer, isPhone, ON_COMPUTER } from '../lib/platform'
+import { noComputer } from '../lib/transport'
 import { keepInstructions, projectChats, typedDraft, unsavedInstructions, type Draft } from '../lib/projects'
 import { turnOf, useTurns } from '../lib/turn'
 
-const TABS = [
+const ALL_TABS = [
   { id: 'chats', label: 'Chats' },
   { id: 'instructions', label: 'Instructions' },
   { id: 'memory', label: 'Memory' },
   { id: 'secrets', label: 'Secrets' },
 ] as const
-type TabId = (typeof TABS)[number]['id']
+type TabId = (typeof ALL_TABS)[number]['id']
+/** Secrets are for commands and own tools, which need a computer. */
+const tabs = () => ALL_TABS.filter(({ id }) => id !== 'secrets' || !noComputer())
 
 const showTab = (tab: HTMLElement | null) => tab?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 
@@ -164,7 +167,7 @@ function Instructions({ project }: { project: ProjectInfo }) {
 function Memory({ project }: { project: ProjectInfo }) {
   return (
     <ProjectMemoryCard target={{ projectId: project.id }}>
-      {!project.path && (
+      {!project.path && !noComputer() && (
         <p className="mb-3 text-[12.5px] leading-relaxed text-muted">
           This project has no folder, so only your own files count. {isPhone() ? 'You can choose one on your computer.' : 'Give it one under Edit to keep a SIR.md there.'}
         </p>
@@ -192,17 +195,18 @@ function Tabs({ tab }: { tab: TabId }) {
       { replace: true },
     )
   const onKey = (event: KeyboardEvent<HTMLElement>) => {
-    const at = TABS.findIndex((entry) => entry.id === tab)
-    const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: TABS.length - 1 }[event.key]
+    const all = tabs()
+    const at = all.findIndex((entry) => entry.id === tab)
+    const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: all.length - 1 }[event.key]
     if (to === undefined) return
     event.preventDefault()
-    const next = (to + TABS.length) % TABS.length
-    choose(TABS[next]!.id)
+    const next = (to + all.length) % all.length
+    choose(all[next]!.id)
     ;(event.currentTarget.children[next] as HTMLElement).focus()
   }
   return (
     <div role="tablist" aria-label="Project" onKeyDown={onKey} className="flex max-w-full overflow-x-auto rounded-control bg-surface-2 p-0.5 sm:w-fit">
-      {TABS.map(({ id, label }) => (
+      {tabs().map(({ id, label }) => (
         <button
           key={id}
           type="button"
@@ -272,7 +276,7 @@ export function Project() {
       </div>
     )
   }
-  const tab = TABS.find((entry) => entry.id === params.get('tab'))?.id ?? 'chats'
+  const tab = tabs().find((entry) => entry.id === params.get('tab'))?.id ?? 'chats'
   const View = VIEWS[tab]
   return (
     <div className="scrollbar-thin h-full overflow-y-auto">
@@ -286,7 +290,7 @@ export function Project() {
             <h1 className="break-words text-[28px] font-semibold leading-tight tracking-tight">{project.name}</h1>
             <p className="mt-1.5 flex items-start gap-1.5 text-[12.5px] text-muted">
               <Folder className="mt-0.5 size-3.5 shrink-0 text-faint" />
-              {project.path ? <span className="min-w-0 break-all font-mono text-[12px]">{project.path}</span> : 'No folder: its chats may use the whole computer'}
+              {project.path ? <span className="min-w-0 break-all font-mono text-[12px]">{project.path}</span> : noComputer() ? 'Its chats share instructions and memory' : 'No folder: its chats may use the whole computer'}
             </p>
           </div>
           <div className="flex items-center gap-1.5">

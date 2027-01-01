@@ -11,7 +11,7 @@ const taken = (value: unknown): SqlStorageValue => {
   return value as SqlStorageValue
 }
 
-export function d1Over(storage: DurableObjectStorage): D1Database {
+export function d1Over(storage: Pick<DurableObjectStorage, 'sql' | 'transactionSync'>): D1Database {
   const { sql } = storage
   const prepare = (query: string, args: SqlStorageValue[] = []) => {
     const now = () => {

@@ -51,7 +51,7 @@ export const ROUTES = {
   'GET /chat/running': 'yes',
   'GET /chat/live/:conversationId': 'yes',
 
-  // Programs for a phone without a computer: only the cloud has any (src/worker/cloud/door.ts).
+  // Programs for a phone without a computer: only an agent without one has any (src/worker/cloud/door.ts).
   'POST /phone-jobs/:id/take': 'no',
   'POST /phone-jobs/:id/alive': 'no',
   'PUT /phone-jobs/:id/file': 'no',
@@ -84,6 +84,10 @@ export const ROUTES = {
   'GET /usage/report': 'yes',
   'GET /usage/limits': 'yes',
   'GET /search': 'yes',
+  // On a computer the app window has them, with their keys.
+  'GET /search-apis': 'no',
+  'PUT /search-apis': 'no',
+  'POST /search-apis/:id/test': 'no',
   'GET /mentions': 'yes',
   'GET /mentions/open': 'yes',
   'POST /mentions/upload': 'bytes',

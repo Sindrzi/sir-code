@@ -8,7 +8,6 @@ import { Hono, type Context } from 'hono'
 import { streamSSE, type SSEStreamingApi } from 'hono/streaming'
 
 import {
-  DAILY_MESSAGE_LIMIT,
   DEFAULT_APPROVALS,
   DEFAULT_EFFORT,
   DEFAULT_MODEL,
@@ -38,7 +37,7 @@ import { callService } from '../service'
 import { isMcpTool } from '../../shared/mcp'
 import { cutAside, endedShort, rejection, toldAgent, unusableCalls } from '../modelStream'
 import { MODEL_REFUSED } from '../chatgpt'
-import { countReply, id, isClientId, mapConversation, mapMessage, now, repliesToday, saveActivity, saveUsage, scheduledRepliesToday, titleFrom, uncountReply, UNFINISHED_PART, utcDay } from '../db'
+import { countReply, dailyReplies, id, isClientId, mapConversation, mapMessage, now, repliesToday, saveActivity, saveUsage, scheduledRepliesToday, titleFrom, uncountReply, UNFINISHED_PART, utcDay } from '../db'
 import { compactPoint, contextSize, fromMessages, keepRequest, lastRequest, longestSummary, rebuilt, reserveOf, sizeOf, squeezed, withLastWords, worthwhile, writeSummary } from '../compact'
 import { hasWork, messageForModel } from '../context'
 import { sweepDeleted } from '../conversationOps'
@@ -363,8 +362,9 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
   }
 
   const used = await repliesToday(db, owner)
-  if (used >= DAILY_MESSAGE_LIMIT) {
-    return c.json({ error: 'limit', message: `You have reached today's limit of ${DAILY_MESSAGE_LIMIT} replies.`, resetsAt: utcDay().end }, 429)
+  const limit = dailyReplies(c.env)
+  if (limit !== null && used >= limit) {
+    return c.json({ error: 'limit', message: `You have reached today's limit of ${limit} replies.`, resetsAt: utcDay().end }, 429)
   }
 
   // The conversation: existing, or created from this first message.
@@ -2377,7 +2377,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
         const said = [...texts].filter(([, { createdAt }]) => createdAt > summary.upTo)
         keepRequest(conversation.id, { model: target.id, messages: [...messages, { role: 'assistant', content: text }], tools: roundTools(), effort, upTo: summary.upTo, texts: new Map(said.map(([key, { content }]) => [key, content])) })
       }
-      await send({ type: 'done', message, conversation, usage: { used: used + 1, limit: DAILY_MESSAGE_LIMIT, resetsAt: utcDay().end } })
+      await send({ type: 'done', message, conversation, usage: { used: used + 1, limit, resetsAt: utcDay().end } })
     } catch (error) {
       if (gone) return
       let failure = error instanceof AiError ? error : new AiError('unavailable', 'Something went wrong. Try again.', 502)

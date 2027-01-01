@@ -9,7 +9,8 @@ import mammoth from 'mammoth'
 import { startAgentService } from '../electron/agent-service.mjs'
 import { adviceHere, availableTools } from '../src/worker/available'
 import { catalogPrompt, openToolsResult, searchToolsResult } from '../src/worker/catalogPrompt'
-import { cloudService, type Search } from '../src/worker/cloud/tools'
+import { ToolError } from '../src/shared/tools/toolError.mjs'
+import { cloudService } from '../src/worker/cloud/tools'
 import { FileLimit, type FileEntry, type Files } from '../src/worker/cloud/files'
 import { CLOUD_TOOLS } from '../src/worker/chatTools'
 import type { Env } from '../src/worker/env'
@@ -23,7 +24,8 @@ import { TEST_KEY } from './localKeyFixture'
 
 const CHAT = '11111111-1111-4111-8111-111111111111'
 const IN_PROJECT = '22222222-2222-4222-8222-222222222222'
-const ABSENT = 'This tool needs a computer. It is not available in the cloud yet.'
+const ABSENT = 'This tool needs a computer, and this chat works without one.'
+type Search = Parameters<typeof cloudService>[0]['search']
 
 /** The same rules as filesIn (tests/cloudFiles.test.ts), in memory. */
 function memoryFiles(): Files {
@@ -98,7 +100,7 @@ beforeAll(async () => {
     SERVICE: cloudService({
       files,
       outbound: (url, init) => fetch(url, init),
-      search: null,
+      search: {} as Search,
       projectOf: async (chat) => (chat === IN_PROJECT ? 'p1' : null),
       fileUrl: (root, at) => `/files/${root}/${at}`,
     }),
@@ -257,23 +259,20 @@ test('mentions find and read files, never keys', async () => {
   expect((await ask({ action: 'read', kind: 'file', path: 'odd.txt', content: true })).error).toContain('keys')
 })
 
-test('web search is there only with the owner\'s key, and has a daily end', async () => {
-  expect((await inCloud('web_search', { query: 'x' })).error).toContain('not set up')
-  const asked: string[] = []
-  const withKey = (take: Search['take'], answer: () => Response) =>
-    runTool({ ...cloud, SERVICE: cloudService({ files, projectOf: async () => null, fileUrl: () => '', search: { provider: 'brave', key: 'secret-key', take }, outbound: async (url) => (asked.push(String(url)), answer()) }) } as Env, 'web_search', { query: 'x', site: 'example.com' }, undefined, 'dev-user', { chat: CHAT })
-  expect((await withKey(() => false, () => new Response())).error).toContain('used up')
-  expect(asked).toEqual([])
-  const found = await withKey(() => true, () => Response.json({ web: { results: [{ title: 'Found', url: 'https://example.com/a', description: 'Words' }] } }))
-  expect(found.output).toContain('https://example.com/a')
-  expect(asked[0]).toContain('site%3Aexample.com')
-  expect((await withKey(() => true, () => new Response('bad secret-key', { status: 401 }))).error).not.toContain('secret-key')
+test('a web search goes to the search of the account, and says only what it may', async () => {
+  const asked: object[] = []
+  const searching = (answer: () => Promise<string>) =>
+    runTool({ ...cloud, SERVICE: cloudService({ files, projectOf: async () => null, fileUrl: () => '', search: { search: async (ask: object) => (asked.push(ask), answer()) } as Search, outbound: fetch as never }) } as Env, 'web_search', { query: 'x', site: 'example.com', max_results: 99 }, undefined, 'dev-user', { chat: CHAT })
+  expect((await searching(async () => 'Found')).output).toBe('Found')
+  expect(asked).toEqual([{ query: 'x site:example.com', max: 10, depth: 'auto' }])
+  expect((await searching(() => Promise.reject(new ToolError('Nothing is set up.')))).error).toBe('Nothing is set up.')
+  expect((await searching(() => Promise.reject(new Error('bad secret-key')))).error).not.toContain('secret-key')
 })
 
 test('the rest of the service says it is not there', async () => {
   for (const at of ['/checkpoints/list', '/terminals', '/mcp', '/notify', '/keys/put', '/own-tools/list']) {
     const response = await callService(cloud, at, { json: {} })
-    expect([at, response.status, await response.json()]).toEqual([at, 404, { error: 'Not available in the cloud yet.' }])
+    expect([at, response.status, await response.json()]).toEqual([at, 404, { error: 'Not available without a computer.' }])
   }
 })
 

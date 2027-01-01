@@ -3,25 +3,28 @@ import { CloudOff, Unplug } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 
 import { Button, Spinner } from '../components/ui'
+import { platform } from '../lib/platform'
 import { connectCloud, phoneAccount } from './cloud'
 import { connectRemote } from './connection'
 import type { Link } from './link'
+import { connectPhone } from './phone'
 import { Page, PairScreen } from './PairScreen'
 import { attach, forgetEverything, openCopies, startOver, useRemote } from './session'
 import { StartScreen } from './StartScreen'
-import { databaseShelf, readCloud, readComputer, readPlace, writePlace, type CloudSaved, type Place, type Saved } from './store'
+import { databaseShelf, guestSecret, isGuest, readCloud, readComputer, readPlace, writePlace, type CloudSaved, type Place, type Saved } from './store'
 
 const wide = 'h-12 w-full text-[15px]'
 
 /** What the phone has to work with, and what it shows instead while it has nothing. */
 type Shown = { at: 'opening' } | { at: 'start' } | { at: 'pair' } | { at: 'chats'; place: Place }
 
-/** Stands before the app on a phone: first the cloud or a computer, then its chats. */
+/** Stands before the app on a phone: first this phone itself, the cloud or a computer, then its chats. */
 export default function PhoneGate({ children }: { children: ReactNode }) {
   const client = useQueryClient()
   const [shown, setShown] = useState<Shown>({ at: 'opening' })
   const remote = useRemote()
   const started = useRef(false)
+  const [problem, setProblem] = useState('')
 
   async function show(place: Place, open: () => void) {
     writePlace(place)
@@ -38,12 +41,30 @@ export default function PhoneGate({ children }: { children: ReactNode }) {
     if (fresh) await databaseShelf('cloud').clear().catch(() => {})
     await show('cloud', () => attach(client, connectCloud(to), null))
   }
+  async function toPhone() {
+    setProblem('')
+    try {
+      const secret = await guestSecret()
+      await show('phone', () => attach(client, connectPhone(secret), null))
+    } catch {
+      setProblem("The phone's key store does not answer. Restart the phone and try again.")
+      setShown({ at: 'start' })
+    }
+  }
+  /** What there is already, for who turns back. */
+  async function back() {
+    const cloud = await readCloud()
+    if (cloud) return toCloud(cloud)
+    if (platform().agent && (await isGuest())) return toPhone()
+    setShown({ at: 'start' })
+  }
   useEffect(() => {
     if (started.current) return
     started.current = true
     void (async () => {
       const [cloud, computer] = await Promise.all([phoneAccount().open(), readComputer()])
       const place = readPlace() ?? (cloud ? 'cloud' : 'computer')
+      if (place === 'phone' && platform().agent) return toPhone()
       if (place === 'cloud' && cloud) return toCloud(cloud)
       if (place === 'computer' && computer) return toComputer(computer)
       // The place was chosen in Settings and is not connected yet.
@@ -76,13 +97,15 @@ export default function PhoneGate({ children }: { children: ReactNode }) {
     return (
       <PairScreen
         onPaired={(next, link) => void toComputer(next, link)}
-        onBack={() => void readCloud().then((cloud) => (cloud ? toCloud(cloud) : setShown({ at: 'start' })))}
+        onBack={() => void back()}
       />
     )
   }
   if (shown.at === 'start') {
     return (
       <StartScreen
+        problem={problem}
+        onGuest={platform().agent ? () => void toPhone() : undefined}
         onSignedIn={() => void readCloud().then((cloud) => cloud && toCloud(cloud, true))}
         onComputer={() => void readComputer().then((computer) => (computer ? toComputer(computer) : setShown({ at: 'pair' })))}
       />

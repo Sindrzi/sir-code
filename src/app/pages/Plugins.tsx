@@ -10,7 +10,7 @@ import { SkillInstall } from '../components/SkillInstall'
 import { SkillsView } from '../components/SkillsView'
 import { Button, Dialog, Input } from '../components/ui'
 import { byComputer, isPhone } from '../lib/platform'
-import { inCloud } from '../lib/transport'
+import { noComputer } from '../lib/transport'
 import { cx } from '../lib/cx'
 import { desktop } from '../lib/desktop'
 import { CONNECTORS, ITEMS, type Plugin } from '../lib/pluginCatalog'
@@ -24,7 +24,7 @@ const ALL_TABS = [
   { id: 'own', label: 'Own tools' },
 ] as const
 /** The computer alone decides which programs it starts; in the cloud there are none. */
-const tabs = () => ALL_TABS.filter(({ id }) => (inCloud() ? id === 'skills' : id !== 'mcp' || !isPhone()))
+const tabs = () => ALL_TABS.filter(({ id }) => (noComputer() ? id === 'skills' : id !== 'mcp' || !isPhone()))
 
 function PluginMark({ item, large }: { item: Plugin; large?: boolean }) {
   return (
@@ -174,11 +174,13 @@ export function Plugins() {
               </div>
             )}
 
-            <p className="mt-8 border-t border-line pt-4 text-[11.5px] leading-relaxed text-faint">
-              Roblox Studio and Blender connect from their own cards; the other connectors are set up in Settings → General → Connections. Computer Use is built in and needs no key; Browser Control is built in and needs the one-time browser extension load.
-              Skills come from anthropics/skills and obra/superpowers on GitHub. Installing one saves its files to ~/.sircode/skills after you have seen
-              them; nothing is run.
-            </p>
+            {!noComputer() && (
+              <p className="mt-8 border-t border-line pt-4 text-[11.5px] leading-relaxed text-faint">
+                Roblox Studio and Blender connect from their own cards; the other connectors are set up in Settings → General → Connections. Computer Use is built in and needs no key; Browser Control is built in and needs the one-time browser extension load.
+                Skills come from anthropics/skills and obra/superpowers on GitHub. Installing one saves its files to ~/.sircode/skills after you have seen
+                them; nothing is run.
+              </p>
+            )}
           </>
         )}
       </div>

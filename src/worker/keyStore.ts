@@ -107,7 +107,7 @@ export const readKey = async (env: KeyEnv, stored: string, ref: string): Promise
 export async function keepKey(env: ServiceEnv, ref: string, value: string): Promise<{ stored: string; ref: string }> {
   if (!value) return { stored: '', ref: '' }
   const { kind } = await keyStore(env).status()
-  // The cloud never writes a key down as it is.
+  // Without a computer no key is ever written down as it is.
   if (env.CLOUD) {
     await keyStore(env).set(ref, value)
     return { stored: '', ref }

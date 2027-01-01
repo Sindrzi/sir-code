@@ -11,7 +11,7 @@ import { useConversations, useCreateProject, useDeleteProject, useProjectConvers
 import { cx } from '../lib/cx'
 import { desktop } from '../lib/desktop'
 import { byComputer } from '../lib/platform'
-import { inCloud } from '../lib/transport'
+import { noComputer } from '../lib/transport'
 import { changedFields, deletedText, deletionText, keepInstructions, projectChats } from '../lib/projects'
 import { leaveFreely } from './LeaveGuard'
 import { Button, ConfirmDialog, Dialog, Input, useToast } from './ui'
@@ -94,7 +94,7 @@ function ProjectForm({ open, project, options, onClose }: { open: boolean; proje
       open={open}
       onClose={onClose}
       title={project ? (phone ? 'Rename project' : 'Edit project') : 'New project'}
-      description={project ? undefined : inCloud() ? 'Its chats share instructions, files and memory.' : 'Its chats share a folder, instructions, memory and secrets.'}
+      description={project ? undefined : noComputer() ? 'Its chats share instructions, files and memory.' : 'Its chats share a folder, instructions, memory and secrets.'}
       width={520}
       footer={
         <>
@@ -114,7 +114,7 @@ function ProjectForm({ open, project, options, onClose }: { open: boolean; proje
           <p className="text-[12px] text-faint">Its folder and instructions can only be set on your computer.</p>
         ) : (
           <>
-            {!inCloud() && <div>
+            {!noComputer() && <div>
               <span className="mb-1 block text-[12.5px] font-medium">Folder</span>
               <span className="flex gap-2">
                 <Input

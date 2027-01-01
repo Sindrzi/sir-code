@@ -16,7 +16,7 @@ describe('the files of the cloud', () => {
       await call('write', 'chat/a', `f${length}`, length)
       expect(await call('read', 'chat/a', `f${length}`)).toEqual({ length, whole: true })
     }
-    expect((await call('write', 'chat/a', 'over', 25 * MB + 1)).error).toContain('the limit in the cloud is 25 MB a file')
+    expect((await call('write', 'chat/a', 'over', 25 * MB + 1)).error).toContain('the limit here is 25 MB a file')
     expect(await call('read', 'chat/a', 'over')).toBeNull()
   })
 

@@ -2,7 +2,6 @@ import { Hono } from 'hono'
 
 import {
   CLAUDE_AGENT_ONLY_CHATS,
-  DAILY_MESSAGE_LIMIT,
   DEFAULT_COMPACT_TOKENS,
   DEFAULT_SUBAGENT_DEPTH,
   DEFAULT_SUBAGENT_LIMIT,
@@ -24,7 +23,7 @@ import { privateJson } from '../auth'
 import { listedModels, refreshModels } from '../modelList'
 import { CATEGORIES, toolsIn } from '../toolCatalog'
 import { normalizePinned } from '../toolState'
-import { now, repliesToday, utcDay } from '../db'
+import { dailyReplies, now, repliesToday, utcDay } from '../db'
 import { forgetChatFiles } from '../chatFolders'
 import { dropTasks } from '../backgroundTasks'
 import type { AppContext } from '../env'
@@ -60,7 +59,7 @@ account.get('/me', async (c) => {
       ai: aiConfigured(c.env) || connections.results.some(({ provider }) => !NOT_READY[normalizeProviderId(provider)]) || Boolean(chatgpt && chatgptHasPlanUse(chatgpt)) || (await claudeStatus(c.env)).state === 'ready',
       database: true,
     },
-    usage: { used: await repliesToday(db, user.sub), limit: DAILY_MESSAGE_LIMIT, resetsAt: utcDay().end },
+    usage: { used: await repliesToday(db, user.sub), limit: dailyReplies(c.env), resetsAt: utcDay().end },
   }
   return privateJson(c, body)
 })

@@ -3,15 +3,25 @@
 
 import { worksAlone, type ApprovalMode } from '../../shared/config'
 import type { PlanDecision } from '../../shared/types'
-import { inCloud } from './transport'
+import { noComputer } from './transport'
 
 export type KeyStore = { get(name: string): Promise<string | null>; set(name: string, value: string): Promise<void>; remove(name: string): Promise<void> }
+
+/** What an agent in the phone itself needs of the phone. */
+export type PhoneAgent = {
+  /** A new worker with the agent in it (src/worker/phone/engine.ts). */
+  start(): Worker
+  /** What only the phone's own side can do: mobile/android, AgentPlugin.java. */
+  call(what: string, options: object): Promise<unknown>
+}
 
 export type Notice = { title: string; body: string; conversationId?: string }
 
 export type Platform = {
   phone: boolean
   keys: KeyStore
+  /** Null where no agent can work without a computer or the service. */
+  agent: PhoneAgent | null
   /** Null where there is no scanner. The answer is null when the person gave up. */
   scanCode: (() => Promise<string | null>) | null
   /** Biometry or the phone's PIN; on a phone without a lock, a plain question. */
@@ -44,6 +54,7 @@ export const browserPlatform = (): Platform => ({
     set: async (name, value) => localStorage.setItem(KEY + name, value),
     remove: async (name) => localStorage.removeItem(KEY + name),
   },
+  agent: null,
   scanCode: null,
   confirmPerson: async (reason) => confirm(reason),
   saveFile: null,
@@ -69,9 +80,9 @@ export function setPlatform(next: Platform): void {
 export const isPhone = (): boolean => current.phone || (Boolean(import.meta.env.DEV) && new URLSearchParams(location.search).has('phone'))
 
 /** A phone that shows a computer: what the computer decides cannot be changed here. */
-export const byComputer = (): boolean => isPhone() && !inCloud()
+export const byComputer = (): boolean => isPhone() && !noComputer()
 
-/** A yes from a phone needs its owner: it can lie unlocked on a table. In the cloud a tool reaches no more than the chat's own files. */
+/** A yes from a phone needs its owner: it can lie unlocked on a table. Without a computer a tool reaches no more than the chat's own files. */
 export const mayApprove = async (decision: 'approve' | 'deny', tool: string): Promise<boolean> =>
   decision === 'deny' || !byComputer() || current.confirmPerson(`Allow ${tool} on your computer?`)
 

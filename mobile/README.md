@@ -1,6 +1,6 @@
 # Sir Code on Android
 
-The phone app is the desktop's own screens in a [Capacitor](https://capacitorjs.com) shell. The work happens on your computer, or in the cloud with an account; only Python programs of a chat in the cloud run on the phone.
+The phone app is the desktop's own screens in a [Capacitor](https://capacitorjs.com) shell. The work happens in the phone itself for a guest, in the cloud with an account, or on your computer. Python programs of a chat without a computer always run on the phone.
 
 ## Build
 
@@ -31,18 +31,22 @@ A debug build is signed with a key that exists only on the computer that built i
 |---|---|
 | `src/main.tsx` | Starts the phone's side, then the screens |
 | `src/native.ts` | The phone's side of `src/app/lib/platform.ts`, the only thing the screens know about it |
+| `src/engine.ts` | The worker with the whole agent of a guest in it: SQLite in the page's own storage, and the blocks that go to its second copy. The rest is in `src/worker/phone/` |
 | `src/scan.ts` | The QR scanner. It runs in the page, so it works offline and without Google Play Services |
 | `vite.config.ts` | The desktop's `index.html` with the phone's entry file and a content policy |
 | `frames/` | Where Python and the pages an agent makes run: frames without an origin, each with its own content policy. `python-packages.json` names the packages beyond Pyodide's own, with their hashes |
+| `android/.../AgentPlugin.java` | What that agent needs of Android: requests to the web (`Web.java`), because a page may not read what most services answer, and the second copy of the database (`Mirror.java`) |
 | `android/.../PhonePlugin.java` | Keys in the Android Keystore, the fingerprint or PIN question, shared photos, saving an exported chat, the colour of the system bars |
 
 ## Good to know
 
+- The agent of a guest asks only public `https` addresses, without following a redirect by itself. Each address is looked up and checked in `Web.java`, so a page or a model cannot send it into the network the phone is in.
+- The database is in the web view's private storage (OPFS), which Android may empty when the phone is almost full. The copy is in `noBackupFilesDir/agent`. It is brought up to date when the chats have been quiet for three seconds, at least every 20 seconds of work, and when the app leaves the screen. An empty storage is filled from it at the next start.
 - `ws://` is allowed because the connection to the computer is encrypted end to end by the app itself. The page's content policy refuses plain `http://` for everything it loads.
 - Notifications come only while the app is still connected. Android freezes an app soon after you leave it, often within a minute. Reliable ones need push, see below.
 - The app targets Android 16 on purpose. From target 37 on, Android blocks the local network until the person allows it, so moving up needs the `ACCESS_LOCAL_NETWORK` permission and a question before the first connection.
 - Python is [Pyodide](https://pyodide.org) (MPL-2.0), about 13 MB of the APK. Other packages are not in it: the phone loads them from jsDelivr and PyPI when a program first needs them, each under its own licence.
-- To have the phone use a service, build with its address: `SIRCODE_SERVICE=https://… node scripts/build-mobile.mjs`, or put it in `service` in `package.json`. Without one the app only connects to a computer.
+- To have the phone use a service, build with its address: `SIRCODE_SERVICE=https://… node scripts/build-mobile.mjs`, or put it in `service` in `package.json`. Without one there are no accounts: the app works as a guest's or connects to a computer.
 - Capacitor's logging is off, because it writes everything that crosses to the native side, keys included, into the system log.
 
 ## What still needs you

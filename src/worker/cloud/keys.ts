@@ -1,14 +1,16 @@
 // The key manager of an account: what the computer's system does for the app
 // there (electron/key-store.mjs), its database does here. The keys are sealed
-// with the service's own secret, which is not in the database, and each under
-// its name, so that none can be put in the place of another.
+// with a secret that is not in the database (the service's own, or the one a
+// phone's system keeps), and each under its name, so that none can be put in
+// the place of another.
 
+import type { KeyStoreKind } from '../../shared/keyStore'
 import type { ServiceRequest } from '../service'
 
 const NONCE = 12
 const bytesOf = (text: string) => new TextEncoder().encode(text)
 
-export function keysIn({ sql }: DurableObjectStorage, secret: string, account: string) {
+export function keysIn({ sql }: Pick<DurableObjectStorage, 'sql'>, secret: string, account: string, kind: KeyStoreKind) {
   sql.exec('CREATE TABLE IF NOT EXISTS cloud_keys (ref TEXT PRIMARY KEY, sealed BLOB NOT NULL) WITHOUT ROWID')
   let made: Promise<CryptoKey> | undefined
   const key = () =>
@@ -17,7 +19,7 @@ export function keysIn({ sql }: DurableObjectStorage, secret: string, account: s
       .then((from) => crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: bytesOf(account), info: bytesOf('sir-code keys 1') }, from, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])))
 
   const actions: Record<string, (input: { ref?: unknown; value?: unknown }) => Promise<object>> = {
-    status: async () => ({ kind: 'cloud' }),
+    status: async () => ({ kind }),
     async get({ ref }) {
       const [row] = sql.exec<{ sealed: ArrayBuffer }>('SELECT sealed FROM cloud_keys WHERE ref = ?', String(ref)).toArray()
       if (!row) return { value: null }

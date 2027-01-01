@@ -22,6 +22,9 @@ type PhonePlugin = {
 }
 
 const Phone = registerPlugin<PhonePlugin>('Phone')
+/** AgentPlugin.java, and all that the agent in the phone may ask of it. */
+const Agent = registerPlugin<Record<string, (options: object) => Promise<unknown>>>('Agent')
+const ASKED = ['webOpen', 'webRead', 'webClose', 'copyStart', 'copySums', 'copyRead', 'copyPut', 'copyClear']
 const CHANNEL = 'chats'
 
 /** Events for whoever listens now. What comes before anybody does waits for the first one. */
@@ -98,6 +101,13 @@ export function nativePlatform(): Platform {
       get: async (name) => (await Phone.getKey({ name })).value ?? null,
       set: (name, value) => Phone.setKey({ name, value }),
       remove: (name) => Phone.removeKey({ name }),
+    },
+    agent: {
+      start: () => new Worker(new URL('./engine.ts', import.meta.url), { type: 'module' }),
+      call: async (what, options) => {
+        if (!ASKED.includes(what)) throw new Error('The phone does not know that.')
+        return Agent[what]!(options)
+      },
     },
     scanCode: () => scanCode(onBack),
     confirmPerson: async (reason) => {

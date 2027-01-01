@@ -9,7 +9,7 @@ import { byComputer } from '../lib/platform'
 import { useProjects } from '../lib/api'
 import { cx } from '../lib/cx'
 import { useRemoveSkills, useSkills, useSkillSwitch, useSkillText, type SkillTarget } from '../lib/skills'
-import { inCloud } from '../lib/transport'
+import { noComputer } from '../lib/transport'
 import { Markdown } from './Markdown'
 import { Badge, Button, ConfirmDialog, Dialog, inputClass, Spinner, useToast } from './ui'
 
@@ -170,13 +170,13 @@ export function SkillsView({ query, onInstall }: { query: string; onInstall: (ad
         {byComputer() ? (
           <p className="shrink-0 text-[12.5px] text-faint">Skills are switched and installed on your computer.</p>
         ) : (
-          !inCloud() && <Button variant="primary" size="sm" className="shrink-0 self-start" onClick={() => onInstall('')}>
+          !noComputer() && <Button variant="primary" size="sm" className="shrink-0 self-start" onClick={() => onInstall('')}>
             <Plus /> Add from GitHub
           </Button>
         )}
       </div>
       {data.offline && (
-        <p className="mt-4 rounded-control bg-warning-soft px-3 py-2 text-[12.5px] leading-relaxed text-fg">{inCloud() ? 'These come with Sir Code. Your own and those from GitHub work on a computer.' : 'Your own and installed skills need the Sir Code desktop app, which is not running. These are the built-in ones.'}</p>
+        <p className="mt-4 rounded-control bg-warning-soft px-3 py-2 text-[12.5px] leading-relaxed text-fg">{noComputer() ? 'These come with Sir Code. Your own and those from GitHub work on a computer.' : 'Your own and installed skills need the Sir Code desktop app, which is not running. These are the built-in ones.'}</p>
       )}
 
       {!data.offline && (

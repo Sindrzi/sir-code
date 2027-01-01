@@ -20,7 +20,7 @@ import { EXECUTING_PLANS_SKILL } from './skills/executingPlans'
 import { INLINE_EXECUTION_SKILL } from './skills/inlineExecution'
 import { MAKE_ARTIFACT_SKILL, PAST_WORK_SKILL, RESEARCH_SKILL } from './skills/knowledge'
 import { LONG_WORK_SKILL } from './skills/longWork'
-import { CLOUD_NOTE, SIR_CODE_SKILL } from './skills/sirCode'
+import { noComputerNote, SIR_CODE_SKILL } from './skills/sirCode'
 import { SUBAGENT_DRIVEN_SKILL } from './skills/subagentDriven'
 import { WRITING_PLANS_SKILL } from './skills/writingPlans'
 import type { ToolState } from './toolState'
@@ -453,13 +453,13 @@ export function parseOff(raw: unknown): string[] {
 /** The procedures that make sense without a computer and its projects. */
 const CHAT_SKILLS = new Set([SIR_CODE_SKILL.name, 'brainstorming', 'research-with-sources', 'find-past-work', 'save-usage'])
 
-/** In Chat mode only those; in the cloud the app's guide says first where it is read. */
+/** In Chat mode only those; without a computer the app's guide says first where it is read. */
 const skillsHere = (env: ServiceEnv, entries: SkillEntry[]): SkillEntry[] =>
   !env.TOOLS
     ? entries
     : entries
         .filter((entry) => !entry.builtin || CHAT_SKILLS.has(entry.name))
-        .map((entry) => (env.CLOUD && entry.name === SIR_CODE_SKILL.name && entry.builtin ? { ...entry, builtin: { ...entry.builtin, content: () => `${CLOUD_NOTE}\n\n${SIR_CODE_SKILL.content()}` } } : entry))
+        .map((entry) => (env.CLOUD && entry.name === SIR_CODE_SKILL.name && entry.builtin ? { ...entry, builtin: { ...entry.builtin, content: () => `${noComputerNote(Boolean(env.CLOUD?.phone))}\n\n${SIR_CODE_SKILL.content()}` } } : entry))
 
 type ServiceList = { skills?: FoundSkill[]; skipped?: SkippedSkill[]; home?: string; notOpen?: boolean }
 

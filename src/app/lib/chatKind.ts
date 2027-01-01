@@ -3,9 +3,9 @@
 // computer to work on, so every new chat is in Chat mode.
 
 import type { ChatKind } from '../../shared/types'
-import { inCloud } from './transport'
+import { noComputer } from './transport'
 
 const KEY = 'sircode:chat-kind'
 
-export const readChatKind = (): ChatKind => (inCloud() || globalThis.localStorage?.getItem(KEY) === 'chat' ? 'chat' : 'code')
+export const readChatKind = (): ChatKind => (noComputer() || globalThis.localStorage?.getItem(KEY) === 'chat' ? 'chat' : 'code')
 export const writeChatKind = (kind: ChatKind): void => localStorage.setItem(KEY, kind)

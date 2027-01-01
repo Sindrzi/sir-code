@@ -9,7 +9,7 @@ import { byComputer } from '../lib/platform'
 import { api, useModels, useSaveSettings, useSettings } from '../lib/api'
 import { cx } from '../lib/cx'
 import { costLabel, tokenCount } from '../lib/format'
-import { inCloud } from '../lib/transport'
+import { inPhone, noComputer } from '../lib/transport'
 import { periodStarts, resetLabel, shareLabel } from '../lib/usageReport'
 import { Button, Dialog, Spinner, useToast } from './ui'
 
@@ -158,7 +158,7 @@ function Report({ chatId, onClose, ...actions }: Actions & { chatId?: string; on
         {insights.basis === 'cost'
           ? 'Shares are of the estimated cost at published prices; your plan may weigh models differently. '
           : 'Shares are of the tokens used, with a cached token counted as a tenth of a new one, because not every model here has a known price. '}
-        Counted {inCloud() ? 'in the cloud' : 'on this computer'} since {since}, subagents included. Earlier replies were not measured reliably and are left out, and so are deleted chats.
+        Counted {inPhone() ? 'on this phone' : noComputer() ? 'in the cloud' : 'on this computer'} since {since}, subagents included. Earlier replies were not measured reliably and are left out, and so are deleted chats.
         {insights.partial && ' Only the newest 3,000 replies were looked at.'}
       </p>
     </div>

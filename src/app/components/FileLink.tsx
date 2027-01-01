@@ -8,7 +8,7 @@ import { chatOnScreen } from '../lib/chatTabs'
 import { findCloudFile } from '../lib/cloudFiles'
 import { cx } from '../lib/cx'
 import { desktop, type ServerPlan, type ServerStart } from '../lib/desktop'
-import { inCloud } from '../lib/transport'
+import { noComputer } from '../lib/transport'
 import { useToast } from './ui'
 
 /** The folder that paths of this chat are read from. Null for a chat without one. */
@@ -37,7 +37,7 @@ const KEPT_CLOUD = 5 * 60_000
 const asked = new Map<string, { at: number; answer: Promise<Found> }>()
 function findPath(text: string, base: string | null, chat: string): Promise<Found> {
   const files = desktop()?.files
-  const cloud = inCloud()
+  const cloud = noComputer()
   if (!files?.find && !cloud) return Promise.resolve(null)
   const key = `${chat}\n${base ?? ''}\n${text}`
   const known = asked.get(key)
@@ -102,7 +102,7 @@ export function useOpenPath() {
   const chat = useContext(FileChat)
   const toast = useToast()
   return async (path: string, how: 'open' | 'menu' = 'open') => {
-    if (inCloud()) return openAttachmentPreview([{ label: path.split('/').at(-1) || path, mention: { kind: 'file', ref: path, place: { conversationId: chat } } }])
+    if (noComputer()) return openAttachmentPreview([{ label: path.split('/').at(-1) || path, mention: { kind: 'file', ref: path, place: { conversationId: chat } } }])
     const files = desktop()?.files
     if (!files) return toast('Open this file in the desktop app.', 'danger')
     try {
@@ -171,7 +171,7 @@ export function FileLink({ path, children }: { path: string; children: ReactNode
         onAuxClick={(event) => event.button === 1 && on('open')(event)}
         onContextMenu={on('menu')}
         draggable={false}
-        title={inCloud() ? `Open ${path}` : `Open ${path} in the side panel · right click for more`}
+        title={noComputer() ? `Open ${path}` : `Open ${path} in the side panel · right click for more`}
         className="cursor-pointer break-words rounded-[3px] font-medium text-accent underline decoration-accent/40 decoration-1 underline-offset-2 transition-colors hover:bg-accent-soft/60 hover:decoration-accent"
       >
         {children}

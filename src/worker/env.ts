@@ -29,8 +29,10 @@ export interface Env {
   TOOLS?: ReadonlySet<string>
   /** Files only in the folder of this chat (shared/chatPlace.ts). */
   OWN_FILES?: string
-  // What is different in the cloud. Absent on the computer.
+  // What is different without a computer. Absent on one.
   CLOUD?: {
+    /** The app runs in the person's phone itself, not at the service. */
+    phone?: true
     /** Why an address may not be a provider's, or null. */
     refuse(address: string): string | null
     /** Whether its work was let go on purpose, because no phone was there, and not cut off. */

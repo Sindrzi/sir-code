@@ -265,18 +265,39 @@ Plugins → Skills hides it from the agent. The files are read by
 
 ## Your phone
 
-The phone app works in two ways, and Settings → Cloud or computer changes between
-them.
+The phone app works in three ways, and Settings → Where it works changes between
+them. Each has its own chats, keys and settings.
 
-### Without a computer
+### On the phone itself, as a guest
 
-With an account, the agent works in the cloud: chats, web search, pictures,
+No account and no computer: the whole agent runs in the app, with your own key of an
+AI provider. Chats, projects, memory, web search, pictures, documents, charts, web
+pages and short Python programs work; commands and folders of code do not. Your
+messages go to your provider and to nobody else, and what the agent looks for on the
+web to Exa, or to the search API you add in Settings → Search.
+
+- The chats and keys are only on the phone. Deleting the app or losing the phone
+  loses them; they are not in Android's backup. A chat can be exported. All files of
+  the chats together may take 500 MB.
+- The keys are encrypted, and what opens them is in the Android Keystore.
+- Android puts an app to sleep soon after you leave it. A reply then pauses and goes
+  on when you open the app.
+- The chats of a guest do not move into an account yet.
+
+It is the same code as in the cloud and on the computer (`src/worker/`), in a worker
+of the page with SQLite in the page's own storage: `mobile/src/engine.ts` and
+`src/worker/phone/`. Android can empty that storage when the phone is almost full, so
+a second copy of the database is in the app's own files.
+
+### In the cloud, with an account
+
+The agent works at the service: chats, web search, pictures,
 documents, charts and web pages, but no commands and no folders of code. You add
 the keys of your AI providers on the phone; the service keeps them encrypted, uses
 them, and can read the chats it answers. Replies go on for two minutes after the
 app is closed, and then when it is open again.
 
-Short Python programs run on the phone (`src/app/remote/python.ts`), in a frame
+In both, short Python programs run on the phone (`src/app/remote/python.ts`), in a frame
 without an origin and without network that gets only copies of the chat's files.
 Python comes with the app; a package such as pandas or python-docx is downloaded
 once, and used only when its hash is the one the app knows. There are no other
@@ -548,5 +569,5 @@ Every `/api/*` route is scoped by `owner_sub`, which is the local user unless an
 optional session is present; mutations must also be same-origin. The Worker refuses
 any model that is not allowed, caps messages at `MAX_MESSAGE_CHARS`, has the
 chat's model sum up a conversation before its window is full (`compact.ts`), and allows
-`DAILY_MESSAGE_LIMIT` replies per UTC day. Personalised responses are
+`DAILY_MESSAGE_LIMIT` replies per UTC day (none for a guest on the phone). Personalised responses are
 `Cache-Control: private, no-store`.

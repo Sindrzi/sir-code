@@ -12,7 +12,7 @@ import { cx } from '../lib/cx'
 import { useNewChatReplaces } from '../lib/newChats'
 import { byComputer } from '../lib/platform'
 import { chatCount, closedProjects, projectChats, projectsByActivity, setProjectClosed, sidebarChats } from '../lib/projects'
-import { inCloud } from '../lib/transport'
+import { noComputer } from '../lib/transport'
 import { ConversationRow } from './ConversationRow'
 import { useProjectDialogs } from './ProjectDialogs'
 import { Button, Menu, useToast } from './ui'
@@ -145,7 +145,7 @@ export function ProjectGroups({ projects, conversations, stateOf }: { projects: 
           All {sorted.length} projects
         </Link>
       )}
-      {projects?.length === 0 && <p className="px-3 pb-1 text-[12.5px] leading-snug text-faint">{inCloud() ? 'Chats that share instructions, files and memory.' : 'Chats that share a folder, instructions and secrets.'}</p>}
+      {projects?.length === 0 && <p className="px-3 pb-1 text-[12.5px] leading-snug text-faint">{noComputer() ? 'Chats that share instructions, files and memory.' : 'Chats that share a folder, instructions and secrets.'}</p>}
     </section>
   )
 }

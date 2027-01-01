@@ -30,6 +30,7 @@ import { queue } from './routes/queue'
 import { schedules } from './routes/schedules'
 import { rules } from './routes/rules'
 import { search } from './routes/search'
+import { searchApis } from './routes/searchApis'
 import { secrets } from './routes/secrets'
 import { skills } from './routes/skills'
 import { tasks } from './routes/tasks'
@@ -97,6 +98,7 @@ api.route('/subagents', subagents)
 api.route('/queue', queue)
 api.route('/schedules', schedules)
 api.route('/search', search)
+api.route('/search-apis', searchApis)
 api.route('/secrets', secrets)
 api.route('/voice', voice)
 api.route('/tasks', tasks)

@@ -18,7 +18,7 @@ import { onOfferedFiles } from '../lib/phone'
 import { isTouch, usePhone } from '../lib/phoneLayout'
 import { skillsForMenu, useSkills } from '../lib/skills'
 import { wordsFor } from '../lib/returnedWords'
-import { inCloud } from '../lib/transport'
+import { noComputer } from '../lib/transport'
 import { rememberTyped, useComposerKeys } from '../lib/useComposerKeys'
 import { useComposerMentions } from '../lib/useComposerMentions'
 import { checkAgain, dictate, dropNote, openBox, sendWaits, sentFrom, useDictations } from '../lib/dictations'
@@ -353,7 +353,7 @@ export function Composer({
   const commandMenu: MenuEntry[] =
     typingCommand && !menuClosed
       ? [
-          ...SLASH_COMMANDS.filter((command) => commandMatches(command, value.slice(1).toLowerCase(), true) && !(inCloud() && ['memory', 'init'].includes(command.name))),
+          ...SLASH_COMMANDS.filter((command) => commandMatches(command, value.slice(1).toLowerCase(), true) && !(noComputer() && ['memory', 'init'].includes(command.name))),
           ...usableCommands(custom)
             .filter((command) => command.name.startsWith(value.slice(1).toLowerCase()) || (value.length > 2 && command.name.includes(`:${value.slice(1).toLowerCase()}`)))
             .map((command) => ({ name: command.name, usage: `/${command.name}${command.argumentHint ? ` ${command.argumentHint}` : ''}`, description: command.description, custom: command })),

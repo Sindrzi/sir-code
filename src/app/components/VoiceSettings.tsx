@@ -17,7 +17,7 @@ import {
   type VoiceStatus,
 } from '../../shared/voice'
 import { cx } from '../lib/cx'
-import { inCloud } from '../lib/transport'
+import { noComputer } from '../lib/transport'
 import { useDownloadModel, useSaveVoice, useVoice } from '../lib/voiceApi'
 import { loadComputerVoices, VoiceSpeaker } from '../lib/voiceSpeaker'
 import { SettingsIntro } from './SettingsIntro'
@@ -246,7 +246,7 @@ export function VoiceSettings() {
                 ? 'Whisper on this computer: free, offline and private. The recording never leaves it.'
                 : hearing
                   ? 'Speech recognition through an API. Your recordings are sent there.'
-                  : inCloud() ? 'Choose an API from Settings → AI providers.' : 'Open the desktop app to listen on this computer, or choose an API.'
+                  : noComputer() ? 'Choose an API from Settings → AI providers.' : 'Open the desktop app to listen on this computer, or choose an API.'
             }
           >
             <EngineSelect label="Listens with" value={hearing} models={hearers} onChange={(id) => change(id === COMPUTER ? { hearing: 'computer' } : { hearing: 'api', hearModel: id })} />

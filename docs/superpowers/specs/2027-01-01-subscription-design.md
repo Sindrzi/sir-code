@@ -1,7 +1,7 @@
 # Guest, konto i pakiety Plus oraz Pro
 
-Status: **plan, czeka na zatwierdzenie. Start jako Guest i konta są zbudowane,
-pakiety nie.** Zamówiony 1 stycznia 2027, tego samego dnia rozszerzony przez
+Status: **kierunek zatwierdzony. Start jako Guest, konta i Guest na telefonie są
+zbudowane, pakiety nie.** Zamówiony 1 stycznia 2027, tego samego dnia rozszerzony przez
 właściciela o obrazy i VM. Zastępuje plany, kredyty i ceny VM z
 `2026-12-23-sir-code-product-design.md`.
 
@@ -22,7 +22,7 @@ właściciela o obrazy i VM. Zastępuje plany, kredyty i ceny VM z
 | Własne klucze AI, obrazów, głosu, OCR, szukania, konektory | tak | tak | tak |
 | Modele AI i obrazy od nas | nie | nie | **tak** |
 | Te same czaty na urządzeniach | Wi‑Fi albo własna chmura | w chmurze konta | w chmurze konta |
-| Telefon bez komputera | **do zbudowania:** agent w telefonie, na własnym kluczu | agent w chmurze, na własnym kluczu | agent w chmurze, na naszych modelach |
+| Telefon bez komputera | agent w telefonie, na własnym kluczu | agent w chmurze, na własnym kluczu | agent w chmurze, na naszych modelach |
 | Praca przy wyłączonym PC, sam czat | na własnym serwerze | 2 minuty po wyjściu, potem po powrocie | **do końca zadania** |
 | Praca przy wyłączonym PC, kod i komendy | na własnym serwerze | na własnym serwerze | **na VM od nas** |
 
@@ -30,19 +30,22 @@ Pakiet niczego nie zabiera: własny klucz działa zawsze i nie ma naszych limit�
 
 ### Guest na telefonie
 
-Dziś telefon bez komputera wymaga konta. To nie zgadza się z „Guest podłącza
-wszystko sam”.
+**Zbudowane.** Bez tego telefon bez komputera wymagał konta, a to nie zgadza się
+z „Guest podłącza wszystko sam”.
 
 | Droga | Zysk | Koszt |
 |---|---|---|
-| **Agent w samym telefonie (wybór)** | nic nie trafia do nas, działa bez uruchomionej usługi, nic nas nie kosztuje | odpowiedź zatrzymuje się, gdy Android uśpi aplikację; do zbudowania |
+| **Agent w samym telefonie (wybór)** | nic nie trafia do nas, działa bez uruchomionej usługi, nic nas nie kosztuje | odpowiedź zatrzymuje się, gdy Android uśpi aplikację |
 | Bezimienne miejsce w naszej chmurze | szybkie do zrobienia, odpowiedź trwa dłużej | Guest miał nie mieć chmury; płacimy za każdego i łatwo to nadużyć |
 | Tylko z własnym komputerem | już działa | bez komputera Guest nie ma nic |
 
 To ten sam serwer czatów co w chmurze, uruchomiony w telefonie na jego własnej
-bazie. Potrzebuje od systemu dwóch rzeczy: SQLite i wysyłania żądań z odpowiedzią na
-żywo. **Do sprawdzenia próbą przed budową:** żądania muszą iść przez część natywną,
-bo dostawcy AI nie odpowiadają stronom w przeglądarce.
+bazie (SQLite w pamięci strony, z drugą kopią w plikach aplikacji). Żądania idą
+przez część natywną, bo dostawcy AI nie odpowiadają stronom w przeglądarce.
+
+Czego jeszcze nie ma: przenoszenia czatów gościa do konta (razem z punktem 2) i
+synchronizacji gościa z telefonu przez Wi‑Fi albo własną chmurę. Zgubiony telefon
+to zgubione czaty; można je eksportować.
 
 ### Własny serwer
 
@@ -219,9 +222,10 @@ Darmowy plan Cloudflare na to nie wystarczy: 10 ms procesora na żądanie i 100 
 
 Każdy punkt to osobny kawałek pracy i działa sam.
 
-1. **Guest na telefonie** na własnym kluczu. Nie potrzebuje usługi, płatności ani
-   zgód.
-2. Uruchomienie kont, najpierw tylko dla właściciela (kod jest gotowy).
+1. ~~**Guest na telefonie** na własnym kluczu.~~ Zrobione. Nie potrzebuje usługi,
+   płatności ani zgód.
+2. Uruchomienie kont, najpierw tylko dla właściciela (kod jest gotowy), i
+   przenoszenie czatów gościa do konta.
 3. Licznik i trzy okna w `Account`, z testami na rezerwacje i dwa urządzenia naraz.
 4. Modele i obrazy od nas przez tę usługę, tylko dla właściciela, z twardym limitem.
 5. Ekrany: pakiet, paski, karta przy limicie.

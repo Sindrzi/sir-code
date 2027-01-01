@@ -109,11 +109,13 @@ const phonePage = (): Plugin[] => [
   },
 ]
 
-// The same screens as the desktop, without the Worker: the computer answers.
+// The same screens as the desktop. What answers is the computer, the service, or the agent in the phone.
 export default defineConfig({
   root: fileURLToPath(new URL('..', import.meta.url)),
-  resolve: { alias: pageless },
+  resolve: { alias: { ...pageless, 'node:async_hooks': at('src/noHooks.ts') } },
   plugins: [react(), tailwindcss(), phonePage()],
   define: { 'import.meta.env.VITE_SIRCODE_SERVICE': JSON.stringify(service) },
+  // The agent of a guest (src/engine.ts).
+  worker: { format: 'es' },
   build: { outDir: 'mobile/www', emptyOutDir: true, target: 'chrome111', chunkSizeWarningLimit: 4000 },
 })
