@@ -212,6 +212,7 @@ const TABLE = 'a constant table'
 
 /** Module state that is the same for every account, with the reason. */
 const SHARED: Record<string, string> = {
+  'scope.ts required': 'whether scopes are required at all, the same for everyone',
   'ai.ts modelCache': 'finished public model lists, by address',
   'ai.ts stillThinking': 'which models ignore Off, by address',
   'modelCatalog.ts kept': 'the public models.dev catalog, by address',

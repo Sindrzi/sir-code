@@ -10,7 +10,7 @@
     "build": "vite build && node scripts/postbuild.mjs",
     "package": "bun scripts/package.mjs",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p relay",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p relay && tsc --noEmit -p cloud",
     "test": "bun test tests"
   },
   "dependencies": {
