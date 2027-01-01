@@ -78,4 +78,6 @@ const target = platform === 'win32' ? ['--win'] : platform === 'darwin' ? ['--ma
 run(
   process.execPath,
   ['x', 'electron-builder', ...target, ...(flag('dir') ? ['--dir'] : []), `--${cpu}`, '--projectDir', app, '--config', path.join(root, 'build', 'electron-builder.mjs'), '--publish', flag('publish') ? 'always' : 'never'],
+  // A build of a pull request is otherwise left unsigned. There is no certificate here to protect: build/electron-builder.mjs signs without one.
+  { env: { ...process.env, CSC_FOR_PULL_REQUEST: 'true' } },
 )
