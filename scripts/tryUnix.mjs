@@ -162,7 +162,14 @@ const removeWith = async (kind, kinds, gone) => {
   await start(kind)
   await until('its window is there', () => inWindow('Boolean(window.sircodeDesktop.uninstall)').catch(() => false), 60)
   void inWindow(`window.sircodeDesktop.uninstall.run(${JSON.stringify(kinds)})`).catch(() => {})
-  await until('the program is gone', gone, 90)
+  await until('the program is gone', gone, 90).catch((error) => {
+    // What it waits for: a question on the screen, the system's password, a lock.
+    for (const line of ['ps -eo pid,ppid,stat,etimes,args | grep -v "]$" | tail -60', `ls -la '${data}'`, ...(mac ? [] : ['command -v pkexec', 'sudo -n ls -la /etc/polkit-1/rules.d', 'timeout 20 pkexec id', 'xwininfo -root -tree | head -40'])]) {
+      const { stdout, stderr } = spawnSync('sh', ['-c', line], { encoding: 'utf8' })
+      say(`$ ${line}\n${stdout}${stderr}`)
+    }
+    throw error
+  })
 }
 
 /** The same app as version 99, with what the updater reads. */
