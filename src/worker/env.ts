@@ -33,6 +33,10 @@ export interface Env {
   CLOUD?: {
     /** Why an address may not be a provider's, or null. */
     refuse(address: string): string | null
+    /** Whether its work was let go on purpose, because no phone was there, and not cut off. */
+    paused(): boolean
+    /** How often a running reply is written down, in ms. Every row written counts against the day's. */
+    draftEvery: number
   }
 }
 

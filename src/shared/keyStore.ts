@@ -1,7 +1,7 @@
 // The system's own key manager, as the desktop service, the Worker and
 // Settings speak of it.
 
-export type KeyStoreKind = 'windows' | 'macos' | 'linux' | 'none'
+export type KeyStoreKind = 'windows' | 'macos' | 'linux' | 'cloud' | 'none'
 /** Where keys go. With a `reason` they cannot go there now; with kind 'none' there is no such place. */
 export type KeyStoreStatus = { kind: KeyStoreKind; reason?: string }
 
@@ -16,6 +16,7 @@ export const STORE_NAME: Record<KeyStoreKind, string> = {
   windows: 'Credential Manager',
   macos: 'Keychain',
   linux: "this system's keyring",
+  cloud: 'Sir Code’s service',
   none: "the system's key manager",
 }
 

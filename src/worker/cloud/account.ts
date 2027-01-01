@@ -30,7 +30,13 @@ const WRITES_A_DAY = 3_000
 export const TOKEN = /^([0-9a-f]{32})\.([\w-]{11})\.([\w-]{43})$/
 const NAME = /^[0-9a-f]{40}$/
 
-const say = (status: number, error: string, message: string) => Response.json({ error, message }, { status })
+export const say = (status: number, error: string, message: string) => Response.json({ error, message }, { status })
+export const signedOut = () => say(401, 'signed-out', 'This device is signed out.')
+/** Whose request it is, as it says itself: its secret has still to be checked. */
+export function tokenOf(request: Request): { account: string; device: string; own: string } | null {
+  const [, account, device, own] = TOKEN.exec((request.headers.get('authorization') ?? '').replace(/^Bearer /, '')) ?? []
+  return account && device && own ? { account, device, own } : null
+}
 
 export class Account extends DurableObject<CloudEnv> {
   private readonly sql = this.ctx.storage.sql
@@ -61,26 +67,50 @@ export class Account extends DurableObject<CloudEnv> {
   }
 
   override async fetch(request: Request): Promise<Response> {
-    const [, , device = '', own = ''] = TOKEN.exec((request.headers.get('authorization') ?? '').replace(/^Bearer /, '')) ?? []
-    const hash = await sha256(own)
-    const here = this.exists && this.sql.exec<{ id: string; seen_at: number }>(`SELECT id, seen_at FROM devices WHERE id = ? AND secret = ?`, device, hash).toArray()[0]
-    if (!here) return say(401, 'signed-out', 'This device is signed out.')
-    if (Date.now() - here.seen_at > 60 * 60_000) this.sql.exec(`UPDATE devices SET seen_at = ? WHERE id = ?`, Date.now(), device)
+    const { device, own } = tokenOf(request) ?? { device: '', own: '' }
+    if (!(await this.knows(device, own))) return signedOut()
 
     const [, , what, name, id] = new URL(request.url).pathname.split('/')
     const asked = `${request.method} ${what}${name ? '/…' : ''}`
     if (asked === 'GET account') return this.about(device)
     if (asked === 'DELETE account') return this.remove()
     if (asked === 'DELETE account/…' && name === 'devices' && id) {
-      this.sql.exec(`DELETE FROM devices WHERE id = ?`, id === 'here' ? device : id)
+      const gone = id === 'here' ? device : id
+      this.sql.exec(`DELETE FROM devices WHERE id = ?`, gone)
+      await this.brain().leave(gone)
       return Response.json({ ok: true })
     }
-    if (asked === 'GET chats') return this.list(request.headers.get('if-none-match'))
-    if (what === 'chats' && NAME.test(name ?? '')) {
+    if (what === 'chats') return this.chats(request)
+    return say(404, 'not_found', 'There is nothing here.')
+  }
+
+  /** What is asked of the chats. The account's own agent in the cloud asks it too, without a token. */
+  async chats(request: Request): Promise<Response> {
+    const [, , , name] = new URL(request.url).pathname.split('/')
+    if (!name && request.method === 'GET') return this.list(request.headers.get('if-none-match'))
+    if (NAME.test(name ?? '')) {
       if (request.method === 'GET') return this.chat(name!)
       if (request.method === 'PUT') return this.put(name!, request)
     }
     return say(404, 'not_found', 'There is nothing here.')
+  }
+
+  /** Whether this is a device of the account. */
+  async knows(device: string, own: string): Promise<boolean> {
+    const hash = await sha256(own)
+    const here = this.exists && this.sql.exec<{ seen_at: number }>(`SELECT seen_at FROM devices WHERE id = ? AND secret = ?`, device, hash).toArray()[0]
+    if (!here) return false
+    if (Date.now() - here.seen_at > 60 * 60_000) this.sql.exec(`UPDATE devices SET seen_at = ? WHERE id = ?`, Date.now(), device)
+    return true
+  }
+
+  private brain() {
+    return this.env.BRAIN.get(this.env.BRAIN.idFromName(this.row().id))
+  }
+
+  /** For the account's agent in the cloud, which keeps its chats the same as these. */
+  async chatKey(): Promise<string> {
+    return this.row().chat_key
   }
 
   private used() {
@@ -96,6 +126,7 @@ export class Account extends DurableObject<CloudEnv> {
   private async remove(): Promise<Response> {
     // The desk first: if it fails, the token still works and the person can try again.
     await this.env.DESK.get(this.env.DESK.idFromName('desk')).forget(this.row().id)
+    await this.brain().clear()
     await this.ctx.storage.deleteAll()
     return Response.json({ ok: true })
   }

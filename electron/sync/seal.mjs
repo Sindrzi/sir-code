@@ -19,8 +19,8 @@ const derive = promisify(scrypt)
 /** Said to the person: the password is wrong, or someone changed the file. */
 export class SealError extends Error {}
 
-/** A key of 32 bytes as the two it is used as: one for contents, one for names. */
-export function sealWith(key) {
+/** A key of 32 bytes as the two it is used as: one for contents, one for names. `most` is how large a chat may be once it is open. */
+export function sealWith(key, most = MOST) {
   const part = (use) => Buffer.from(hkdfSync('sha256', key, Buffer.alloc(0), `sir-code-sync-1 ${use}`, 32))
   const content = part('content')
   const names = part('names')
@@ -46,7 +46,7 @@ export function sealWith(key) {
       } catch {
         throw new SealError('A file there was made with another password, or it is damaged.')
       }
-      return unpack(packed, { maxOutputLength: MOST })
+      return unpack(packed, { maxOutputLength: most })
     },
   }
 }

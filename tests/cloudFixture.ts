@@ -15,15 +15,17 @@ const build = async () => {
   return built.outputs[0].text()
 }
 
-export async function startCloud(bindings: Record<string, string> = {}) {
+/** `outbound` answers what the service asks of the internet. */
+export async function startCloud(bindings: Record<string, string> = {}, outbound?: (request: Request) => Response | Promise<Response>) {
   const mf = new Miniflare(convertV4MiniflareOptions({
     name: 'cloud',
     modules: true,
     script: await (code ??= build()),
     compatibilityDate: '2026-09-29',
-    compatibilityFlags: ['nodejs_als'],
+    compatibilityFlags: ['nodejs_compat'],
     durableObjects: { BRAIN: { className: 'Brain', useSQLite: true }, DESK: { className: 'Desk', useSQLite: true }, ACCOUNT: { className: 'Account', useSQLite: true } },
     bindings,
+    ...(outbound ? { outboundService: outbound as never } : {}),
     port: 0,
   }))
   const origin = (await mf.ready).origin

@@ -1,7 +1,7 @@
 // The keys of AI providers and the tokens of sign-ins. In the desktop app they
 // are in the system's own key manager, and the database has only `key_ref`, the
 // name of the entry. Without one they stay in their columns, as in the browser
-// version and in the cloud.
+// version. In the cloud the account's own object is the key manager (cloud/keys.ts).
 //
 // One rule tells which counts: a value in the columns is the newer one. So a
 // token that the key manager did not take is safe in the database, and is moved
@@ -36,8 +36,6 @@ export function forgetOldKeys(at = now()): void {
 }
 
 async function ask<T>(env: ServiceEnv, action: string, body: object, wait = WAIT): Promise<T> {
-  // The cloud keeps its keys in a way of its own.
-  if (env.SERVICE) throw new KeyStoreError('missing')
   let answer: T & { error?: string; code?: KeyStoreCode }
   try {
     const response = await callService(env, `/keys/${action}`, { json: body, signal: AbortSignal.timeout(wait) })
@@ -108,7 +106,12 @@ export const readKey = async (env: KeyEnv, stored: string, ref: string): Promise
 /** Puts a key where keys go now, and says what the row has to hold. */
 export async function keepKey(env: ServiceEnv, ref: string, value: string): Promise<{ stored: string; ref: string }> {
   if (!value) return { stored: '', ref: '' }
-  const { kind } = env.SERVICE ? { kind: 'none' } : await keyStore(env).status()
+  const { kind } = await keyStore(env).status()
+  // The cloud never writes a key down as it is.
+  if (env.CLOUD) {
+    await keyStore(env).set(ref, value)
+    return { stored: '', ref }
+  }
   if (kind === 'none') return { stored: value, ref: '' }
   try {
     await keyStore(env).set(ref, value)
@@ -121,7 +124,7 @@ export async function keepKey(env: ServiceEnv, ref: string, value: string): Prom
 
 /** Deletes an entry. Throws while the key manager refuses; without one to ask, it goes when there is one again. */
 export async function dropKey(env: ServiceEnv, db: D1Database, ref: string): Promise<void> {
-  if (!ref || env.SERVICE) return
+  if (!ref) return
   try {
     await keyStore(env).remove(ref)
   } catch (error) {
@@ -296,7 +299,6 @@ async function clean(env: Env, db: D1Database, owner: string): Promise<void> {
  */
 export async function moveKeys(env: Env, db: D1Database, owner: string, { force = false } = {}): Promise<void> {
   forgetOldKeys()
-  if (env.SERVICE) return
   let refused: unknown
   if (force || now() >= nextLook.get()) {
     nextLook.set(now() + LOOK_EVERY)
@@ -390,9 +392,8 @@ const namesOf = async (db: D1Database, owner: string) =>
       .all<Names>()
   ).results
 
-/** Where the keys are, for Settings. Null in the cloud, which has its own way. */
-export async function keysPlace(env: Env, db: D1Database, owner: string): Promise<KeysPlace | null> {
-  if (env.SERVICE) return null
+/** Where the keys are, for Settings. */
+export async function keysPlace(env: Env, db: D1Database, owner: string): Promise<KeysPlace> {
   const [{ kind, reason }, names, lost, leaving] = await Promise.all([keyStore(env).status(), namesOf(db, owner), goneRefs(db), toDrop(db)])
   const moved = names.filter(({ held }) => !held)
   const gone = moved.filter(({ key_ref }) => lost.has(key_ref)).length
@@ -411,16 +412,15 @@ const IN_FILES = "The Sir Code app's own files search-apis.json and chatgpt-auth
 export async function removeAllKeys(env: Env, db: D1Database, owner: string): Promise<string | null> {
   const refs = [...new Set([...(await namesOf(db, owner)).map(({ key_ref }) => key_ref), ...(await toDrop(db))])].filter(Boolean)
   // First the notes, so a stop from here on forgets no entry.
-  for (const ref of env.SERVICE ? [] : refs) await note(db, ref, 'drop')
+  for (const ref of refs) await note(db, ref, 'drop')
   memory.clear()
   await db.batch([
-    ...(env.SERVICE ? [] : [mustClean(db, owner)]),
+    mustClean(db, owner),
     db.prepare(`DELETE FROM ai_connections WHERE owner_sub = ? AND (api_key <> '' OR key_ref <> '' OR account <> '')`).bind(owner),
     db.prepare(`DELETE FROM chatgpt_accounts WHERE owner_sub = ?`).bind(owner),
     db.prepare(`DELETE FROM opencode_accounts WHERE owner_sub = ?`).bind(owner),
     db.prepare(`DELETE FROM opencode_logins WHERE owner_sub = ?`).bind(owner),
   ])
-  if (env.SERVICE) return null
   const { kind } = await keyStore(env).status()
   let unsure = false
   let { left, code } = await ask<{ left: number; code?: KeyStoreCode }>(env, 'clear', { place: await placeOf(db) }).catch((error: KeyStoreError) => {

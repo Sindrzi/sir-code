@@ -4,7 +4,8 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
 
-import { send, sirCodeStore } from './stores.mjs'
+import { sirCodeStore } from './sirCodeStore.mjs'
+import { send } from './stores.mjs'
 
 const WHERE = 'Sir Code'
 const WAIT = 5 * 60_000
@@ -90,6 +91,6 @@ export function createAccount({ base, openExternal, device, wait = WAIT }) {
     remove: (token) => ask('/v1/account', 'DELETE', undefined, bearer(token)),
 
     /** The chats of the account as a place (stores.mjs). */
-    store: (token) => sirCodeStore({ base: `${base}/v1`, where: WHERE, headersFor: () => bearer(token) }),
+    store: (token) => sirCodeStore({ base: `${base}/v1`, where: WHERE, request: send, headersFor: () => bearer(token) }),
   }
 }

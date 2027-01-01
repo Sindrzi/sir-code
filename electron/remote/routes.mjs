@@ -178,16 +178,18 @@ export const ROUTES = {
 // An id has no dots, percent signs or slashes, so nothing in its place can
 // lead the server to another route.
 const ID = '[A-Za-z0-9_-]{1,200}'
-const TABLE = Object.entries(ROUTES).map(([route, kind]) => {
-  const [method, path] = route.split(' ')
-  return { method, kind, pattern: new RegExp(`^${path.replace(/:\w+/g, ID)}$`) }
-})
+export const tableOf = (routes) =>
+  Object.entries(routes).map(([route, kind]) => {
+    const [method, path] = route.split(' ')
+    return { method, kind, pattern: new RegExp(`^${path.replace(/:\w+/g, ID)}$`) }
+  })
+const TABLE = tableOf(ROUTES)
 
 /** The kind of a route; `no` for everything that is not listed. */
-export function routeKind(method, path) {
+export function routeKind(method, path, table = TABLE) {
   if (typeof method !== 'string' || typeof path !== 'string' || path.includes('#')) return 'no'
   const [name] = path.split('?', 1)
-  const kinds = TABLE.filter((route) => route.method === method && route.pattern.test(name)).map((route) => route.kind)
+  const kinds = table.filter((route) => route.method === method && route.pattern.test(name)).map((route) => route.kind)
   return kinds.length && !kinds.includes('no') ? kinds[0] : 'no'
 }
 

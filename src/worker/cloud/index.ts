@@ -2,29 +2,45 @@
 // it has 10 ms of computing for each. Which account that is comes from the token
 // alone, and the account's own object checks it.
 
-import { TOKEN } from './account'
+import { say, signedOut, tokenOf } from './account'
 import type { CloudEnv } from './brain'
 
 export { Account } from './account'
 export { Brain } from './brain'
 export { Desk } from './desk'
 
-const passed = async (answer: Promise<Response>) => {
-  const response = new Response((await answer).body, await answer)
+/** The phone's app, which is a page of its own there. Nothing else in a browser may read an answer. */
+const PHONE = 'https://localhost'
+
+const passed = async (answer: Response | Promise<Response>, request: Request) => {
+  const from = await answer
+  const response = new Response(from.body, from)
   response.headers.set('cache-control', 'no-store')
   response.headers.set('x-content-type-options', 'nosniff')
+  if (request.headers.get('origin') === PHONE) {
+    response.headers.set('access-control-allow-origin', PHONE)
+    response.headers.set('access-control-expose-headers', 'etag, content-disposition, x-sircode-missing-pictures')
+  }
   return response
 }
 
 export const route = async (request: Request, env: CloudEnv): Promise<Response> => {
   const { pathname } = new URL(request.url)
-  if (pathname.startsWith('/v1/auth/')) return passed(env.DESK.get(env.DESK.idFromName('desk')).fetch(request))
-  if (/^\/v1\/(?:account|chats)(?:\/|$)/.test(pathname)) {
-    const account = TOKEN.exec((request.headers.get('authorization') ?? '').replace(/^Bearer /, ''))?.[1]
-    if (!account) return Response.json({ error: 'signed-out', message: 'This device is signed out.' }, { status: 401 })
-    return passed(env.ACCOUNT.get(env.ACCOUNT.idFromName(account)).fetch(request))
+  if (request.method === 'OPTIONS' && request.headers.get('origin') === PHONE) {
+    return new Response(null, {
+      status: 204,
+      headers: { 'access-control-allow-origin': PHONE, 'access-control-allow-methods': 'GET, POST, PUT, PATCH, DELETE', 'access-control-allow-headers': 'authorization, content-type, if-match, if-none-match', 'access-control-max-age': '86400' },
+    })
   }
-  return new Response('Not found.', { status: 404 })
+  if (pathname.startsWith('/v1/auth/')) return passed(env.DESK.get(env.DESK.idFromName('desk')).fetch(request), request)
+  const what = /^\/v1\/(account|chats|app)(?:\/|$)/.exec(pathname)?.[1]
+  if (!what) return new Response('Not found.', { status: 404 })
+  const token = tokenOf(request)
+  if (!token) return passed(signedOut(), request)
+  if (what !== 'app') return passed(env.ACCOUNT.get(env.ACCOUNT.idFromName(token.account)).fetch(request), request)
+  // Without it the keys of people could not be kept safely.
+  if (!env.KEYS_SECRET) return passed(say(503, 'closed', 'The agent in the cloud is not open yet.'), request)
+  return passed(env.BRAIN.get(env.BRAIN.idFromName(token.account)).fetch(request), request)
 }
 
 export default { fetch: route } satisfies ExportedHandler<CloudEnv>

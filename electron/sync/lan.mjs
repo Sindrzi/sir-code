@@ -11,7 +11,8 @@ import { promisify } from 'node:util'
 
 import { Changed } from './engine.mjs'
 import { sealWith } from './seal.mjs'
-import { folderStore, send, sirCodeStore } from './stores.mjs'
+import { sirCodeStore } from './sirCodeStore.mjs'
+import { folderStore, send } from './stores.mjs'
 
 export const PORT = 4321
 const MOST_BODY = 220 * 1024 * 1024
@@ -214,5 +215,5 @@ export function lanStore({ key, known = null, onFound = () => {}, find = findHos
       return new Response([204, 304].includes(response.status) ? null : bytes, { status: response.status, headers: response.headers })
     }
   }
-  return sirCodeStore({ base: '', where, headersFor: () => ({}), request })
+  return sirCodeStore({ base: '', where, request })
 }

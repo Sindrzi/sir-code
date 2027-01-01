@@ -24,6 +24,7 @@ export function keysPlaceText({ gone = 0, leaving = 0, ...place }: KeysPlace, in
 
 function whereKeysAre({ kind, reason, left, kept }: KeysPlace, open: boolean, inApp: boolean): { text: string; problem?: string } {
   const store = STORE_NAME[kind]
+  if (kind === 'cloud') return { text: `Your keys are kept encrypted in ${store}, because the agent works there, also while this phone is locked.` }
   const others =
     kind === 'macos'
       ? 'macOS asks you before another program reads one.'
@@ -101,7 +102,7 @@ export function KeysPlaceLine({ onChange }: { onChange: () => void }) {
         onClose={() => setRemoving(false)}
         onConfirm={() => void removeAll()}
         title="Remove all keys?"
-        description={`Every API key and sign-in under AI providers${inApp ? ' and Search' : ''} is deleted from this computer, together with its connection. Chats stay. To use one again, connect it again.`}
+        description={`Every API key and sign-in under AI providers${inApp ? ' and Search' : ''} is deleted, together with its connection. Chats stay. To use one again, connect it again.`}
         confirmLabel="Remove all"
       />
     </div>

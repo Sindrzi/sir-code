@@ -8,9 +8,17 @@ export { Account } from '../src/worker/cloud/account'
 export { Desk } from '../src/worker/cloud/desk'
 
 export class Brain extends Real {
+  constructor(ctx: DurableObjectState, env: CloudEnv) {
+    super(ctx, env)
+    const { TIMES } = env as { TIMES?: string }
+    if (TIMES) Object.assign(this.times, JSON.parse(TIMES))
+  }
   override async fetch(request: Request): Promise<Response> {
     const { pathname, search } = new URL(request.url)
-    const [, , what, ...rest] = pathname.split('/')
+    const [, first, what, ...rest] = pathname.split('/')
+    if (first === 'v1') return super.fetch(request)
+    // As when the service starts anew in the middle of work.
+    if (what === 'crash') return this.ctx.abort('The test ends this object.')
     if (what === 'api') return this.ask(`/api/${rest.join('/')}${search}`, { method: request.method, body: request.body, headers: request.headers })
     try {
       if (what === 'schema') return void (await this.inScope(() => ensureSchema({ prepare: this.app.DB!.prepare, batch: this.app.DB!.batch } as D1Database))), Response.json('ok')
@@ -32,7 +40,9 @@ export class Brain extends Real {
 
 export default {
   async fetch(request, env) {
-    const [, account] = new URL(request.url).pathname.split('/')
+    const [, account, id] = new URL(request.url).pathname.split('/')
+    // A signed-in device without the way through the mail; cloudAccount.test.ts goes that way.
+    if (account === 'enter') return Response.json(await env.ACCOUNT.get(env.ACCOUNT.idFromName(id!)).enter({ account: id!, way: 'email', email: `${id!.slice(0, 4)}@example.com`, name: '', device: 'Phone' }))
     // The service as it is; an account of the tests is never called v1.
     return account === 'v1' ? route(request, env) : env.BRAIN.get(env.BRAIN.idFromName(account!)).fetch(request)
   },

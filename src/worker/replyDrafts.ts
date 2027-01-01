@@ -87,10 +87,11 @@ const parse = <T>(value: string, otherwise: T): T => {
 const ended = (step: ActivityStep): ActivityStep =>
   step.kind === 'tool' && (step.tool.status === 'running' || step.tool.status === 'pending') ? { ...step, tool: { ...step.tool, status: 'error', error: CUT_OFF } } : step
 
-type DraftRow = { id: string; replaces: number; text: string; steps: string; duration_ms: number; spent: string; saved_at: number; asked: string; waiting: number; parted: number }
+type DraftRow = { id: string; conversation_id: string; replaces: number; text: string; steps: string; duration_ms: number; spent: string; saved_at: number; asked: string; waiting: number; parted: number }
 
-/** Puts the replies an earlier run of the app left unfinished into their chats. */
-export async function recoverReplies(db: D1Database, owner: string): Promise<void> {
+/** Puts the replies an earlier run of the app left unfinished into their chats, and says which chats got one. */
+export async function recoverReplies(db: D1Database, owner: string): Promise<string[]> {
+  const chats = new Set<string>()
   const rows = (
     await db
       .prepare(
@@ -123,18 +124,21 @@ export async function recoverReplies(db: D1Database, owner: string): Promise<voi
         db.prepare(`UPDATE messages SET content = ?, interrupted = 1, created_at = MAX(created_at, ?) WHERE owner_sub = ? AND id = ? AND content = '' AND interrupted = 0`).bind(row.text, row.saved_at, owner, row.id),
         dropDraft(db, owner, row.id),
       ])
+      chats.add(row.conversation_id)
     } catch (error) {
       // It stays, and the next start tries again.
       console.error('Could not bring back an interrupted reply', error)
     }
   }
+  return [...chats]
 }
 
 const recovered = scopedValue(() => false)
 
-/** The same, before the first requests of a run are answered. Requests that come together may each do it. */
-export async function recoverOnce(db: D1Database, owner: string): Promise<void> {
-  if (recovered.get()) return
-  await recoverReplies(db, owner)
+/** The same, before the first requests of a run are answered. Requests that come together may each do it, and each chat is named to one of them. */
+export async function recoverOnce(db: D1Database, owner: string): Promise<string[]> {
+  if (recovered.get()) return []
+  const chats = await recoverReplies(db, owner)
   recovered.set(true)
+  return chats
 }

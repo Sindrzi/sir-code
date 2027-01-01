@@ -1074,7 +1074,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
     const draft = keepDraft(db, owner, assistantMessageId, () => {
       const activity = activityNow()
       return { text, steps: activity, durationMs: Date.now() - startedAt, model, usage: totalUsage, cost: costNow(), work: workOf(activity) }
-    })
+    }, c.env.CLOUD?.draftEvery)
     /** When the newest direction it took was sent: the reply stands after it. */
     let directedAt = 0
     /** Whether text it wrote stands in the chat already, before a direction. */
