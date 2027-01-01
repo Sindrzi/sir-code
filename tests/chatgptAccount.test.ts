@@ -1,6 +1,6 @@
 // The models of a ChatGPT account: read as OpenAI gives them, never made up,
 // and never swapped for another when one is gone.
-import { afterEach, beforeEach, expect, setSystemTime, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, expect, setSystemTime, test } from 'bun:test'
 import { Hono } from 'hono'
 
 import type { ModelInfo, ReplySpeed } from '../src/shared/types'
@@ -8,6 +8,7 @@ import { resolveModel } from '../src/worker/ai'
 import { runChatTool } from '../src/worker/chats'
 import { ensureSchema } from '../src/worker/db'
 import type { AppContext, Env } from '../src/worker/env'
+import whole from '../src/worker/index'
 import { account } from '../src/worker/routes/account'
 import { chat } from '../src/worker/routes/chat'
 import { providers } from '../src/worker/routes/providers'
@@ -18,6 +19,9 @@ import { eventsOf, textOf } from './chatFixture'
 import { broken, chatgptServer, notSupported } from './chatgptFixture'
 import { memoryD1 } from './d1'
 import { steady, writing } from './speedFixture'
+
+// Other files of the same run use the whole app again.
+afterAll(() => setAppFetch((request, env, ctx) => whole.fetch(request, env, ctx)))
 
 let server: ReturnType<typeof chatgptServer>
 let db: ReturnType<typeof memoryD1>

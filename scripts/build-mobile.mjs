@@ -47,6 +47,10 @@ if (!existsSync(join(mobile, 'node_modules'))) run(windows ? 'npm.cmd' : 'npm', 
 node(join(root, 'node_modules/typescript/bin/tsc'), '--noEmit', '-p', '.')
 node(join(root, 'node_modules/vite/bin/vite.js'), 'build', '--config', 'vite.config.ts')
 node('node_modules/@capacitor/cli/bin/capacitor', 'sync', 'android')
+// Capacitor keeps some names for itself, such as a folder "plugins", and leaves them out without a word.
+const copied = join(mobile, 'android/app/src/main/assets/public')
+const lost = readdirSync(join(mobile, 'www'), { recursive: true }).filter((file) => !existsSync(join(copied, file)))
+if (lost.length) stop(`These files did not get into the app: ${lost.slice(0, 5).join(', ')}${lost.length > 5 ? ` and ${lost.length - 5} more` : ''}`)
 run(join(mobile, 'android', windows ? 'gradlew.bat' : 'gradlew'), ['testDebugUnitTest', 'assembleDebug', '--console=plain', '--quiet'], { cwd: join(mobile, 'android') })
 
 const apk = join(mobile, 'android/app/build/outputs/apk/debug/app-debug.apk')

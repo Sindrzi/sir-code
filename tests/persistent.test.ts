@@ -1,11 +1,12 @@
 // Persistent mode over the chat routes: one reply that works for up to a day
 // at OpenAI, through lost connections, stops, limits and the end of the app.
-import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, expect, test } from 'bun:test'
 import { Hono } from 'hono'
 
 import type { ChatEvent, Conversation, Message } from '../src/shared/types'
 import { ensureSchema } from '../src/worker/db'
 import type { AppContext, Env } from '../src/worker/env'
+import whole from '../src/worker/index'
 import type { PersistentRun } from '../src/worker/persistent'
 import { revivePersistent, saveRun } from '../src/worker/persistentRuns'
 import { replies } from '../src/worker/replyRegistry'
@@ -17,6 +18,9 @@ import { eventsOf, textOf } from './chatFixture'
 import { memoryD1 } from './d1'
 import { asOpenAI, OPENAI } from './modelFixture'
 import { backgroundServer } from './persistentFixture'
+
+// Other files of the same run use the whole app again.
+afterAll(() => setAppFetch((request, env, ctx) => whole.fetch(request, env, ctx)))
 
 let server: ReturnType<typeof backgroundServer>
 let db: ReturnType<typeof memoryD1>
