@@ -419,7 +419,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
   // fail; say so here with the model's own name instead.
   if (images.length && modelInfo && !modelInfo.images) {
     const name = modelInfo.name ?? target.model
-    return c.json({ error: 'images', message: `${name} cannot see images. Choose a model that can.` }, 400)
+    return c.json({ error: 'images', message: target.model === CLAUDE_CLOUD && agent ? "Claude's cloud sees only what is in the repository on GitHub. Put the picture there, or send the message without it." : `${name} cannot see images. Choose a model that can.` }, 400)
   }
   // A new chat can start inside a project; the project must be the owner's.
   let startProject: string | null = null

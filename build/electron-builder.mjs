@@ -27,7 +27,8 @@ export default {
   toolsets: { appimage: '1.0.3' },
   // No version in the name: an update takes the place of the file, and the menu entry goes on leading to it.
   appImage: { artifactName: 'Sir-Code.${ext}' },
-  deb: { artifactName: 'Sir-Code-${version}.${ext}' },
+  // pkexec is how the system asks for the password when the app updates or removes itself.
+  deb: { artifactName: 'Sir-Code-${version}.${ext}', recommends: ['libappindicator3-1', 'pkexec | policykit-1'] },
   mac: {
     icon: path.join(assets, 'icon.png'),
     // The .zip is what electron/macUpdater.mjs downloads.

@@ -238,7 +238,7 @@ export async function askClaudeCloud(env: Env, db: D1Database, at: { owner: stri
   if (!id || !url) throw new AiError('unavailable', `${session ? "The message did not reach Claude's cloud" : "No session started in Claude's cloud"}. Claude Code said: ${error ?? 'nothing'}`, 502)
   const text = session
     ? `Sent to the session in Claude's cloud. Its answer comes there.\n\n[Open in Claude](${url})`
-    : `A session started in Claude's cloud. It works on the branch that is on GitHub, also with this computer off, and its answers are on its page, not here.\n\n[Open in Claude](${url})\n\nWrite here to send it another message. To go on with a copy of it on this computer, run this in the folder of the project:\n\n\`\`\`bash\nclaude --teleport ${id}\n\`\`\``
+    : `A session started in Claude's cloud. It works on the branch that is on GitHub, also with this computer off, and its answers are on its page, not here. Files that are only on this computer it cannot see.\n\n[Open in Claude](${url})\n\nWrite here to send it another message. To go on with a copy of it on this computer, run this in the folder of the project:\n\n\`\`\`bash\nclaude --teleport ${id}\n\`\`\``
   return { id, text }
 }
 

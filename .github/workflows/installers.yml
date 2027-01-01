@@ -102,7 +102,7 @@ jobs:
         run: bun scripts/tryUnix.mjs
       - if: runner.os == 'Linux'
         run: |
-          sudo apt-get update -q && sudo apt-get install -yq xvfb desktop-file-utils
+          sudo apt-get update -q && sudo apt-get install -yq xvfb desktop-file-utils pkexec
           xvfb-run -a -s "-screen 0 1300x850x24" dbus-run-session -- bun scripts/tryUnix.mjs
       - uses: actions/upload-artifact@v5
         with:

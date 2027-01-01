@@ -110,6 +110,22 @@ whether a key is configured.
 OpenAI-compatible endpoint. Do not add a `.dev.vars` file: when one exists,
 Wrangler stops reading `.env` and `.env.local`.
 
+### Claude Agent
+
+Claude Code, installed and signed in by the person, can write the replies of a
+chat. Sir Code starts it through the Claude Agent SDK, shows its steps, and asks
+for its tools by its own modes and rules. It is not part of the installers, and
+Sir Code never opens its sign-in or keeps a token of it. Until Anthropic's
+permission for other apps is settled it is off; `SIRCODE_CLAUDE_AGENT=1` or
+`{"enabled":true}` in `~/.sircode/claude-agent.json` turns it on for yourself.
+
+- `electron/claude-agent.mjs` finds and runs it, `src/worker/claudeAgent.ts` is
+  the reply. `claude_turns` links a message to its place in Claude Code's record.
+- "In Claude's cloud" (`electron/claude-cloud.mjs`) runs `claude --cloud` in a
+  pseudo terminal to start a session, and `claude -p … --cloud=<id>` to write to
+  it. Answers stay on Claude's page: there is no documented way to read them.
+- Tests use the real program with a stand-in API, and never an account.
+
 ### Voice and quick decisions
 
 Settings → Voice chooses what speaks and what listens, each on its own. On this computer both are free: the system's voices speak, and Whisper listens after one download (250 or 760 MB). Through an API they use a connection marked "Audio" or OpenCode's speech models. Those are paid from the OpenCode balance; a Go plan does not include them.
