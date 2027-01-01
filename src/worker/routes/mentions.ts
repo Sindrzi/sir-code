@@ -4,7 +4,6 @@
 
 import { Hono, type Context } from 'hono'
 
-// @ts-expect-error the desktop service's rules are plain JavaScript
 import { fuzzyScore } from '../../../electron/mention-rules.mjs'
 import type { MentionItem, MentionKind, MentionResults } from '../../shared/mentions'
 import { privateJson } from '../auth'

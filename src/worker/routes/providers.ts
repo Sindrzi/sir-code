@@ -104,6 +104,8 @@ providers.post('/catalog', async (c) => {
   const preset = AI_PROVIDERS.find((entry) => entry.id === provider)
   const baseUrl = cleanBaseUrl(input.baseUrl) ?? cleanBaseUrl(preset?.baseUrl)
   if (!baseUrl) return c.json({ error: 'Enter the API base URL.' }, 400)
+  const refused = c.env.CLOUD?.refuse(baseUrl)
+  if (refused) return c.json({ error: refused }, 400)
   const apiKey = typeof input.apiKey === 'string' ? input.apiKey.trim() : ''
   try {
     const known = await checkOpenCodeKey(provider, baseUrl, apiKey)
@@ -123,6 +125,8 @@ providers.post('/', async (c) => {
   const preset = AI_PROVIDERS.find((entry) => entry.id === provider)
   const baseUrl = cleanBaseUrl(input.baseUrl) ?? cleanBaseUrl(preset?.baseUrl)
   if (!baseUrl) return c.json({ error: 'Enter the API base URL.' }, 400)
+  const refused = c.env.CLOUD?.refuse(baseUrl)
+  if (refused) return c.json({ error: refused }, 400)
   if (baseUrl.includes('ACCOUNT_ID')) return c.json({ error: 'Enter your Cloudflare Account ID.' }, 400)
   const apiKey = typeof input.apiKey === 'string' ? input.apiKey.trim() : ''
   if (apiKey.length > MAX_KEY || /\s/.test(apiKey)) return c.json({ error: 'That API key is not valid.' }, 400)

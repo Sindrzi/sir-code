@@ -23,6 +23,8 @@ export type ToolGuideOptions = {
   subagents?: boolean
   /** Include the cross-chat history tools. */
   history?: boolean
+  /** In the cloud there is no computer, so what is said about one goes. */
+  cloud?: boolean
 }
 
 const WORKSPACE_TOOLS = `# Tool use
@@ -200,6 +202,9 @@ const [WORKSPACE_INTRO, ...WORKSPACE_PARTS] = WORKSPACE_TOOLS.split(/\n(?=## )/)
 const section = (heading: string): string => WORKSPACE_PARTS.find((part) => part.startsWith(`## ${heading}`)) ?? ''
 const CORE_SECTIONS = ['Files', 'Skills', 'Planning', 'Commands and terminals', 'Secrets', 'Results you do not need to read', 'Background work', 'Asking the person', 'Web and the computer']
 
+const CLOUD_INTRO = `# Tool use
+This section says which tool fits which situation; the rules above say what a good answer is. Your tools work on files kept with the person's account. A relative path resolves against this chat's files.`
+
 const MORE_TOOLS = `# More tools
 Only the core tools are loaded at first. The rest are grouped into categories, listed under "Tool categories" below. When a task needs tools you do not have yet, call open_tools with the category ids, or search_tools with a few words for what you need; the tools they return are available from your next step, for the rest of this chat. Do this yourself, without asking the person, and only for what the task needs: opening everything wastes context. A tool you already know by name works even before you open its category.`
 
@@ -239,7 +244,8 @@ export function categoryGuide(id: string): string {
  * composer as the last layer.
  */
 export function toolsGuide(options: ToolGuideOptions = {}): string {
-  const parts = [[WORKSPACE_INTRO, ...CORE_SECTIONS.map(section)].join('\n'), MORE_TOOLS]
+  const sections = options.cloud ? CORE_SECTIONS.filter((name) => name !== 'Commands and terminals' && name !== 'Secrets') : CORE_SECTIONS
+  const parts = [[options.cloud ? CLOUD_INTRO : WORKSPACE_INTRO, ...sections.map(section)].join('\n'), MORE_TOOLS]
   if (options.subagents !== false) {
     parts.push(subagentTools(Math.max(0, options.maxSubagentDepth ?? 0), options.maxActiveSubagents ?? 0))
   }

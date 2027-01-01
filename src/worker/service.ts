@@ -3,7 +3,7 @@
 
 import type { Env } from './env'
 
-export type ServiceEnv = Pick<Env, 'SIRCODE_FILES_URL' | 'SIRCODE_LOCAL_KEY' | 'SERVICE'>
+export type ServiceEnv = Pick<Env, 'SIRCODE_FILES_URL' | 'SIRCODE_LOCAL_KEY' | 'SERVICE' | 'CLOUD'>
 /** `json` is sent as such, `body` as it is; with either, the method is POST unless given. */
 export type ServiceRequest = { method?: 'GET' | 'POST'; json?: unknown; body?: BodyInit; headers?: Record<string, string>; signal?: AbortSignal }
 

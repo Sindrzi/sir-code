@@ -58,8 +58,9 @@ import { buildSubagentPrompt, importedPrompt, importedTask } from './prompt'
 import { planAllows, planRefusal, planTools, withoutPlanTool } from './planMode'
 import { isScheduleTool } from './scheduleTools'
 import { toolImageParts } from './mentions'
-import { ALL_TOOLS, runTool, type ToolImage, type ToolOutcome } from './tools'
+import { runTool, type ToolImage, type ToolOutcome } from './tools'
 import { parseToolQuery, toolSearchSemantic } from './toolSearch'
+import { availableTools, notHere } from './available'
 import { catalogPrompt, META_TOOLS, openToolsResult, searchToolsResult } from './catalogPrompt'
 import { scoped } from './scope'
 import { waitedCall } from './waitCall'
@@ -463,7 +464,7 @@ const runCatalogTool = async (ctx: RunContext, name: string, input: unknown): Pr
     const parsed = parseToolQuery(input)
     await ctx.mcp.prepare()
     const semantic = 'error' in parsed ? null : await toolSearchSemantic(ctx.env, parsed, ctx.smartToolSearch, [...skillDocs(ctx.skills.skills), ...ctx.mcp.docs])
-    const found = searchToolsResult(input, ctx.toolState.order, { hidden: ctx.hidden, semantic, skills: ctx.skills.skills, mcp: ctx.mcp })
+    const found = searchToolsResult(input, ctx.toolState.order, { hidden: ctx.hidden, semantic, skills: ctx.skills.skills, mcp: ctx.mcp, env: ctx.env })
     await saveToolState(ctx, enableTools(ctx.toolState, found.tools, ctx.mcp.categories))
     return found.error ? { error: found.error } : { output: found.output }
   }
@@ -480,6 +481,7 @@ const runCatalogTool = async (ctx: RunContext, name: string, input: unknown): Pr
   const opened = openToolsResult(requested, {
     skills: ctx.skills.skills,
     mcp: ctx.mcp,
+    env: ctx.env,
     unavailable: (id) =>
       HELPER_BLOCKED(id)
         ? 'Helpers cannot manage chats or scheduled tasks.'
@@ -705,7 +707,8 @@ async function systemPrompt(env: Env, db: D1Database, owner: string, row: Subage
     projectMemory: projectMemoryPrompt(memory),
     chat: row.conversation_id,
     workdir: folder ? { path: folder, source: own ? 'chat' : 'project' } : null,
-    catalog: catalogPrompt(order, { hidden: hiddenFor(Number(row.depth) || 1, max), mcp: mcp.categories }),
+    catalog: catalogPrompt(order, { hidden: hiddenFor(Number(row.depth) || 1, max), mcp: mcp.categories, env }),
+    env,
     skills: skills.skills,
   })
   return { text, skills, mcp }
@@ -881,7 +884,7 @@ async function runToEnd(env: Env, db: D1Database, owner: string, subagentId: str
           model, messages, tools: helperTools(ctx), effort: ctx.row.effort || undefined, session: subagentId, signal: controller.signal,
           room: window && Math.round((window - Math.min(20_000, Math.round(reserveOf(window) * 0.6))) * (full ? 0.8 : 1)),
           longest: longestSummary(limit),
-          inputOf: (name) => inputOf(name, [...ALL_TOOLS, ...META_TOOLS], ctx.mcp),
+          inputOf: (name) => inputOf(name, [...availableTools(ctx.env), ...META_TOOLS], ctx.mcp),
           spent: ctx.spent,
         })
         messages.splice(0, Infinity, ...rebuilt({ messages, lead: front, summary: { role: 'user', content: `# Your work so far\nA summary of what was said and done before the messages below.\n\n${text}` }, turn, said, room: Math.round(limit / 4) }))
@@ -950,8 +953,9 @@ async function runToEnd(env: Env, db: D1Database, owner: string, subagentId: str
           const call = { ...asked, input: ctx.mcp.callInput(asked.name, asked.input) }
           await halt(db, owner, subagentId)
           const offLimits = isOwnMaker(call.name) || call.name === 'test_own_tool' || call.name === 'list_own_tools'
-          if (offLimits || (ctx.row.approvals === 'plan' && !planAllows(call.name, call.input, ctx.mcp.readers))) {
-            const error = offLimits ? "Helpers use the person's own tools but do not make, test or list them. Report what is needed; the chat that started you can do it." : planRefusal(call.name, call.input, ctx.mcp.readers)
+          const missing = notHere(env, call.name)
+          if (missing || offLimits || (ctx.row.approvals === 'plan' && !planAllows(call.name, call.input, ctx.mcp.readers))) {
+            const error = missing ?? (offLimits ? "Helpers use the person's own tools but do not make, test or list them. Report what is needed; the chat that started you can do it." : planRefusal(call.name, call.input, ctx.mcp.readers))
             ctx.toolsUsed.push({ name: call.name, status: 'error', error })
             messages.push({ role: 'tool', tool_call_id: call.id, content: `Error: ${error}`, failed: true })
             continue
@@ -1140,7 +1144,7 @@ async function runToEnd(env: Env, db: D1Database, owner: string, subagentId: str
 
 function helperTools(ctx: RunContext) {
   // Only the chat presents a plan, so no helper is offered present_plan.
-  const active = withoutPlanTool(activeTools(ctx.toolState, ctx.pinned, ALL_TOOLS, META_TOOLS, ctx.mcp))
+  const active = withoutPlanTool(activeTools(ctx.toolState, ctx.pinned, availableTools(ctx.env), META_TOOLS, ctx.mcp))
   return ctx.row.approvals === 'plan' ? planTools(active, ctx.mcp.readers) : active
 }
 
@@ -1154,7 +1158,7 @@ async function collectRound(ctx: RunContext, model: ModelTarget, messages: ChatM
   const { signal } = ctx.controller
   let [sent, counted] = [false, false]
   // A stop ends the request, and this goes on until it has said what it used.
-  const pieces = complete(ctx.env, { model, messages, tools, signal, session: ctx.row.id, effort: ctx.row.effort || undefined, speed: ctx.speed, onSent: () => void (sent = true), onRefused: () => void (sent = false), inputOf: (name) => inputOf(name, [...ALL_TOOLS, ...META_TOOLS], ctx.mcp) })
+  const pieces = complete(ctx.env, { model, messages, tools, signal, session: ctx.row.id, effort: ctx.row.effort || undefined, speed: ctx.speed, onSent: () => void (sent = true), onRefused: () => void (sent = false), inputOf: (name) => inputOf(name, [...availableTools(ctx.env), ...META_TOOLS], ctx.mcp) })
   try {
     for await (const piece of pieces) {
       if (piece.kind === 'text') {

@@ -6,6 +6,7 @@ import { Hono } from 'hono'
 import { DEFAULT_COMPACT_TOKENS, DEFAULT_MODEL, DEFAULT_SUBAGENT_DEPTH, DEFAULT_SUBAGENT_LIMIT, MAX_STORED_HISTORY, MAX_SUBAGENT_DEPTH, isSubagentLimit } from '../../shared/config'
 import { capabilitiesOf, resolveModel } from '../ai'
 import { privateJson } from '../auth'
+import { availableTools } from '../available'
 import { catalogPrompt, META_TOOLS, rankCategories } from '../catalogPrompt'
 import { contextBreakdown, measuredPrompt } from '../contextBreakdown'
 import { mapMessage } from '../db'
@@ -18,7 +19,6 @@ import { loadSkills } from '../skills'
 import { folderParam } from './projectMemory'
 import { activeTools, normalizePinned, parseToolState, toolUsageCounts } from '../toolState'
 import { profileForModel } from '../profile'
-import { ALL_TOOLS } from '../tools'
 
 export const context = new Hono<AppContext>()
 
@@ -117,12 +117,13 @@ context.get('/:id/context', async (c) => {
         maxActiveSubagents: isSubagentLimit(settings?.subagent_limit) ? settings.subagent_limit : DEFAULT_SUBAGENT_LIMIT,
         chat: conversationId,
         workdir: folder ? { path: folder, source: own ? 'chat' : 'project' } : null,
-        catalog: catalogPrompt(order, { mcp: mcp.categories }),
+        catalog: catalogPrompt(order, { mcp: mcp.categories, env: c.env }),
+        env: c.env,
         skills,
       }),
       files,
       // A model that cannot call tools is not sent any.
-      tools: capabilities?.tools === false ? [] : activeTools(toolState, normalizePinned(settings?.pinned_tools ?? '[]'), ALL_TOOLS, META_TOOLS, mcp),
+      tools: capabilities?.tools === false ? [] : activeTools(toolState, normalizePinned(settings?.pinned_tools ?? '[]'), availableTools(c.env), META_TOOLS, mcp),
       summary: typeof row.summary === 'string' ? row.summary : '',
       summaryUpTo: Number(row.summary_up_to ?? 0),
       messages,

@@ -82,6 +82,7 @@ import { SCHEDULED_REPLIES } from '../../shared/schedules'
 import { nameChat, newNames } from '../title'
 import { ALL_TOOLS, runTool, type AllowOutside, type ToolImage, type ToolOutcome } from '../tools'
 import { parseToolQuery, toolSearchSemantic } from '../toolSearch'
+import { availableTools, notHere } from '../available'
 import { catalogPrompt, META_TOOLS, openToolsResult, rankCategories, searchToolsResult } from '../catalogPrompt'
 import { activeTools, afterCall, enableTools, inputOf, normalizePinned, noteSkills, openCategories, parseToolState, serializeToolState, toolUsageCounts, type ToolState } from '../toolState'
 import { carryOutOwn, forgetAllowed, isOwnMaker, listOwn, loadConnected, proposeOwn, testedCall, UNATTENDED } from '../ownTools'
@@ -806,7 +807,8 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
     chat: conversation.id,
     workdir: chatFolder ? { path: chatFolder, source: folderSource } : null,
     think,
-    catalog: catalogPrompt(toolState.order, { mcp: mcp.categories }),
+    catalog: catalogPrompt(toolState.order, { mcp: mcp.categories, env: c.env }),
+    env: c.env,
     skills: skills.skills,
   })
   // For the context window: the files are listed there, but this reply had to go without.
@@ -1412,7 +1414,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
     }
     /** The tools of one round: plan mode offers only what it allows. */
     const roundTools = () => {
-      const active = activeTools(toolState, pinnedTools, ALL_TOOLS, META_TOOLS, mcp)
+      const active = activeTools(toolState, pinnedTools, availableTools(c.env), META_TOOLS, mcp)
       return approvals === 'plan' ? planTools(active, mcp.readers) : withoutPlanTool(active)
     }
     /**
@@ -1506,7 +1508,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
         const work = writeSummary(c.env, {
           model: target, messages: source.messages, tools: source.tools, effort: source.effort, session: conversation.id, signal: controller.signal,
           room: full && room ? Math.round(room * 0.8) : room, longest: longestSummary(budget),
-          inputOf: (name) => inputOf(name, [...ALL_TOOLS, ...META_TOOLS], mcp),
+          inputOf: (name) => inputOf(name, [...availableTools(c.env), ...META_TOOLS], mcp),
           spent: sideMeter(c.env, db, owner, { conversationId: conversation.id, kind: 'summary', model: target.id }),
         })
         asking = work.then(() => {}, () => {})
@@ -1629,7 +1631,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
           onSent()
         }
         try {
-          const pieces = complete(c.env, { ...call, model: target, messages, signal, effort, fast, ...(chain && !once ? { persistent: chain } : {}), onSent: goesOut, speed, onRefused: () => void (sent = false), inputOf: (name) => inputOf(name, [...ALL_TOOLS, ...META_TOOLS], mcp) })
+          const pieces = complete(c.env, { ...call, model: target, messages, signal, effort, fast, ...(chain && !once ? { persistent: chain } : {}), onSent: goesOut, speed, onRefused: () => void (sent = false), inputOf: (name) => inputOf(name, [...availableTools(c.env), ...META_TOOLS], mcp) })
           let step = await pieces.next()
           for (; !step.done; step = await pieces.next()) {
             if (step.value.kind === 'usage') {
@@ -1777,6 +1779,8 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
       const judge = async () => {
         takeMode()
         const mode = approvals
+        const missing = notHere(c.env, call.name)
+        if (missing) return { mode, refusal: missing }
         const checked =
           (await checkScheduleCall(scheduleContext(), call.name, call.input)) ??
           (await checkReach(db, owner, { conversationId: conversation.id, folder: chatFolder, approvals: mode, unattended: scheduledReply }, call.name, call.input))
@@ -1983,14 +1987,14 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
           else if (/not connected/i.test(status.output ?? '')) chromeWhy = status.output ?? 'The browser extension is not connected.'
         }
         await mcp.prepare(requested)
-        const opened = openToolsResult(requested, { unavailable: (id) => (id === 'chrome' ? chromeWhy : mcp.unavailable(id)), skills: skills.skills, mcp })
+        const opened = openToolsResult(requested, { unavailable: (id) => (id === 'chrome' ? chromeWhy : mcp.unavailable(id)), skills: skills.skills, mcp, env: c.env })
         await saveToolState(noteSkills(openCategories(toolState, opened.open, mcp.categories), { open: opened.skills }))
         outcome = opened.error ? { error: opened.error } : { output: opened.output }
       } else if (call.name === 'search_tools') {
         const parsed = parseToolQuery(call.input)
         await mcp.prepare()
         const semantic = 'error' in parsed ? null : await toolSearchSemantic(c.env, parsed, smartToolSearch, [...skillDocs(skills.skills), ...mcp.docs])
-        const found = searchToolsResult(call.input, toolState.order, { semantic, skills: skills.skills, mcp })
+        const found = searchToolsResult(call.input, toolState.order, { semantic, skills: skills.skills, mcp, env: c.env })
         await saveToolState(enableTools(toolState, found.tools, mcp.categories))
         outcome = found.error ? { error: found.error } : { output: found.output }
       } else if (wish && 'proposal' in wish) {

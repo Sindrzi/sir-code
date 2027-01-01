@@ -14,7 +14,17 @@ export const MAX_WHOLE_READ = 20_000_000
 
 export const size = (bytes) => (bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`)
 
+/** Folders no search goes into. */
+export const IGNORED = new Set(['node_modules', '.git', '.cache', 'dist', '.next', '__pycache__', '.wrangler'])
+
 const OTHERS = 'Folders with the attachments and pictures of other chats are left out.'
+
+/** The last lines of file_info. */
+export function textFacts(bytes) {
+  if (!bytes || bytes.subarray(0, 8000).includes(0)) return ['Kind: binary']
+  const text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes)
+  return ['Kind: text', `Lines: ${text.length ? text.split(/\r?\n/).length : 0}`, `Words: ${(text.match(/\S+/g) ?? []).length}`, `Characters: ${text.length}`]
+}
 
 // --- code_outline ---------------------------------------------------------
 //

@@ -6,7 +6,8 @@ import path from 'node:path'
 // @ts-expect-error plain ESM module of the desktop service
 import { startAgentService } from '../electron/agent-service.mjs'
 // @ts-expect-error plain ESM module of the desktop service
-import { createIndex, insideRoot, safeName } from '../electron/mentions.mjs'
+import { safeName } from '../electron/mention-rules.mjs'
+import { createIndex, insideRoot } from '../electron/mentions.mjs'
 // @ts-expect-error plain ESM module of the desktop service
 import { fuzzyScore, ignoreRules, isIgnored, isSecret } from '../electron/mention-rules.mjs'
 import { activeMention, compactMentions, expandLabels, fullOffset, mentionToken, plainMentions, shownOffset, uniqueLabel } from '../src/shared/mentions'

@@ -12,15 +12,10 @@ import { Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 
 import { fileFacts } from './fileFacts.mjs'
-import { fuzzyScore, holdsPrivateKey, ignoreRules, isIgnored, isSecret } from './mention-rules.mjs'
+import { fuzzyScore, holdsPrivateKey, ignoreRules, isIgnored, isSecret, safeName, SKIPPED } from './mention-rules.mjs'
 import { fullPath, shownPath } from './resolvePaths.mjs'
 import { chatOfFile, chatPlace } from '../src/shared/chatPlace.ts'
 
-/** Folders that only hold downloaded or generated files. */
-const SKIPPED = new Set([
-  'node_modules', '.git', '.hg', '.svn', '.cache', 'dist', 'build', 'out', 'target', '.next', '.nuxt', '.svelte-kit', '.turbo',
-  'coverage', '__pycache__', '.venv', 'venv', '.wrangler', '.sircode', '.quill', '$recycle.bin', 'system volume information',
-])
 const UPLOADS = '.sircode/attachments'
 const MAX_UPLOAD = 200 * 1024 * 1024
 /** Text read from one file; the note for the model cuts further. */
@@ -37,16 +32,6 @@ export function insideRoot(root, relative, p = path) {
   const target = p.resolve(root, relative)
   const rel = p.relative(root, target)
   return rel === '..' || rel.startsWith(`..${p.sep}`) || p.isAbsolute(rel) ? null : target
-}
-
-/** A file name every system accepts, without any folder in front of it. */
-export function safeName(name) {
-  const base = String(name ?? '').replace(/^[a-z]:(?=[\\/])/i, '').split(/[\\/]/).pop() ?? ''
-  let clean = base.replace(/[<>:"|?*\u0000-\u001f]/g, '_').replace(/[. ]+$/, '').trim()
-  if (/^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(clean)) clean = `_${clean}`
-  if (!clean) return 'file'
-  const extension = path.extname(clean).slice(0, 20)
-  return `${clean.slice(0, clean.length - path.extname(clean).length).slice(0, 100)}${extension}`
 }
 
 /**

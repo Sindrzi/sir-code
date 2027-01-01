@@ -38,6 +38,8 @@ const secretsProp = {
   description: 'Names of saved secrets the program gets as environment variables, e.g. ["OPENAI_API_KEY"]. The person is asked. Read them as variables in the program; never write a value into the command.',
 }
 
+export const NEEDS_COMPUTER = 'This tool needs a computer. It is not available in the cloud yet.'
+
 export const ALL_TOOLS: ToolDef[] = [
   {
     type: 'function',
@@ -1962,6 +1964,7 @@ export async function runTool(
   /** chat is whose browser page and preview the call uses. startedBy marks a command, see tasks.mjs. secretUse says which secrets the call may use; saving marks the app's own copy of a result. memoryKey names the reply, so a subfolder's SIR.md is shown to it once; checkpoint is where its file changes are kept. auto says the call runs in Auto, whatever was allowed. */
   access: { chat?: string; fullAccess?: boolean; allowOutside?: AllowOutside; auto?: boolean; full?: boolean; timeoutMs?: number; memoryKey?: string; checkpoint?: CheckpointRef; startedBy?: string; secretUse?: SecretUse; saving?: boolean } = {},
 ): Promise<ToolOutcome> {
+  if (env.CLOUD && !env.CLOUD.tools.has(name)) return { error: NEEDS_COMPUTER }
   if (!TOOLS.some((tool) => tool.function.name === name)) return { error: `There is no tool called ${name}.` }
   // A chat with no folder has the whole computer, but the places of the app only with a yes.
   const allowOutside: AllowOutside = access.allowOutside === true || ((access.fullAccess || access.allowOutside === 'auto') && 'auto')

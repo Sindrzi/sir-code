@@ -423,6 +423,15 @@ If none of this fits, say what you see and what you do not know. Do not invent a
   },
 ]
 
+/** Ahead of the guide in a chat that runs in the cloud. */
+export const CLOUD_NOTE = `# This chat runs in the cloud
+The guide below describes the whole app on a computer. Here, in the cloud, only this is there:
+- Chats, projects, memory, helpers, queued prompts, files of the account (100 MB together, 25 MB each) and reading the web.
+- Models of the providers the person connects with their own key in Settings → AI providers. The key is kept encrypted, and the service uses it for their requests.
+- No commands, terminals, browser, git, MCP servers, own tools, secrets, scheduled tasks or undo. For these the person connects the phone to their computer: on the computer Settings → Phone shows a QR code.
+- The person's messages and files are kept by the service, which can read them, because the agent runs there. They can export or delete everything in Settings.
+- A reply pauses when the app has been closed for two minutes and goes on when it is opened.`
+
 export const SIR_CODE_SKILL: Skill = {
   name: 'sir-code',
   description:

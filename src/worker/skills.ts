@@ -20,7 +20,7 @@ import { EXECUTING_PLANS_SKILL } from './skills/executingPlans'
 import { INLINE_EXECUTION_SKILL } from './skills/inlineExecution'
 import { MAKE_ARTIFACT_SKILL, PAST_WORK_SKILL, RESEARCH_SKILL } from './skills/knowledge'
 import { LONG_WORK_SKILL } from './skills/longWork'
-import { SIR_CODE_SKILL } from './skills/sirCode'
+import { CLOUD_NOTE, SIR_CODE_SKILL } from './skills/sirCode'
 import { SUBAGENT_DRIVEN_SKILL } from './skills/subagentDriven'
 import { WRITING_PLANS_SKILL } from './skills/writingPlans'
 import type { ToolState } from './toolState'
@@ -450,6 +450,17 @@ export function parseOff(raw: unknown): string[] {
   }
 }
 
+/** The procedures that make sense without a computer and its projects. */
+const CLOUD_SKILLS = new Set([SIR_CODE_SKILL.name, 'brainstorming', 'research-with-sources', 'find-past-work', 'save-usage'])
+
+/** In the cloud: only those, and the app's guide says first where it is read. */
+const skillsHere = (env: ServiceEnv, entries: SkillEntry[]): SkillEntry[] =>
+  !env.CLOUD
+    ? entries
+    : entries
+        .filter((entry) => !entry.builtin || CLOUD_SKILLS.has(entry.name))
+        .map((entry) => (entry.name === SIR_CODE_SKILL.name && entry.builtin ? { ...entry, builtin: { ...entry.builtin, content: () => `${CLOUD_NOTE}\n\n${SIR_CODE_SKILL.content()}` } } : entry))
+
 type ServiceList = { skills?: FoundSkill[]; skipped?: SkippedSkill[]; home?: string; notOpen?: boolean }
 
 /** Every skill for a chat's folder, and how to read them. Never throws: without the service, the built-in ones. */
@@ -460,7 +471,7 @@ export async function loadSkills(env: ServiceEnv, db: D1Database, owner: string,
       db.prepare(`SELECT skills_off FROM user_settings WHERE owner_sub = ?`).bind(owner).first<{ skills_off: string }>(),
     ])
     const service = answer?.error ? null : answer
-    return { service, skills: resolveSkills(Array.isArray(service?.skills) ? service.skills : [], parseOff(row?.skills_off)) }
+    return { service, skills: skillsHere(env, resolveSkills(Array.isArray(service?.skills) ? service.skills : [], parseOff(row?.skills_off))) }
   }
   const { service, skills } = await find()
   const context: SkillContext & { service: ServiceList | null } = {

@@ -7,6 +7,8 @@ export type ToolCategory = {
   id: string
   name: string
   description: string
+  /** The same for the cloud, where only some of its tools are. */
+  cloud?: string
   parent?: string
   tools: string[]
   /** The category's part of the tool guide, sent when it is opened. Filled in by catalogPrompt. */
@@ -85,6 +87,7 @@ export const CATEGORIES: ToolCategory[] = [
     id: 'system',
     name: 'System and network',
     description: 'HTTP requests, downloads, ports, git, clipboard, processes, notifications, opening paths',
+    cloud: 'HTTP requests, downloads',
     tools: ['http_request', 'download_file', 'port_check', 'wait_for_http', 'git', 'system_info', 'clipboard_read', 'clipboard_write', 'process_list', 'notify', 'open_path'],
     defaultRank: 3,
   },
@@ -92,6 +95,7 @@ export const CATEGORIES: ToolCategory[] = [
     id: 'files',
     name: 'More file tools',
     description: 'Outlines, diffs, JSON queries, file info, line edits, folders, moving and deleting, .env files, skill list',
+    cloud: 'Outlines, diffs, JSON queries, file info, line edits, folders, moving and deleting, skill list',
     tools: ['code_outline', 'diff_files', 'json_query', 'file_info', 'edit_lines', 'create_dir', 'move_file', 'delete_file', 'write_env_file', 'list_skills'],
     defaultRank: 4,
   },
@@ -106,6 +110,7 @@ export const CATEGORIES: ToolCategory[] = [
     id: 'media',
     name: 'Images and audio',
     description: 'Inspect, crop and read images, find things in them, generate images, transcribe, speak, change how you sound in voice mode',
+    cloud: 'Generate images, transcribe speech, read text aloud into a file',
     tools: ['image_info', 'image_crop', 'image_ocr', 'image_bbox', 'generate_image', 'transcribe_audio', 'speak', 'voice_settings'],
     defaultRank: 6,
   },
@@ -134,6 +139,7 @@ export const CATEGORIES: ToolCategory[] = [
     id: 'tasks',
     name: 'Background tasks',
     description: 'Wait for any event and be woken by it (a line in a log, a file, a program, a state of a connected app); read, list and stop work running in the background',
+    cloud: 'Read, list and stop work running in the background',
     tools: ['wait_for', 'task_output', 'task_stop', 'list_tasks'],
     defaultRank: 8.5,
   },

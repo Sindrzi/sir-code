@@ -119,3 +119,19 @@ export function isIgnored(rules, path, dir = false) {
   }
   return false
 }
+
+/** Folders that only hold downloaded or generated files. */
+export const SKIPPED = new Set([
+  'node_modules', '.git', '.hg', '.svn', '.cache', 'dist', 'build', 'out', 'target', '.next', '.nuxt', '.svelte-kit', '.turbo',
+  'coverage', '__pycache__', '.venv', 'venv', '.wrangler', '.sircode', '.quill', '$recycle.bin', 'system volume information',
+])
+
+/** A file name every system accepts, without any folder in front of it. */
+export function safeName(name) {
+  const base = String(name ?? '').replace(/^[a-z]:(?=[\\/])/i, '').split(/[\\/]/).pop() ?? ''
+  let clean = base.replace(/[<>:"|?*\u0000-\u001f]/g, '_').replace(/[. ]+$/, '').trim()
+  if (/^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(clean)) clean = `_${clean}`
+  if (!clean) return 'file'
+  const extension = /(?<=.)\.[^.]*$/.exec(clean)?.[0] ?? ''
+  return `${clean.slice(0, clean.length - extension.length).slice(0, 100)}${extension.slice(0, 20)}`
+}

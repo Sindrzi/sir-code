@@ -1,5 +1,10 @@
 {
   "extends": "../tsconfig.json",
-  "compilerOptions": { "types": ["vite/client", "@cloudflare/workers-types", "node"] },
-  "include": ["../src/worker/cloud"]
+  "compilerOptions": {
+    "types": ["vite/client", "@cloudflare/workers-types", "node"],
+    "allowJs": true,
+    "checkJs": false
+  },
+  "include": ["../src/worker/cloud"],
+  "exclude": []
 }

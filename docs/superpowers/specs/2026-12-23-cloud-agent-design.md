@@ -156,3 +156,29 @@ czy przejść na plan za 5 $, czy na inną usługę.
 
 Darmowego konta Cloudflare z tokenem do pomiaru, później GitHub App i telefonu
 z Androidem do prób.
+
+## Zmiana z 1 stycznia 2027: na telefonie najpierw sam czat
+
+Decyzja właściciela. Ma pierwszeństwo przed wcześniejszym tekstem, gdy się różnią.
+
+- Telefon bez komputera ma na razie tylko czat z narzędziami, które nie potrzebują VM. Tryb Code w VM dojdzie później.
+- Narzędzia: szukanie w internecie i w historii czatów, krótkie pliki Pythona (hasze, obliczenia), artefakty i strony HTML, tworzenie i czytanie obrazów, wideo i dźwięku (narzędziami i programowo), wykresy, czytanie i tworzenie docx, pdf i arkuszy, OCR, oraz nasze pozostałe narzędzia niewymagające VM.
+
+Propozycja wykonania (nie jest decyzją właściciela):
+
+- Python działa w telefonie (Pyodide, w odizolowanym wątku), nie na serwerze. Usługa wysyła zadanie do połączonego telefonu i dostaje wynik z plikami. Gdy telefonu nie ma, zadanie czeka tak jak pytanie o zgodę.
+- Obróbka wideo wymaga sprawdzenia pamięci telefonu, zanim zostanie obiecana.
+
+## Tryb Chat na komputerze i synchronizacja czatów (1 stycznia 2027)
+
+Decyzja właściciela:
+
+- Na komputerze też jest tryb Chat. Chat albo Code wybiera się przed rozpoczęciem czatu.
+- Synchronizacja czatów przez chmurę, jeśli się da. Na razie przez podpięcie własnej chmury, także w Connectors. Później dojdzie taka, za którą płaci właściciel.
+
+Propozycja wykonania (nie jest decyzją właściciela):
+
+- Tryb jest zapisany przy czacie i nie zmienia się po pierwszej wiadomości. Czaty sprzed zmiany są w trybie Code.
+- Chat ma te same narzędzia co czat w telefonie: bez terminala, bez folderu projektu i bez sterowania komputerem.
+- Synchronizacja zaczyna od WebDAV i magazynów zgodnych z S3. Google Drive i OneDrive wymagają rejestracji aplikacji, więc później.
+- Czaty i ich pliki są szyfrowane na urządzeniu hasłem, którego magazyn nie zna. Klucze API, hasła i sekrety nie są synchronizowane.

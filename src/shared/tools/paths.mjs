@@ -10,5 +10,7 @@ export function cleanPath(path) {
   if (raw.includes('\0')) throw new ToolError('That path is not valid.')
   const parts = raw.split(/[\\/]/)
   if (!parts[0] || /^[A-Za-z]:/.test(raw) || parts.includes('..')) throw new ToolError(`"${path}" is outside this chat's folder.`)
-  return parts.filter((part) => part && part !== '.').join('/')
+  const clean = parts.filter((part) => part && part !== '.').join('/')
+  if (/^[A-Za-z]:/.test(clean)) throw new ToolError(`"${path}" is outside this chat's folder.`)
+  return clean
 }

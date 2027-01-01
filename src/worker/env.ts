@@ -25,6 +25,13 @@ export interface Env {
   // The cloud's own file and tool service, in place of the computer's. It must
   // heed the request's signal like fetch. Absent on the computer.
   SERVICE?: (path: string, request: ServiceRequest) => Promise<Response>
+  // What is different in the cloud. Absent on the computer.
+  CLOUD?: {
+    /** The tools that exist there. */
+    tools: ReadonlySet<string>
+    /** Why an address may not be a provider's, or null. */
+    refuse(address: string): string | null
+  }
 }
 
 /** The single local identity that owns chats, memory and settings. */
