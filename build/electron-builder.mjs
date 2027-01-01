@@ -22,8 +22,29 @@ export default {
   detectUpdateChannel: false,
   publish: { provider: 'github', owner: 'sindrzi', repo: 'sir-code', releaseType: 'release' },
   win: { icon: path.join(assets, 'icon.ico'), target: ['nsis', 'msiWrapped'], executableName: 'Sir Code' },
-  linux: { icon: path.join(assets, 'icon.png'), target: ['dir'], category: 'Development' },
-  mac: { icon: path.join(assets, 'icon.png'), target: ['dir'] },
+  linux: { icon: path.join(assets, 'icon.png'), target: ['AppImage', 'deb'], category: 'Development', executableName: 'sir-code', syncDesktopName: true },
+  // Its runtime needs no libfuse2, which newer systems leave out.
+  toolsets: { appimage: '1.0.3' },
+  // No version in the name: an update takes the place of the file, and the menu entry goes on leading to it.
+  appImage: { artifactName: 'Sir-Code.${ext}' },
+  deb: { artifactName: 'Sir-Code-${version}.${ext}' },
+  mac: {
+    icon: path.join(assets, 'icon.png'),
+    // The .zip is what electron/macUpdater.mjs downloads.
+    target: ['dmg', 'zip'],
+    category: 'public.app-category.developer-tools',
+    // Signed without a certificate: Macs with Apple's chip start nothing unsigned.
+    identity: '-',
+    hardenedRuntime: false,
+    gatekeeperAssess: false,
+    artifactName: 'Sir-Code-${version}.${ext}',
+    extendInfo: {
+      NSMicrophoneUsageDescription: 'Sir Code listens when you dictate or talk with the agent.',
+      NSCameraUsageDescription: 'A page in the built-in browser asks for the camera.',
+      NSScreenCaptureUsageDescription: 'Sir Code takes a screenshot of the window in front when you press its shortcut.',
+      NSAppleEventsUsageDescription: 'The agent asks another app to do something for you.',
+    },
+  },
   nsis: {
     oneClick: false,
     perMachine: false,

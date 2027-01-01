@@ -82,7 +82,12 @@ export type AppMenu = { label: string; items: ({ separator: true } | { id: strin
 /** As electron/updates.mjs keeps it. `installed` is false for a copy that runs from its source folder. */
 export type UpdateState = {
   version: string
+  /** It can replace itself. */
   installed: boolean
+  /** Why it cannot: run from its source folder, or it stands where nothing can be replaced. */
+  why: 'source' | 'place' | null
+  /** Quitting installs what was downloaded; not where the system asks for a password. */
+  onQuit: boolean
   auto: boolean
   status: 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'ready' | 'error'
   latest: string | null
@@ -377,6 +382,12 @@ type DesktopBridge = {
   }
   /** A window screenshot taken with that shortcut. */
   onAppScreenshot?: (listener: (event: { dataUrl: string; target: string; summary?: string; context: string }) => void) => () => void
+  /** Removing the app; the kind is null where the system does that, as Windows does, or for a copy run from its source. */
+  uninstall?: {
+    kind: () => Promise<'mac' | 'appimage' | 'deb' | null>
+    /** Removes the data named here and the program, for good. */
+    run: (kinds: ('chats' | 'settings' | 'keys' | 'models')[]) => Promise<boolean>
+  }
   /** New versions of the app itself. */
   updates?: {
     state: () => Promise<UpdateState | null>

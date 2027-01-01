@@ -34,25 +34,42 @@ source or a terminal. The `.msi` runs the `.exe` without questions, for tools th
 install many computers. Neither is signed with a paid certificate, so Windows
 shows "unknown publisher" at the first start.
 
-- `bun run package` on Windows builds both into `release/out`; `--dir` stops at the
-  unpacked app on any system. `scripts/package.mjs` puts together what the app needs,
+On a Mac with Apple's own chip (M1 or later) it is the `.dmg`: drag the app to
+Applications. It has no paid Apple certificate either, so macOS stops the first
+start: open System Settings, Privacy & Security, and press "Open Anyway". After an
+update macOS may ask again for the microphone, screen recording or the keychain.
+There is no version for Intel Macs, because the library behind search by meaning
+has none.
+
+On Linux (64-bit Intel or AMD) `Sir-Code.AppImage` runs without installing: allow
+it to run as a program (`chmod +x`) and start it; it puts itself in the menu. The
+`.deb` is for Debian, Ubuntu and their relatives: `sudo apt install ./Sir-Code-x.y.z.deb`.
+
+- `bun run package` builds what the system it runs on installs, into `release/out`;
+  `--dir` stops at the unpacked app. `scripts/package.mjs` puts together what the app needs,
   `build/electron-builder.mjs` describes the installers and `build/installer.nsh` has
   their own pages: a desktop shortcut, "Update automatically", and what to keep when uninstalling.
 - To release: raise `version` in `package.json`, write its part in `CHANGELOG.md` and
   merge into `main`. `.github/workflows/installers.yml` builds, tries everything on a
-  real Windows (`scripts/tryInstaller.mjs`) and publishes the release.
+  real Windows (`scripts/tryInstaller.mjs`), macOS and Linux (`scripts/tryUnix.mjs`)
+  and publishes the release.
 - An installed copy runs the built Worker itself (`electron/server.mjs`) at
-  `localhost:41730` and keeps its database in `%APPDATA%\Sir Code\data`; an `.env`
+  `localhost:41730` and keeps its database in `%APPDATA%\Sir Code\data` (`~/Library/Application Support/Sir Code/data`
+  on a Mac, `~/.config/Sir Code/data` on Linux); an `.env`
   for model keys may stand in `%APPDATA%\Sir Code`. At the first start it offers the
   chats of a copy that ran from its source folder (`electron/moveData.mjs`), which
   stay there too. Before a new version opens the database, it keeps one copy in
   `data\backup`.
 - `electron/updates.mjs` looks for a new release at the start and every six hours.
-  With automatic updates it also downloads, and installs when the app quits.
+  With automatic updates it also downloads, and installs when the app quits. macOS
+  updates only apps with a paid certificate, so there `electron/macUpdater.mjs`
+  downloads, checks and swaps the app itself. The `.deb` is installed only from
+  "Restart and install", because the system asks for the password.
 - Closing the window leaves the app in the tray (`electron/background.mjs`): replies,
   scheduled tasks, the phone and a voice conversation go on. `--hidden` starts it
   without its window, `--quit` ends the one that runs; the start with the computer and the installer use them.
-- Uninstalling keeps everything unless the person clears a box
+- On a Mac and on Linux, Settings, Data, "Uninstall" removes the app
+  (`electron/uninstallApp.mjs`). Uninstalling keeps everything unless the person clears a box
   (`electron/uninstallData.mjs`). Files in the workspace are never removed.
 
 ## Model providers

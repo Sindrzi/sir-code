@@ -218,6 +218,11 @@ contextBridge.exposeInMainWorld('sircodeDesktop', {
     ipcRenderer.on('sircode:app-screenshot', handler)
     return () => ipcRenderer.removeListener('sircode:app-screenshot', handler)
   },
+  /** Removing the app from this computer, where the system has no uninstaller for it. */
+  uninstall: {
+    kind: () => ipcRenderer.invoke('sircode:uninstall-kind'),
+    run: (kinds) => ipcRenderer.invoke('sircode:uninstall', kinds),
+  },
   /** New versions of the app (updates.mjs). */
   updates: {
     state: () => ipcRenderer.invoke('sircode:updates-state'),

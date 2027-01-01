@@ -64,12 +64,18 @@ import { PAGE_ROOM, shortText, snapshotText, snippetText } from '../src/shared/t
 import { APP_PORT, APP_ORIGINS, APP_URL, PACKED } from './appPlace.mjs'
 import { backupBefore, bringChats, bringSettings, countChats, findSourceFolder, noteSourceFolder, sourceState } from './moveData.mjs'
 import { startServer } from './server.mjs'
-import { removalAsked, removeData } from './uninstallData.mjs'
+import { startAgain } from './startAgain.mjs'
+import { KINDS, removalAsked, removeData } from './uninstallData.mjs'
+import { installKind, REMOVE_APP, removeProgram } from './uninstallApp.mjs'
+import { bundleOf, canReplace, createMacUpdater, isLoose } from './macUpdater.mjs'
+import { addToMenu, canWrite, cleanEnv, dataHomeOf } from './linuxApp.mjs'
+import { joinPaths, shellPath } from './shellPath.mjs'
 import { createUpdates } from './updates.mjs'
 import { keySession } from './window-key.mjs'
 import { barOptions, followWindow, serveWindowBar } from './windowBar.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
+if (process.env.APPIMAGE) cleanEnv(process.env)
 // Before the rename the app's data folder was named after the package
 // ("ai-chat"): search keys, the ChatGPT sign-in and the preview token live
 // there. Keep using it, so the update loses none of them.
@@ -1631,7 +1637,7 @@ async function chooseOldChats(window) {
   await stopServer()
   await takeChats(folder)
   sureToQuit = true
-  app.relaunch()
+  startAgain(app)
   app.quit()
 }
 
@@ -1641,17 +1647,63 @@ async function stopServer() {
   await running?.close().catch(() => {})
 }
 
+const installedPackage = () => existsSync(path.join(process.resourcesPath, 'package-type'))
+const uninstallKind = () => installKind({ packed: PACKED, hasPackage: installedPackage() })
+ipcMain.handle('sircode:uninstall-kind', (event) => (fromApp(event) ? uninstallKind() : null))
+/** Starts the run that removes what the person ticked and the program, and quits. */
+ipcMain.handle('sircode:uninstall', (event, kinds) => {
+  if (!fromApp(event) || !uninstallKind() || !Array.isArray(kinds)) return false
+  sureToQuit = true
+  updates?.skip()
+  if (canStartAtLogin) app.setLoginItemSettings({ ...LOGIN, openAtLogin: false })
+  startAgain(app, [`--remove-data=${KINDS.filter((kind) => kinds.includes(kind)).join()}`, REMOVE_APP])
+  app.quit()
+  return true
+})
+
+/** Opened from the .dmg or from Downloads the app cannot update itself, so it offers to move. True when it goes. */
+async function moveToApplications() {
+  if (!PACKED || process.platform !== 'darwin' || !isLoose(bundleOf(process.execPath) ?? '')) return false
+  const { response } = await dialog.showMessageBox({ type: 'question', message: 'Move Sir Code to the Applications folder?', detail: 'It can only update itself from there.', buttons: ['Move', 'Not now'], defaultId: 0, cancelId: 1 })
+  try {
+    return response === 0 && app.moveToApplicationsFolder()
+  } catch {
+    dialog.showErrorBox('Sir Code could not be moved', 'Drag it to the Applications folder yourself.')
+    return false
+  }
+}
+
 let updates = null
 async function openUpdates() {
   let updater = null
+  let why = 'source'
+  const feedFile = path.join(process.resourcesPath, 'app-update.yml')
+  // A .deb is installed by the system, which asks for the password.
+  const asks = process.platform === 'linux' && !process.env.APPIMAGE
   // Only an installed copy can replace itself; the installer leaves this file.
-  if (PACKED && process.platform === 'win32' && existsSync(path.join(process.resourcesPath, 'app-update.yml'))) {
-    updater = (await import('electron-updater')).default.autoUpdater
-    updater.logger = null
+  if (PACKED && existsSync(feedFile)) {
+    const { platform } = process
+    if (platform === 'darwin') {
+      const bundle = bundleOf(process.execPath)
+      if (canReplace(bundle)) updater = createMacUpdater({ app, bundle, feedFile, cache: path.join(app.getPath('home'), 'Library', 'Caches', 'sir-code-updater') })
+    } else {
+      const kinds = (await import('electron-updater')).default
+      if (platform === 'win32') updater = kinds.autoUpdater
+      // Chosen here: both Linux packages hold the same files.
+      else if (process.env.APPIMAGE) updater = canWrite(path.dirname(process.env.APPIMAGE)) ? new kinds.AppImageUpdater() : null
+      else if (installedPackage()) {
+        updater = new kinds.DebUpdater()
+        updater.app.relaunch = () => startAgain(app)
+      }
+      if (updater) updater.logger = null
+    }
+    why = updater ? null : 'place'
   }
   updates = createUpdates({
     version: VERSION,
     updater,
+    why,
+    onQuit: !asks,
     file: path.join(installData, 'updates.json'),
     tell: (state) => {
       sendToWindow('sircode:updates', state)
@@ -1659,7 +1711,17 @@ async function openUpdates() {
     },
     beforeInstall: () => {
       sureToQuit = true
+      // It may still be refused there, and the files can be replaced while the app runs.
+      if (asks) return
+      // The new one starts before this one is gone, and must not find it.
+      if (process.platform === 'linux') app.releaseSingleInstanceLock()
       return stopServer()
+    },
+    notInstalled: () => {
+      if (asks) return (sureToQuit = false)
+      // The page server has stopped already.
+      startAgain(app)
+      app.quit()
     },
   })
   updates.start()
@@ -2399,7 +2461,14 @@ ipcMain.on('sircode:shot-recording', (event, on) => {
 // One instance: a second launch focuses the window rather than starting a
 // second file service on the same port.
 if (removal) {
-  void removeData({ kinds: removal, userData, installData, home: app.getPath('home'), workspace: defaultWorkspace(), clearKeys: () => systemKeys.clearAll() }).then((failed) => app.exit(failed.length ? 1 : 0))
+  void removeData({ kinds: removal, userData, installData, home: app.getPath('home'), workspace: defaultWorkspace(), clearKeys: () => systemKeys.clearAll() }).then(async (failed) => {
+    if (process.argv.includes(REMOVE_APP)) {
+      await app.whenReady()
+      const left = await removeProgram({ kind: uninstallKind(), home: app.getPath('home'), trash: (file) => shell.trashItem(file) })
+      if (left) dialog.showErrorBox('Sir Code', left)
+    }
+    app.exit(failed.length ? 1 : 0)
+  })
 } else if (!app.requestSingleInstanceLock() || process.argv.includes(QUIT)) {
   app.quit()
 } else {
@@ -2414,6 +2483,9 @@ if (removal) {
   })
 
   app.whenReady().then(async () => {
+    if (await moveToApplications()) return
+    if (PACKED && process.platform !== 'win32') process.env.PATH = joinPaths(await shellPath(), process.env.PATH)
+    if (process.env.APPIMAGE) addToMenu({ file: process.env.APPIMAGE, icon: APP_ICON, dataHome: dataHomeOf(app.getPath('home')), log: console.warn })
     workspace = workspace || defaultWorkspace()
     registerWithWindows({ app, shell, icon: PACKED ? process.execPath : APP_ICON.replace(/png$/, 'ico'), main: PACKED ? '' : path.join(here, 'main.mjs'), cwd: PACKED ? path.dirname(process.execPath) : projectRoot, log: (line) => console.warn(line) })
     keySession(session.defaultSession, await ensureLocalKey())

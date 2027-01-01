@@ -21,6 +21,7 @@ import { AlwaysOnTools } from '../components/AlwaysOnTools'
 import { useApprovalOptions } from '../components/ApprovalPicker'
 import { BackgroundSettings } from '../components/BackgroundSettings'
 import { ShotShortcut } from '../components/ShotShortcut'
+import { UninstallSettings } from '../components/UninstallSettings'
 import { MemorySettings } from '../components/MemorySettings'
 import { ModelPicker } from '../components/ModelPicker'
 import { NotificationSettings } from '../components/NotificationSettings'
@@ -701,6 +702,7 @@ export function Settings() {
               Delete
             </Button>
           </div>
+          {tab === 'data' && <UninstallSettings />}
         </section>
           </div>
         </div>

@@ -17,6 +17,9 @@ main. GitHub Actions builds the installers and publishes them.
 - The agent can wait for something to happen and is woken in the same chat when it does: a new line in a log, a file that appears, changes or is deleted, a command's answer, or a state of a connected app, such as Play mode ending in Roblox Studio. Waiting uses no tokens.
 - An attached picture, video or sound shows its dimensions and length, and its preview also the day it was taken or last changed. The agent is told the same, and gets it for any file with file_info. Attached copies keep the date of the original. The place a photo was taken is not read.
 - The screenshot shortcut works on Windows, macOS and Linux (X11 and Wayland), and you can change it or turn it off: click it in Settings, Shortcuts. It is Alt + P, or Control + Option + P on a Mac. Settings says when another program has it. macOS asks once to allow recording the screen; on Wayland the desktop may ask which window. `--screenshot` starts it from a command.
+- Sir Code installs on macOS (`.dmg`, for Macs with an M1 chip or later) and on Linux (`.AppImage`, or `.deb` for Ubuntu and Debian). It updates itself there as on Windows; for the `.deb` the system asks for your password. The app has no paid Apple certificate, so at the first start on a Mac press "Open Anyway" in System Settings, Privacy & Security.
+- On a Mac and on Linux you uninstall it in Settings, Data, and choose what stays on the computer: chats, settings, keys, models.
+- Started from the Dock or a menu, the agent finds the same programs as in your terminal, such as node from Homebrew or nvm.
 
 ## 1.1.0-beta
 

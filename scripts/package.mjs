@@ -1,5 +1,6 @@
-// Builds the installers: `bun scripts/package.mjs` on Windows gives the .exe and
-// the .msi in release/. `--dir` stops at the unpacked app (any system), and
+// Builds the installers in release/out: `bun scripts/package.mjs` gives the .exe and
+// the .msi on Windows, the .dmg and the .zip that updates use on a Mac, and the
+// AppImage and the .deb on Linux. `--dir` stops at the unpacked app (any system), and
 // `--publish` makes the GitHub release that installed copies update from.
 //
 // The app is put together in release/app with only what it needs to run, so the
@@ -15,6 +16,9 @@ const out = path.join(root, 'release')
 const app = path.join(out, 'app')
 const flag = (name) => process.argv.includes(`--${name}`)
 const platform = flag('win') || process.platform === 'win32' ? 'win32' : process.platform
+// Only Macs with Apple's own chip: the library behind search by meaning has no Intel build any more.
+const cpu = platform === 'darwin' ? 'arm64' : 'x64'
+const otherCpu = cpu === 'arm64' ? 'x64' : 'arm64'
 
 /** What the desktop part loads while it runs; the page and the Worker are in dist/ already. */
 const RUNTIME = ['@huggingface/transformers', '@modelcontextprotocol/sdk', '@napi-rs/keyring', '@noble/ciphers', '@noble/curves', '@noble/hashes', 'electron-updater', 'jszip', 'mammoth', 'miniflare', 'sharp', 'tesseract.js', 'ws', 'zod']
@@ -43,9 +47,12 @@ writeFileSync(
     {
       name: own.name,
       productName: own.productName,
+      // The name of the menu entry on Linux: electron/linuxApp.mjs.
+      desktopName: 'io.github.sindrzi.SirCode.desktop',
       version: own.version,
       description: 'An AI coding app',
-      author: 'Sindrzi',
+      homepage: 'https://github.com/sindrzi/sir-code',
+      author: { name: 'Sindrzi', email: '275423823+Sindrzi@users.noreply.github.com' },
       private: true,
       type: 'module',
       main: 'electron/main.mjs',
@@ -57,7 +64,7 @@ writeFileSync(
 )
 // The same versions of what those packages need.
 cpSync(path.join(root, 'bun.lock'), path.join(app, 'bun.lock'))
-run(process.execPath, ['install', '--os', platform, '--cpu', 'x64', '--linker', 'hoisted'], { cwd: app })
+run(process.execPath, ['install', '--os', platform, '--cpu', cpu, '--linker', 'hoisted'], { cwd: app })
 // Building for another system leaves that of this one behind too.
 if (platform !== process.platform) rmSync(path.join(app, 'node_modules', 'workerd', 'bin'), { recursive: true, force: true })
 const foreign = ['darwin', 'linux', 'win32', 'windows'].filter((system) => !platform.replace('win32', 'win32 windows').split(' ').includes(system))
@@ -65,10 +72,10 @@ const modules = path.join(app, 'node_modules')
 for (const folder of ['@img', '@napi-rs', '@cloudflare', path.join('onnxruntime-node', 'bin', 'napi-v6')])
   for (const name of existsSync(path.join(modules, folder)) ? readdirSync(path.join(modules, folder)) : [])
     if (foreign.some((system) => name.includes(system))) rmSync(path.join(modules, folder, name), { recursive: true })
-for (const system of ['darwin', 'linux', 'win32']) rmSync(path.join(modules, 'onnxruntime-node', 'bin', 'napi-v6', system, 'arm64'), { recursive: true, force: true })
+for (const system of ['darwin', 'linux', 'win32']) rmSync(path.join(modules, 'onnxruntime-node', 'bin', 'napi-v6', system, otherCpu), { recursive: true, force: true })
 
 const target = platform === 'win32' ? ['--win'] : platform === 'darwin' ? ['--mac'] : ['--linux']
 run(
   process.execPath,
-  ['x', 'electron-builder', ...target, ...(flag('dir') ? ['--dir'] : []), '--x64', '--projectDir', app, '--config', path.join(root, 'build', 'electron-builder.mjs'), '--publish', flag('publish') ? 'always' : 'never'],
+  ['x', 'electron-builder', ...target, ...(flag('dir') ? ['--dir'] : []), `--${cpu}`, '--projectDir', app, '--config', path.join(root, 'build', 'electron-builder.mjs'), '--publish', flag('publish') ? 'always' : 'never'],
 )
