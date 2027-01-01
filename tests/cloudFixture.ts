@@ -22,7 +22,7 @@ export async function startCloud(bindings: Record<string, string> = {}) {
     script: await (code ??= build()),
     compatibilityDate: '2026-09-29',
     compatibilityFlags: ['nodejs_als'],
-    durableObjects: { BRAIN: { className: 'Brain', useSQLite: true } },
+    durableObjects: { BRAIN: { className: 'Brain', useSQLite: true }, DESK: { className: 'Desk', useSQLite: true }, ACCOUNT: { className: 'Account', useSQLite: true } },
     bindings,
     port: 0,
   }))

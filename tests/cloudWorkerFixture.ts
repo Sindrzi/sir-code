@@ -1,7 +1,11 @@
 // The cloud's Worker with ways in that only the tests have: to the database, the
 // files and the app of an account, named in the path: /<account>/<what>.
 import { Brain as Real, type CloudEnv } from '../src/worker/cloud/brain'
+import { route } from '../src/worker/cloud/index'
 import { ensureSchema } from '../src/worker/db'
+
+export { Account } from '../src/worker/cloud/account'
+export { Desk } from '../src/worker/cloud/desk'
 
 export class Brain extends Real {
   override async fetch(request: Request): Promise<Response> {
@@ -27,5 +31,9 @@ export class Brain extends Real {
 }
 
 export default {
-  fetch: (request, env) => env.BRAIN.get(env.BRAIN.idFromName(new URL(request.url).pathname.split('/')[1])).fetch(request),
+  async fetch(request, env) {
+    const [, account] = new URL(request.url).pathname.split('/')
+    // The service as it is; an account of the tests is never called v1.
+    return account === 'v1' ? route(request, env) : env.BRAIN.get(env.BRAIN.idFromName(account!)).fetch(request)
+  },
 } satisfies ExportedHandler<CloudEnv>

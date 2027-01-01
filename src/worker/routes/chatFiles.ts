@@ -38,7 +38,7 @@ chatFiles.get('/:id/file', async (c) => {
 })
 
 /** The body as text, read only as far as a file may go. Null when it is longer. */
-async function bodyText(request: Request, most: number): Promise<string | null> {
+export async function bodyText(request: Request, most: number): Promise<string | null> {
   if (Number(request.headers.get('content-length') ?? 0) > most) return null
   if (!request.body) return ''
   const reader = request.body.getReader()

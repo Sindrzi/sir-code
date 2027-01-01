@@ -35,6 +35,16 @@ export const ROUTES = {
   // An imported chat starts in Ask, with no folder and no project.
   'POST /conversations/import': 'bytes',
 
+  // Between this person's computers, and only the desktop app itself asks.
+  'GET /sync/chats': 'no',
+  'GET /sync/chats/:id': 'no',
+  'PUT /sync/chats/:id': 'no',
+  'POST /sync/chats/:id/copy': 'no',
+  'DELETE /sync/chats/:id': 'no',
+  'GET /sync/state/:place': 'no',
+  'PUT /sync/state/:place': 'no',
+  'DELETE /sync/state/:place': 'no',
+
   'POST /chat': 'yes',
   'POST /chat/stop': 'yes',
   'POST /chat/steer': 'yes',

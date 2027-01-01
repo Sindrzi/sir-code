@@ -418,6 +418,19 @@ const SCHEMA = [
     spent TEXT NOT NULL DEFAULT '',
     saved_at INTEGER NOT NULL
   )`,
+  // Each chat as it was when it was last the same here and in a place it is
+  // synchronised with. It is in the database of the chats on purpose: who loses
+  // one loses both, and no missing chat is then taken for a deleted one.
+  `CREATE TABLE IF NOT EXISTS sync_state (
+    owner_sub TEXT NOT NULL,
+    place TEXT NOT NULL,
+    name TEXT NOT NULL,
+    chat TEXT NOT NULL,
+    etag TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    stamp TEXT NOT NULL,
+    PRIMARY KEY (owner_sub, place, name)
+  )`,
   // Imports that are being written. One that never ended is cleared (chatFiles.ts).
   `CREATE TABLE IF NOT EXISTS chat_imports (
     id TEXT PRIMARY KEY,

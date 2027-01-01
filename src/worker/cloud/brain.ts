@@ -8,14 +8,33 @@ import { ANYWHERE } from '../chatTools'
 import type { Env } from '../env'
 import app from '../index'
 import { requireScopes, runInScope, type Scope } from '../scope'
+import type { Account } from './account'
 import { dailyIn, type Daily } from './daily'
+import type { Desk } from './desk'
 import { filesIn, type Files } from './files'
-import { createOutbound, guardFetch, refusal, setWayOut, type Outbound } from './outbound'
+import { createOutbound, refusal, setWayOut, type Outbound } from './outbound'
+import { send } from './realFetch'
 import { d1Over } from './sqlite'
 import { cloudService, SEARCHES_A_DAY } from './tools'
 
 export interface CloudEnv {
   BRAIN: DurableObjectNamespace<Brain>
+  DESK: DurableObjectNamespace<Desk>
+  ACCOUNT: DurableObjectNamespace<Account>
+  /** Who may have an account: nobody when it is empty, `*` for everyone, or mail addresses with spaces between. */
+  INVITED?: string
+  /** Each way to sign in is there once all of its own are set. */
+  GOOGLE_CLIENT_ID?: string
+  GOOGLE_CLIENT_SECRET?: string
+  APPLE_SERVICES_ID?: string
+  APPLE_TEAM_ID?: string
+  APPLE_KEY_ID?: string
+  APPLE_PRIVATE_KEY?: string
+  /** A key of Resend, and the sender: `Sir Code <hello@example.com>`. */
+  MAIL_KEY?: string
+  MAIL_FROM?: string
+  /** Another address for Google, Apple and Resend, for testing the sign-in. */
+  PROVIDERS_AT?: string
   /** Another address for the app's own models, for testing it. */
   OPENAI_BASE_URL?: string
   /** The service's own web search: the provider (brave or exa) and its key. Without them there is none. */
@@ -32,7 +51,6 @@ const ORIGIN = 'https://brain.internal'
 
 // Several accounts can share this process, so state kept outside every scope is a mistake here.
 requireScopes()
-const send = guardFetch()
 
 export class Brain extends DurableObject<CloudEnv> {
   /** Whose state the app's modules see. */

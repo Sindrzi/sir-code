@@ -198,8 +198,8 @@ function byteStore(most: number) {
   }
 }
 
-/** The whole chat as a file. Null when the person has no such chat. */
-export async function exportChat(env: Env, db: D1Database, owner: string, conversationId: string, most = mostChatFile(env)): Promise<{ file: ReadableStream<Uint8Array>; missingPictures: number } | null> {
+/** The whole chat as a file. Null when the person has no such chat. `exportedAt` is fixed where two files are compared. */
+export async function exportChat(env: Env, db: D1Database, owner: string, conversationId: string, most = mostChatFile(env), exportedAt = now()): Promise<{ file: ReadableStream<Uint8Array>; missingPictures: number } | null> {
   const chat = await db.prepare(`SELECT * FROM conversations WHERE owner_sub = ? AND id = ?`).bind(owner, conversationId).first<Row>()
   if (!chat) return null
   const those = [owner, conversationId] as const
@@ -317,7 +317,7 @@ export async function exportChat(env: Env, db: D1Database, owner: string, conver
   }
   const file = byteStore(most)
   const parts = writeChatFile({
-    exportedAt: now(),
+    exportedAt,
     chat: chatOf(
       {
         ...chat,
@@ -386,17 +386,20 @@ function rowWriter(db: D1Database, limits: { rows?: number; size?: number }): Ro
   }
 }
 
-/** New ids for the names in a file: an id of the file is only a name inside it, and only among its own kind. */
-function newIds(entries: { id: string }[]) {
+/**
+ * New ids for the names in a file: an id of the file is only a name inside it, and only among its own kind.
+ * With `sign` the rows keep their names, and carry the sign until they stand in their chat.
+ */
+function newIds(entries: { id: string }[], sign = '') {
   const names = new Map<string, string>()
-  for (const { id: known } of entries) if (known && !names.has(known)) names.set(known, id())
+  for (const { id: known } of entries) if (known && !names.has(known)) names.set(known, sign ? known + sign : id())
   const used = new Set<string>()
   return {
     of: (known: string | null | undefined) => (known ? names.get(known) : undefined),
     /** The id of a row. A second one of the same name gets an id of its own. */
     row(known: string) {
       const wanted = names.get(known)
-      if (!wanted || used.has(wanted)) return id()
+      if (!wanted || used.has(wanted)) return id() + sign
       used.add(wanted)
       return wanted
     },
@@ -406,6 +409,8 @@ function newIds(entries: { id: string }[]) {
 /** What the parts of an import share. */
 type Import = {
   rows: Rows
+  /** Stands at the end of the ids of rows that wait for their place; '' for an import. */
+  sign: string
   ids: { messages: ReturnType<typeof newIds>; helpers: ReturnType<typeof newIds>; chat: (known: string) => string | undefined }
   owner: string
   own: { owner_sub: string; conversation_id: string }
@@ -413,10 +418,11 @@ type Import = {
   before: (time: number) => number
 }
 
-const noticeIn = ({ ids }: Import, { kind, meta }: Pick<ChatFileMessage, 'kind' | 'meta'>) => {
+const noticeIn = ({ ids, sign }: Import, { kind, meta }: Pick<ChatFileMessage, 'kind' | 'meta'>) => {
   if (!kind || !meta || !('from' in meta)) return kind ? { kind, meta } : null
   const { from } = meta
-  return { kind, meta: { ...meta, from: { ...from, id: (from.kind === 'subagent' ? ids.helpers.of(from.id) : ids.chat(from.id)) ?? '' } } }
+  const helper = ids.helpers.of(from.id)
+  return { kind, meta: { ...meta, from: { ...from, id: (from.kind === 'subagent' ? helper?.slice(0, helper.length - sign.length) : ids.chat(from.id)) ?? '' } } }
 }
 
 async function writePicture({ rows, own }: Import, dataUrl: string): Promise<string | null> {
@@ -573,6 +579,17 @@ async function writeHelpers(into: Import, helpers: ChatFileHelper[]): Promise<vo
   }
 }
 
+/** Everything of a file but the chat itself. */
+async function writeParts(into: Import, file: ChatFile): Promise<void> {
+  const { rows, own, before, ids } = into
+  for (const message of file.messages) await writeMessage(into, message)
+  for (const mark of file.marks) await rows.insert('conversation_marks', { id: id(), ...own, kind: mark.kind, text: mark.text, created_at: before(mark.createdAt) })
+  for (const { kind, title, helper, createdAt, ...usage } of file.chat.spent) {
+    await rows.insert('side_usage', { id: id(), ...own, kind, ref_id: ids.helpers.of(helper) ?? '', title, ...spentColumns(usage), created_at: before(createdAt) })
+  }
+  await writeHelpers(into, file.helpers)
+}
+
 /** The row of the chat itself. Its rights are these, whatever the file says. */
 const chatRow = ({ chat }: ChatFile, { own, before }: Import, at: number, known: boolean) => ({
   id: own.conversation_id,
@@ -606,16 +623,11 @@ export async function importChat(env: Env, db: D1Database, owner: string, file: 
   const at = now()
   const rows = rowWriter(db, limits)
   const ids = { messages: newIds(file.messages), helpers: newIds(file.helpers), chat: (known: string) => (known && known === file.chat.id ? chatId : undefined) }
-  const into: Import = { rows, ids, owner, own: { owner_sub: owner, conversation_id: chatId }, before: (time) => Math.min(time, at - 1) }
-  const { own, before } = into
+  const into: Import = { rows, sign: '', ids, owner, own: { owner_sub: owner, conversation_id: chatId }, before: (time) => Math.min(time, at - 1) }
+  const { own } = into
   try {
     await db.prepare(`INSERT INTO chat_imports (id, owner_sub, started_at) VALUES (?, ?, ?)`).bind(chatId, owner, at).run()
-    for (const message of file.messages) await writeMessage(into, message)
-    for (const mark of file.marks) await rows.insert('conversation_marks', { id: id(), ...own, kind: mark.kind, text: mark.text, created_at: before(mark.createdAt) })
-    for (const { kind, title, helper, createdAt, ...usage } of file.chat.spent) {
-      await rows.insert('side_usage', { id: id(), ...own, kind, ref_id: into.ids.helpers.of(helper) ?? '', title, ...spentColumns(usage), created_at: before(createdAt) })
-    }
-    await writeHelpers(into, file.helpers)
+    await writeParts(into, file)
 
     const known = await resolveModel(env, owner, file.chat.model).catch(() => null)
     if (!known) {
@@ -636,6 +648,74 @@ export async function importChat(env: Env, db: D1Database, owner: string, file: 
     throw error
   }
 }
+
+/**
+ * Brings a chat of this person to what a file from another of their devices
+ * says, under the same id. What is the same here already is not touched, so its
+ * files, pictures and undo stay. New rows first wait in a chat that nobody
+ * sees, and take their place in one step: the chat is the old one or the new one.
+ */
+export async function takeChat(env: Env, db: D1Database, owner: string, file: ChatFile, more: { pinned: boolean; archived: boolean; projectId: string | null; importedAt: number; importedFrom: string }, limits: { rows?: number; size?: number } = {}): Promise<void> {
+  await sweepImports(db, owner)
+  const chatId = file.chat.id
+  const waiting = id()
+  const sign = `~${waiting.slice(0, 8)}`
+  const rows = rowWriter(db, limits)
+  const ids = { messages: newIds(file.messages, sign), helpers: newIds(file.helpers, sign), chat: (known: string) => known }
+  const into: Import = { rows, sign, ids, owner, own: { owner_sub: owner, conversation_id: waiting }, before: (time) => time }
+  const here = (await db.prepare(`SELECT id, role, content, interrupted FROM messages WHERE owner_sub = ? AND conversation_id = ?`).bind(owner, chatId).all<{ id: string; role: string; content: string; interrupted: number }>()).results
+  const known = new Map(here.map((row) => [row.id, row]))
+  const same = ({ id: messageId, role, content, interrupted }: ChatFileMessage) => {
+    const row = known.get(messageId)
+    return row !== undefined && row.role === role && wordsOf(row.content) === wordsOf(content) && (Boolean(row.interrupted) === Boolean(interrupted) || !content)
+  }
+  const kept = JSON.stringify(file.messages.filter(same).map((message) => message.id))
+  const cut = (column: string) => `${column} = substr(${column}, 1, length(${column}) - ${sign.length})`
+  const own = [owner, chatId] as const
+  try {
+    await db.prepare(`INSERT INTO chat_imports (id, owner_sub, started_at) VALUES (?, ?, ?)`).bind(waiting, owner, now()).run()
+    await writeParts(into, { ...file, messages: file.messages.filter((message) => !same(message)) })
+    await rows.flush()
+    const gone = `SELECT id FROM messages WHERE owner_sub = ? AND conversation_id = ? AND id NOT IN (SELECT value FROM json_each(?))`
+    const come = `SELECT id FROM messages WHERE owner_sub = ? AND conversation_id = ?`
+    const { chat } = file
+    const model = (await resolveModel(env, owner, chat.model).catch(() => null)) ? chat.model : null
+    await db.batch([
+      ...['message_activity', 'message_meta', 'message_usage'].map((table) => db.prepare(`DELETE FROM ${table} WHERE owner_sub = ? AND message_id IN (${gone})`).bind(owner, ...own, kept)),
+      db.prepare(`DELETE FROM turn_steering WHERE owner_sub = ? AND conversation_id = ? AND kind = '' AND message_id NOT IN (SELECT value FROM json_each(?))`).bind(...own, kept),
+      db.prepare(`DELETE FROM messages WHERE owner_sub = ? AND conversation_id = ? AND id NOT IN (SELECT value FROM json_each(?))`).bind(...own, kept),
+      db.prepare(`DELETE FROM conversation_marks WHERE owner_sub = ? AND conversation_id = ?`).bind(...own),
+      db.prepare(`DELETE FROM side_usage WHERE owner_sub = ? AND conversation_id = ?`).bind(...own),
+      db.prepare(`DELETE FROM subagent_messages WHERE owner_sub = ? AND subagent_id IN (SELECT id FROM subagents WHERE owner_sub = ? AND conversation_id = ?)`).bind(owner, ...own),
+      db.prepare(`DELETE FROM subagents WHERE owner_sub = ? AND conversation_id = ?`).bind(...own),
+
+      ...['message_activity', 'message_meta', 'message_usage'].map((table) => db.prepare(`UPDATE ${table} SET ${cut('message_id')} WHERE owner_sub = ? AND message_id IN (${come})`).bind(owner, owner, waiting)),
+      db.prepare(`UPDATE messages SET ${cut('id')}, conversation_id = ? WHERE owner_sub = ? AND conversation_id = ?`).bind(chatId, owner, waiting),
+      db.prepare(`UPDATE turn_steering SET ${cut('message_id')}, ${cut('reply_id')}, conversation_id = ? WHERE owner_sub = ? AND conversation_id = ?`).bind(chatId, owner, waiting),
+      db.prepare(`UPDATE side_usage SET ${cut('ref_id')}, conversation_id = ? WHERE owner_sub = ? AND conversation_id = ?`).bind(chatId, owner, waiting),
+      db.prepare(`UPDATE subagent_messages SET ${cut('subagent_id')} WHERE owner_sub = ? AND subagent_id IN (SELECT id FROM subagents WHERE owner_sub = ? AND conversation_id = ?)`).bind(owner, owner, waiting),
+      db.prepare(`UPDATE subagents SET ${cut('id')}, ${cut('parent_id')}, conversation_id = ? WHERE owner_sub = ? AND conversation_id = ?`).bind(chatId, owner, waiting),
+      ...['conversation_marks', 'chat_pictures'].map((table) => db.prepare(`UPDATE ${table} SET conversation_id = ? WHERE owner_sub = ? AND conversation_id = ?`).bind(chatId, owner, waiting)),
+
+      // Its folder, mode and permissions are of this computer and stay as they are.
+      db
+        .prepare(
+          `INSERT INTO conversations (id, owner_sub, title, model, effort, kind, created_at, updated_at, summary, summary_up_to, tokens, cost, titled, pinned, archived, project_id, imported_at, imported_from, approvals)
+           VALUES (?1, ?2, ?3, COALESCE(?4, ?5), ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 1, ?14, ?15, ?16, ?17, ?18, CASE WHEN ?17 > 0 THEN 'ask' ELSE '' END)
+           ON CONFLICT(id) DO UPDATE SET title = ?3, model = COALESCE(?4, model), effort = CASE WHEN ?4 IS NULL THEN effort ELSE ?6 END, updated_at = ?9, summary = ?10, summary_up_to = ?11, tokens = ?12, cost = ?13, titled = 1,
+             pinned = ?14, archived = ?15, project_id = ?16`,
+        )
+        .bind(chatId, owner, chat.title, model, DEFAULT_MODEL, model ? chat.effort : '', chat.kind ?? '', chat.createdAt, chat.updatedAt, chat.summary, chat.summaryUpTo, chat.tokens, chat.cost, more.pinned ? 1 : 0, more.archived ? 1 : 0, more.projectId, more.importedAt, more.importedFrom),
+      db.prepare(`DELETE FROM chat_imports WHERE owner_sub = ? AND id = ?`).bind(owner, waiting),
+    ])
+  } catch (error) {
+    await undoImport(db, owner, waiting).catch(() => {})
+    throw error
+  }
+}
+
+/** The words of a message, where a mention is only its label: what it points to has another address on each device. */
+const wordsOf = (content: string) => replaceMentions(content, (mention) => `@${mention.label}`).replace(/\s+/g, ' ').trim()
 
 const spentColumns = (usage: Pick<ChatFileUsage, 'model' | 'prompt' | 'completion' | 'cached' | 'cacheWrite' | 'reasoning' | 'cost' | 'requests' | 'effort'>) => ({
   model: usage.model,

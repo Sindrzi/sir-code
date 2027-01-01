@@ -33,6 +33,7 @@ import { secrets } from './routes/secrets'
 import { skills } from './routes/skills'
 import { tasks } from './routes/tasks'
 import { shell } from './routes/shell'
+import { sync } from './routes/sync'
 import { subagents } from './routes/subagents'
 import { voice } from './routes/voice'
 import { usage } from './routes/usage'
@@ -98,6 +99,7 @@ api.route('/voice', voice)
 api.route('/tasks', tasks)
 api.route('/shell', shell)
 api.route('/mentions', mentions)
+api.route('/sync', sync)
 app.route('/api', api)
 
 app.onError((error, c) => {

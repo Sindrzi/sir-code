@@ -5,8 +5,17 @@
   "compatibility_date": "2026-09-29",
   // The second flag keeps the service's own addresses out of reach of its tools.
   "compatibility_flags": ["nodejs_als", "global_fetch_strictly_public"],
-  "durable_objects": { "bindings": [{ "name": "BRAIN", "class_name": "Brain" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Brain"] }],
+  "durable_objects": {
+    "bindings": [
+      { "name": "DESK", "class_name": "Desk" },
+      { "name": "ACCOUNT", "class_name": "Account" },
+      { "name": "BRAIN", "class_name": "Brain" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Brain", "Desk", "Account"] }],
+  // Nobody can make an account until this says who: mail addresses with spaces
+  // between, or * for everyone. The secrets are in README.md.
+  "vars": { "INVITED": "" },
   // Logs would keep what people do.
   "observability": { "enabled": false }
 }
