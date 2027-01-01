@@ -173,7 +173,12 @@ function buildNext() {
   writeFileSync(path.join(app, 'package.json'), JSON.stringify({ ...JSON.parse(own), version: '99.0.0' }))
   const config = path.join(root, 'release', 'next.mjs')
   writeFileSync(config, `import base from ${JSON.stringify(pathToFileURL(path.join(root, 'build', 'electron-builder.mjs')).href)}\nexport default { ...base, compression: 'store', deb: { ...base.deb, compression: 'gz' }, directories: { ...base.directories, output: ${JSON.stringify(next)} } }\n`)
-  execFileSync(process.execPath, ['x', 'electron-builder', ...(mac ? ['--mac', 'zip', '--arm64'] : ['--linux', 'AppImage', 'deb', '--x64']), '--projectDir', app, '--config', config, '--publish', 'never'], { stdio: 'inherit', cwd: root })
+  execFileSync(process.execPath, ['x', 'electron-builder', ...(mac ? ['--mac', 'zip', '--arm64'] : ['--linux', 'AppImage', 'deb', '--x64']), '--projectDir', app, '--config', config, '--publish', 'never'], {
+    stdio: 'inherit',
+    cwd: root,
+    // Signed like the first one (package.mjs): the updater refuses a Mac app that is not.
+    env: { ...process.env, CSC_FOR_PULL_REQUEST: 'true' },
+  })
   writeFileSync(path.join(app, 'package.json'), own)
   return next
 }
