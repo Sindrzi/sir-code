@@ -13,7 +13,7 @@
 import { spawn } from 'node:child_process'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash, createHmac, randomBytes } from 'node:crypto'
-import { createReadStream, existsSync, realpathSync } from 'node:fs'
+import { createReadStream, existsSync, readFileSync, realpathSync } from 'node:fs'
 import { chmod, lstat, open, readFile, readdir, realpath, stat, statfs } from 'node:fs/promises'
 import { connect } from 'node:net'
 import { createServer } from 'node:http'
@@ -25,9 +25,11 @@ import { migrateLegacyDir } from './legacy.mjs'
 import { attachBrowserBridge } from './browser-bridge.mjs'
 import { runBrowserTool, BROWSER_TOOL_NAMES } from './browser-control.mjs'
 import { hostOfChat } from './chatPages.mjs'
+import { createClaudeAgent } from './claude-agent.mjs'
+import { createClaudeAgentRoutes, createClaudeSettings } from './claudeAgentRoutes.mjs'
 import { runComputerUse, COMPUTER_USE_TOOL_NAMES } from './computer-use.mjs'
 // Everything that writes comes from here, so a reply's changes can be undone.
-import { commandWatch, cp, createCheckpointRoutes, createCheckpoints, mkdir, recording, rename, replace, rm, rmdir, saveStream, withoutContent, writeFile } from './checkpoints.mjs'
+import { changing, commandWatch, cp, createCheckpointRoutes, createCheckpoints, mkdir, recording, rename, replace, rm, rmdir, saveStream, withoutContent, writeFile } from './checkpoints.mjs'
 import { createRanker, EMBEDDING_VERSION, modelEmbed, vectorFile } from './embeddings.mjs'
 import { isKey, KEY_HEADER, sameKey } from './local-key.mjs'
 import { createSpeech } from './speech.mjs'
@@ -839,6 +841,42 @@ async function startCommand(root, input, { timeoutMs, keep = false, full = false
   const started = commandTasks.start({ command: commandText(commands), ...(commands.length > 1 ? { commands, mode } : {}), cwd, where: display(root, cwd), timeoutMs, keep, logDir: path.join(root, '.sircode', 'tasks'), startedBy: pathPolicy.getStore()?.startedBy ?? '', env, watch, ...(full ? { head: MAX_SAVED } : {}) })
   started.catch(() => watch?.end())
   return started
+}
+
+/**
+ * Looks at a call of Claude Code as at one of the app's own tools, after the
+ * person's side has allowed it: throws when the path or the command is not to
+ * be used. Gives what ends the record of its changes.
+ */
+async function beginClaudeCall(root, { tool, input, cwd }) {
+  const at = typeof cwd === 'string' && path.isAbsolute(cwd) ? cwd : root
+  const given = input?.file_path ?? input?.notebook_path ?? input?.path
+  // Its own folder may have moved with a cd; the chat's folder stays what it was.
+  const full = typeof given === 'string' && given.trim() && !/^[~/\\]|^[A-Za-z]:/.test(given.trim()) ? path.resolve(at, given) : given
+  if (['Bash', 'PowerShell'].includes(tool)) {
+    const command = String(input?.command ?? '')
+    if (namesSecrets(command)) throw new ToolError(PRIVATE)
+    refuseMarks(command)
+    const { place, keys } = secretUse()
+    const real = realOf(at) ?? at
+    if (place && !keys && (reaches(command, [at, real]) || judgeKeys(command, belowKeys(real)).asks)) throw new ToolError(NOT_ASKED)
+    const watch = await commandWatch({ cwd: at })
+    return () => watch?.end()
+  }
+  if (['Write', 'Edit', 'NotebookEdit'].includes(tool)) {
+    for (const text of [input?.content, input?.new_string, input?.new_source]) if (typeof text === 'string') refuseMarks(text)
+    return changing(inside(root, full, { writes: true }))
+  }
+  if (tool === 'Read') {
+    inside(root, full)
+    return null
+  }
+  if (['Glob', 'Grep'].includes(tool)) {
+    const target = inside(root, full ?? at, { folder: true })
+    // It would read what is in there without asking about each file.
+    if (await places.holds(target)) throw new ToolError(PRIVATE)
+  }
+  return null
 }
 
 /** How a command ended, in a few words. */
@@ -3370,6 +3408,14 @@ export async function startAgentService({ root, port = PORT, log: print = () => 
   const skillPackages = createSkillPackages({ ...(home ? { home } : {}), ...(githubFetch ? { fetch: githubFetch } : {}) })
   const checkpoints = createCheckpoints({ dir: path.join(home ?? os.homedir(), '.sircode', 'checkpoints'), log, holdsSecret: mask.holds })
   const checkpointRoutes = createCheckpointRoutes(checkpoints, respond)
+  const claudeSettings = createClaudeSettings({ file: path.join(home ?? os.homedir(), '.sircode', 'claude-agent.json'), read: (file) => readFileSync(file, 'utf8'), write: async (file, text) => (await mkdir(path.dirname(file), { recursive: true }), await writeFile(file, text)) })
+  const claudeAgent = createClaudeAgent({
+    begin: ({ root: folder, allowed, ...call }) =>
+      pathPolicy.run({ allowOutside: outsideOf(allowed), secretUse: allowed.secretUse, chat: allowed.chat }, () => recording(checkpoints.recorder(allowed.checkpoint, folder), () => beginClaudeCall(folder, call))),
+    mask: mask.deep,
+    log,
+    chosenPath: claudeSettings.path,
+  })
   void checkpoints.tidy()
   const PREVIEW_TOKEN = await previewTokenFor(previewTokenFile)
   const disown = [ownAddress(() => port, { pages: (pathname) => previewed(pathname) !== null }), ...(appUrl ? [ownAddress(appUrl)] : [])]
@@ -3398,6 +3444,17 @@ export async function startAgentService({ root, port = PORT, log: print = () => 
     allowed.add(resolved)
     return resolved
   }
+  const claudeAgentRoutes = createClaudeAgentRoutes({
+    agent: claudeAgent,
+    settings: claudeSettings,
+    respond,
+    mask: mask.deep,
+    rootOf: (folder) => {
+      const wanted = typeof folder === 'string' && folder.trim() ? path.resolve(folder.trim()) : defaultRoot
+      return allowed.has(wanted) ? wanted : null
+    },
+    log,
+  })
   /** What open_path showed outside those folders: a file or a folder, and the chat it is for until that leaves Auto. */
   let served = []
   /** Whether a page that Auto opened may have what is beside it: not in the home folder, at a drive's root or above a place of the app. */
@@ -3851,6 +3908,7 @@ export async function startAgentService({ root, port = PORT, log: print = () => 
           return respond(res, 200, { copied: true })
         }
         if (address.pathname.startsWith('/checkpoints/')) return await checkpointRoutes(req, res, address)
+        if (/^\/claude-agent(\/|$)/.test(address.pathname)) return await claudeAgentRoutes(req, res, address)
         if (/^\/mcp(\/|$)/.test(address.pathname)) return await mcpRoutes(req, res, address)
         if (address.pathname.startsWith('/own-tools/')) return await ownToolRoutes(req, res, address)
         if (address.pathname.startsWith('/mentions')) return await mentionRoutes(req, res, address)
@@ -4233,6 +4291,7 @@ export async function startAgentService({ root, port = PORT, log: print = () => 
       for (const drop of disown) drop()
       browserBridge.close()
       ownTools.close()
+      await claudeAgent.close()
       await mcp.close()
       if (OCR) {
         const current = OCR

@@ -5,6 +5,7 @@
     "": {
       "name": "ai-chat",
       "dependencies": {
+        "@anthropic-ai/claude-agent-sdk": "0.3.358",
         "@anthropic-ai/sdk": "^1.25.0",
         "@fontsource-variable/inter": "^5.3.0",
         "@huggingface/transformers": "4.3.2",
@@ -52,7 +53,19 @@
       },
     },
   },
+  "overrides": {
+    "@anthropic-ai/claude-agent-sdk-darwin-arm64": "file:./build/none",
+    "@anthropic-ai/claude-agent-sdk-darwin-x64": "file:./build/none",
+    "@anthropic-ai/claude-agent-sdk-linux-arm64": "file:./build/none",
+    "@anthropic-ai/claude-agent-sdk-linux-arm64-musl": "file:./build/none",
+    "@anthropic-ai/claude-agent-sdk-linux-x64": "file:./build/none",
+    "@anthropic-ai/claude-agent-sdk-linux-x64-musl": "file:./build/none",
+    "@anthropic-ai/claude-agent-sdk-win32-arm64": "file:./build/none",
+    "@anthropic-ai/claude-agent-sdk-win32-x64": "file:./build/none",
+  },
   "packages": {
+    "@anthropic-ai/claude-agent-sdk": ["@anthropic-ai/claude-agent-sdk@0.3.358", "", { "optionalDependencies": { "@anthropic-ai/claude-agent-sdk-darwin-arm64": "0.3.358", "@anthropic-ai/claude-agent-sdk-darwin-x64": "0.3.358", "@anthropic-ai/claude-agent-sdk-linux-arm64": "0.3.358", "@anthropic-ai/claude-agent-sdk-linux-arm64-musl": "0.3.358", "@anthropic-ai/claude-agent-sdk-linux-x64": "0.3.358", "@anthropic-ai/claude-agent-sdk-linux-x64-musl": "0.3.358", "@anthropic-ai/claude-agent-sdk-win32-arm64": "0.3.358", "@anthropic-ai/claude-agent-sdk-win32-x64": "0.3.358" }, "peerDependencies": { "@anthropic-ai/sdk": ">=0.93.0", "@modelcontextprotocol/sdk": "^1.29.0", "zod": "^4.0.0" } }, "sha512-rvQrBEsWvsh0fBhu0v9gUTtub2UPiw6cJxkrclM8MZrSc9Xzh+7yd9aI1+330vPDDdxZpk65GYoGyCnWIMnKJQ=="],
+
     "@anthropic-ai/sdk": ["@anthropic-ai/sdk@1.25.0", "", { "dependencies": { "@opentelemetry/api": "^1.4.1", "json-schema-to-ts": "^3.1.1", "standardwebhooks": ">=1.0.0 <1.4.0" }, "peerDependencies": { "zod": "^3.25.0 || ^4.0.0" }, "optionalPeers": ["zod"], "bin": { "anthropic-ai-sdk": "bin/cli" } }, "sha512-+PBRxK7amKUKyBpP32pyTOZlStogmvBf36RBeBK5osjWmpCupq9Z6FrdN+UiIR6+KdwbCR6196UWH9YOJAiuQQ=="],
 
     "@babel/runtime": ["@babel/runtime@7.29.20", "", {}, "sha512-Q7uQeXR2XfuvErVZpkPQR71QDIuQ7jNCDgERD8JWLWyREcNj3MGHnt8DMstJPlCnwx5SwNcDsg7ZB/5GqcW+LQ=="],
@@ -1356,6 +1369,22 @@
     "zod-to-json-schema": ["zod-to-json-schema@3.25.2", "", { "peerDependencies": { "zod": "^3.25.28 || ^4" } }, "sha512-O/PgfnpT1xKSDeQYSCfRI5Gy3hPf91mKVDuYLUHZJMiDFptvP41MSnWofm8dnCm0256ZNfZIM7DSzuSMAFnjHA=="],
 
     "zwitch": ["zwitch@2.0.4", "", {}, "sha512-bXE4cR/kVZhKZX/RjPEflHaKVhUVl85noU3v6b8apfQEc1x4A+zBxjZ4lN8LqGd6WZ3dl98pY4o717VFmoPp+A=="],
+
+    "@anthropic-ai/claude-agent-sdk/@anthropic-ai/claude-agent-sdk-darwin-arm64": ["none@file:build/none", {}],
+
+    "@anthropic-ai/claude-agent-sdk/@anthropic-ai/claude-agent-sdk-darwin-x64": ["none@file:build/none", {}],
+
+    "@anthropic-ai/claude-agent-sdk/@anthropic-ai/claude-agent-sdk-linux-arm64": ["none@file:build/none", {}],
+
+    "@anthropic-ai/claude-agent-sdk/@anthropic-ai/claude-agent-sdk-linux-arm64-musl": ["none@file:build/none", {}],
+
+    "@anthropic-ai/claude-agent-sdk/@anthropic-ai/claude-agent-sdk-linux-x64": ["none@file:build/none", {}],
+
+    "@anthropic-ai/claude-agent-sdk/@anthropic-ai/claude-agent-sdk-linux-x64-musl": ["none@file:build/none", {}],
+
+    "@anthropic-ai/claude-agent-sdk/@anthropic-ai/claude-agent-sdk-win32-arm64": ["none@file:build/none", {}],
+
+    "@anthropic-ai/claude-agent-sdk/@anthropic-ai/claude-agent-sdk-win32-x64": ["none@file:build/none", {}],
 
     "@cloudflare/vite-plugin/wrangler": ["wrangler@4.151.0", "", { "dependencies": { "@cloudflare/kv-asset-handler": "0.5.0", "@cloudflare/unenv-preset": "2.16.2", "blake3-wasm": "2.1.5", "esbuild": "0.28.2", "miniflare": "5.20261012.0-beta", "path-to-regexp": "6.3.0", "unenv": "2.0.0-rc.24", "workerd": "1.20261012.1" }, "optionalDependencies": { "fsevents": "2.3.3" }, "peerDependencies": { "@cloudflare/workers-types": "^5.20261006.1" }, "optionalPeers": ["@cloudflare/workers-types"], "bin": { "wrangler": "bin/wrangler.js", "wrangler2": "bin/wrangler.js", "cf-wrangler": "bin/cf-wrangler.js" } }, "sha512-ra8MpzSR+ClkbGofu9S+AmAKjytS60MqSuayXKpa1CAYIzP+NIc8q6EiF55Gz5PS3lxT4qcvMuPHihCNhTPpDg=="],
 

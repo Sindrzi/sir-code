@@ -14,7 +14,7 @@ export default {
   electronVersion: electron,
   directories: { output: path.join(here, '..', 'release', 'out'), buildResources: here },
   // onnxruntime-web is for browsers; the app runs onnxruntime-node.
-  files: ['**/*', '!node_modules/onnxruntime-web', '!node_modules/@huggingface/transformers/{src,types}', '!node_modules/zod/src', '!**/*.map', '!bun.lock'],
+  files: ['**/*', '!node_modules/onnxruntime-web', '!node_modules/@huggingface/transformers/{src,types}', '!node_modules/zod/src', '!**/*.map', '!bun.lock', '!build', '!node_modules/@anthropic-ai/claude-agent-sdk-*'],
   // Python, PowerShell and node read files of the app from the disk.
   asar: false,
   npmRebuild: false,

@@ -21,7 +21,7 @@ const cpu = platform === 'darwin' ? 'arm64' : 'x64'
 const otherCpu = cpu === 'arm64' ? 'x64' : 'arm64'
 
 /** What the desktop part loads while it runs; the page and the Worker are in dist/ already. */
-const RUNTIME = ['@huggingface/transformers', '@modelcontextprotocol/sdk', '@napi-rs/keyring', '@noble/ciphers', '@noble/curves', '@noble/hashes', 'electron-updater', 'jszip', 'mammoth', 'miniflare', 'sharp', 'tesseract.js', 'ws', 'zod']
+const RUNTIME = ['@anthropic-ai/claude-agent-sdk', '@anthropic-ai/sdk', '@huggingface/transformers', '@modelcontextprotocol/sdk', '@napi-rs/keyring', '@noble/ciphers', '@noble/curves', '@noble/hashes', 'electron-updater', 'jszip', 'mammoth', 'miniflare', 'sharp', 'tesseract.js', 'ws', 'zod']
 
 function run(command, args, options = {}) {
   console.log(`> ${command} ${args.join(' ')}`)
@@ -57,6 +57,8 @@ writeFileSync(
       type: 'module',
       main: 'electron/main.mjs',
       dependencies: Object.fromEntries(RUNTIME.map((name) => [name, installed(name)])),
+      // Claude Code itself is not part of this app: build/none takes its place.
+      overrides: own.overrides,
     },
     null,
     2,
@@ -64,6 +66,7 @@ writeFileSync(
 )
 // The same versions of what those packages need.
 cpSync(path.join(root, 'bun.lock'), path.join(app, 'bun.lock'))
+cpSync(path.join(root, 'build', 'none'), path.join(app, 'build', 'none'), { recursive: true })
 run(process.execPath, ['install', '--os', platform, '--cpu', cpu, '--linker', 'hoisted'], { cwd: app })
 // Building for another system leaves that of this one behind too.
 if (platform !== process.platform) rmSync(path.join(app, 'node_modules', 'workerd', 'bin'), { recursive: true, force: true })
