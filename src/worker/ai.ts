@@ -19,6 +19,7 @@ import {
   isOpenCode,
   normalizeProviderId,
   parseChatgptModelId,
+  parseClaudeAgentModelId,
   parseProviderModelId,
   paysFromBalance,
   type EffortLevel,
@@ -31,6 +32,7 @@ import type { Env } from './env'
 import { MESSAGES_HEADERS, messagesBody, readMessages } from './messagesApi'
 import { NO_THINKING, RETRY_AFTER, catalogOf, readModelList, takesLevel, type Capabilities, type MultiplierRule, type Price, type Thinking } from './modelCatalog'
 import { claudeComplete } from './claude'
+import { claudeTarget } from './claudeAgent'
 import { claudeCapabilities } from './claudeModels'
 import { AiError, DEADLINE, contextFull, cutOff, isTooLong, jsonEvents, notRun, toToolCall, type Signals } from './modelStream'
 import { isHeld, takeLock } from './dbLock'
@@ -94,7 +96,8 @@ export type ModelTarget = {
   model: string
   /** What people call it, when the account's own list says. */
   name?: string
-  kind: 'builtin' | 'compatible' | 'chatgpt' | 'anthropic'
+  /** 'agent': the person's own Claude Code, which takes whole replies and no single requests (claudeAgent.ts). */
+  kind: 'builtin' | 'compatible' | 'chatgpt' | 'anthropic' | 'agent'
   /** What the model can do, when the connection keeps that itself. */
   known?: Capabilities
   /** What the person calls the connection. */
@@ -283,6 +286,7 @@ export async function missingChatgptModel(env: Env, owner: string, value: unknow
 export async function resolveModel(env: Env, owner: string, value: unknown): Promise<ModelTarget | null> {
   if (typeof value !== 'string' || !value) return null
   if (isModelId(value)) return builtinTarget(env, value)
+  if (parseClaudeAgentModelId(value)) return claudeTarget(env, value)
   const provider = parseProviderModelId(value)
   if (provider) {
     if (!env.DB) return null
@@ -879,6 +883,8 @@ async function* request(
   const tools = input.tools?.length && capabilities?.tools !== false ? input.tools : undefined
   // The ChatGPT account has tokens to rotate and errors of its own.
   if (target.kind === 'chatgpt') return yield* chatgptComplete(env, target, { ...input, tools }, level, capabilities?.thinking)
+  // Claude Code takes whole replies only (claudeAgent.ts).
+  if (target.kind === 'agent') throw new AiError('refused', 'Claude Agent only writes replies in its own chats. Choose another model for this.', 400)
   if (target.kind === 'anthropic') return yield* claudeComplete(env, target, { ...input, tools, level })
   const timeout = AbortSignal.timeout(DEADLINE)
   const signal = input.signal ? AbortSignal.any([input.signal, timeout]) : timeout

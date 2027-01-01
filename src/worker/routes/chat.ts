@@ -27,10 +27,14 @@ import {
   isEffortLevel,
   worksAlone,
 } from '../../shared/config'
+import { CLAUDE_AGENT_MIX, CLAUDE_AGENT_ONLY_CHATS, otherKind, THINK_PROMPT, parseClaudeAgentModelId } from '../../shared/config'
 import { parseMentions, plainMentions, type Mention } from '../../shared/mentions'
 import type { ActivityStep, ApprovalRequest, ChatEvent, InputImage, Message, ReplySpeed, TokenUsage, ToolCall } from '../../shared/types'
 import { takesLevel } from '../modelCatalog'
 import { AiError, aiConfigured, capabilitiesOf, complete, costOf, missingChatgptModel, multiplierAt, onOwnNetwork, resolveModel, upkeepModel, type ChatMessage, type ModelCall, type ModelTarget, type Piece } from '../ai'
+import { CLAUDE_GUIDE, chatAsText, claudeAnswers, claudeProblem, claudeStatus, asOwnCall, isHarmless, noteSession, partsOf, runClaude, sessionBefore, toolsForClaude, type GateCall } from '../claudeAgent'
+import { callService } from '../service'
+import { isMcpTool } from '../../shared/mcp'
 import { cutAside, endedShort, rejection, toldAgent, unusableCalls } from '../modelStream'
 import { MODEL_REFUSED } from '../chatgpt'
 import { countReply, id, isClientId, mapConversation, mapMessage, now, repliesToday, saveActivity, saveUsage, scheduledRepliesToday, titleFrom, uncountReply, UNFINISHED_PART, utcDay } from '../db'
@@ -60,7 +64,7 @@ import { runChatSearchTool } from '../chatSearch'
 import { refusePhoneFolders } from '../phoneFolders'
 import { loadProjectMemory, openChatFolders, projectMemoryPrompt } from '../projectMemory'
 import { profileForModel } from '../profile'
-import { buildChatPrompt, chatSituation, importedPrompt, importedSummary } from '../prompt'
+import { buildChatPrompt, chatPromptLayers, chatSituation, composePrompt, importedPrompt, importedSummary } from '../prompt'
 import { loadVoice } from '../voice'
 import { isVoiceTurn, voicePrompt, voiceToolState } from '../voicePrompt'
 import { splitPrompt, stricterMode } from '../../shared/queuedPrompt'
@@ -191,6 +195,11 @@ const APPROVAL_POLL = 400
 const WRITE_TIMEOUT = 10_000
 /** How long a stopped reply waits for its request to end and say what it used. */
 const LAST_WORDS = 3_000
+const DECLINED = 'The user declined this action. Do not retry it unless they ask you to.'
+/** Claude's calls that the app answers itself: on a card, or in the list above the composer. */
+const ANSWERED_HERE = new Set(['ask_questions', 'present_plan', 'todo_write'])
+/** The most of what a helper of Claude did that its card keeps. */
+const HELPER_LOG = 8_000
 /** Ends that the same request would meet again. */
 const SAME_END = [MODEL_REFUSED, 'plan_limit', 'declined', 'cut_off', 'context_full']
 
@@ -245,7 +254,7 @@ chat.post('/', async (c) => {
 async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
   const db = c.get('db')
   const owner = c.get('user').sub
-  if (!aiConfigured(c.env) && !(await c.get('db').prepare(`SELECT 1 FROM ai_connections WHERE owner_sub = ? LIMIT 1`).bind(owner).first()) && !(await c.get('db').prepare(`SELECT 1 FROM chatgpt_accounts WHERE owner_sub = ? LIMIT 1`).bind(owner).first())) {
+  if (!aiConfigured(c.env) && !(await c.get('db').prepare(`SELECT 1 FROM ai_connections WHERE owner_sub = ? LIMIT 1`).bind(owner).first()) && !(await c.get('db').prepare(`SELECT 1 FROM chatgpt_accounts WHERE owner_sub = ? LIMIT 1`).bind(owner).first()) && !(await claudeStatus(c.env)).enabled) {
     return c.json({ error: 'not_configured', message: 'No AI API is connected yet. Add one in Settings → AI providers.' }, 503)
   }
 
@@ -367,6 +376,19 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
     if (isApprovalMode(conversationRow.approvals)) approvals = conversationRow.approvals
   }
   const existingModel = typeof conversationRow?.model === 'string' ? (conversationRow.model as string) : undefined
+  const wantedModel = typeof input.model === 'string' ? input.model : existingModel
+  const agent = parseClaudeAgentModelId(wantedModel) !== null
+  // Another program keeps its own record of such a chat, so the two kinds do not take turns in one.
+  if (conversationRow && existingModel && otherKind(wantedModel, existingModel) && (await db.prepare(`SELECT 1 FROM messages WHERE owner_sub = ? AND conversation_id = ? AND role = 'assistant' LIMIT 1`).bind(owner, conversationRow.id).first())) {
+    return c.json({ error: 'model', message: CLAUDE_AGENT_MIX }, 400)
+  }
+  if (agent) {
+    // It runs under the person's own account, so only they set it to work.
+    if (internal) return c.json({ error: 'model', message: CLAUDE_AGENT_ONLY_CHATS }, 400)
+    if (newGoal) return c.json({ error: 'goal', message: CLAUDE_AGENT_ONLY_CHATS }, 400)
+    const problem = claudeProblem(await claudeStatus(c.env))
+    if (problem) return c.json({ error: 'model', message: problem }, 400)
+  }
   const gone = await missingChatgptModel(c.env, owner, input.model ?? existingModel)
   if (gone) return c.json({ error: 'model', message: gone }, 400)
   if (unknownModel && input.model !== existingModel) return c.json({ error: 'model', message: 'Unknown model.' }, 400)
@@ -889,6 +911,16 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
     ...(resumeNote ? [{ role: 'system' as const, content: resumeNote }] : []),
   ]
 
+  // Claude keeps its own record of the chat, and goes on from there unless the chat was cut or cleared since.
+  const session = agent ? await sessionBefore(db, owner, before, aside) : null
+  const cutSince = session && (await db.prepare(`SELECT 1 FROM conversation_marks WHERE owner_sub = ? AND conversation_id = ? AND kind <> 'undo' AND created_at > ?${again ? ' AND created_at < ?' : ''} LIMIT 1`).bind(owner, conversation.id, before[session.place].createdAt, ...(again ? [again.created_at] : [])).first())
+  /** What Claude Code is told beside its own instructions: the person, the project and the folder, not how this app's own agent works. */
+  const claudeSystem = () =>
+    composePrompt([
+      { id: 'app', source: 'built-in', content: CLAUDE_GUIDE },
+      ...chatPromptLayers({ ...where, instructions, profile, project: project ?? null, projectMemory: projectMemoryPrompt(projectMemory), facts, notes, maxSubagentDepth, maxActiveSubagents, chat: conversation.id, workdir: chatFolder ? { path: chatFolder, source: folderSource } : null, skills: skills.skills }).filter(({ id }) => ['profile', 'settings', 'project', 'projectMemory', 'workdir', 'facts', 'notes'].includes(id)),
+    ]) + (voice ? `\n\n${system.slice(baseSystem.length).trim()}` : '')
+
   const startedAt = Date.now()
 
   c.header('Cache-Control', 'private, no-store')
@@ -1145,7 +1177,8 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
      * where the app's own keys could be (`keys`), so a change to Auto answers
      * the card for any other path.
      */
-    const askOutside = async (name: string, input: unknown, path: string, keys: boolean): Promise<OutsideAnswer> => {
+    const askOutside = (name: string, input: unknown, path: string, keys: boolean): Promise<OutsideAnswer> => inTurn(() => outsideAnswer(name, input, path, keys))
+    const outsideAnswer = async (name: string, input: unknown, path: string, keys: boolean): Promise<OutsideAnswer> => {
       const approvalId = id()
       let shown = false
       for (;;) {
@@ -1515,6 +1548,15 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
       roundText = ''
       return send({ type: 'withdraw', text: withdrawn, ...(part ? { kept: part, before: direction.id } : {}) })
     }
+    /** The text of this round led to a tool call, so it is commentary: out of the answer and into the timeline, before the tools. */
+    const moveToNote = async (): Promise<boolean> => {
+      if (!roundText) return true
+      const moved = roundText
+      text = text.slice(0, text.length - moved.length)
+      roundText = ''
+      if (moved.trim()) steps.splice(noteAt, 0, { kind: 'note', text: moved.trim(), startedAt: roundTextAt, ms: Date.now() - roundTextAt })
+      return send({ type: 'note', text: moved, at: noteAt })
+    }
     /** Whether the person sent a direction this reply has not taken yet. */
     const steeringWaiting = () =>
       db
@@ -1570,6 +1612,23 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
       return work
     }
 
+    const addThought = (said: string) => {
+      beginThought().text += said
+      return send({ type: 'reasoning', text: said, part: thoughtCount - 1 })
+    }
+    const addText = (said: string) => {
+      // Text begins: the thinking before it is done. Whether this is the
+      // answer or a comment on the way to a tool call shows at round's end.
+      endThought()
+      if (!roundText) {
+        roundTextAt = Date.now()
+        noteAt = steps.length
+      }
+      roundText += said
+      text += said
+      return send({ type: 'delta', text: said })
+    }
+
     /**
      * One model call, its pieces streamed as they arrive. Returns the tools it
      * asked for. A direction from the person cuts the call short, so steering
@@ -1579,10 +1638,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
       roundWire = undefined
       let checkedAt = Date.now()
       const take = async (piece: Piece): Promise<boolean> => {
-        if (piece.kind === 'reasoning') {
-          beginThought().text += piece.text
-          return send({ type: 'reasoning', text: piece.text, part: thoughtCount - 1 })
-        }
+        if (piece.kind === 'reasoning') return addThought(piece.text)
         if (piece.kind === 'notice') return refusedLevel(piece.text)
         if (piece.kind === 'tool') {
           // Deciding to call a tool ends that stretch of thinking.
@@ -1592,16 +1648,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
         }
         if (piece.kind === 'wire') roundWire = piece.content
         if (piece.kind !== 'text') return true
-        // Text begins: the thinking before it is done. Whether this is the
-        // answer or a comment on the way to a tool call shows at round's end.
-        endThought()
-        if (!roundText) {
-          roundTextAt = Date.now()
-          noteAt = steps.length
-        }
-        roundText += piece.text
-        text += piece.text
-        return send({ type: 'delta', text: piece.text })
+        return addText(piece.text)
       }
       // The conversation id is the session the API caches and routes by. A side
       // question is in no later request, but its own rounds after a tool.
@@ -1615,12 +1662,455 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
       })
     }
 
+    /** One card, question or plan at a time: Claude's calls may come side by side. */
+    let turnTaken: Promise<void> = Promise.resolve()
+    const takeTurn = async (): Promise<() => void> => {
+      const before = turnTaken
+      let release!: () => void
+      turnTaken = new Promise((resolve) => (release = resolve))
+      await before
+      return release
+    }
+    const inTurn = async <T>(run: () => Promise<T>): Promise<T> => {
+      const release = await takeTurn()
+      try {
+        return await run()
+      } finally {
+        release()
+      }
+    }
+    const whileWaiting = async <T>(answer: Promise<T>): Promise<T> => {
+      entry.waiting = true
+      try {
+        return await answer
+      } finally {
+        entry.waiting = false
+      }
+    }
+    /** What Claude's helpers did so far, by the call that started each. */
+    const helperLog = new Map<string, string>()
+    /** What the person wrote beside their yes to Claude's plan. */
+    const addedToPlan: string[] = []
+
+    /** Lets a tool of Claude's own run, asking about a path outside the folder first, and gives what came of it. */
+    const runAtClaude = async (native: GateCall, call: ToolCall, secretUse: SecretUse): Promise<ToolOutcome> => {
+      let allowOutside: AllowOutside = approvals === 'all' || ((!chatFolder || !secretUse.asks) && 'auto')
+      for (;;) {
+        const said = await native.allow({ allowOutside, secretUse, chat: conversation.id, checkpoint: { chat: conversation.id, message: assistantMessageId } })
+        if (said.ok) return native.result()
+        let refusal = said.refused ?? 'The call is no longer open.'
+        if (said.outside) {
+          const answer = allowOutside === true ? { refusal: `That path is still outside this chat's folder: ${said.outside}.` } : await askOutside(call.name, call.input, said.outside, said.keys === true)
+          if ('allow' in answer) {
+            allowOutside = answer.allow
+            continue
+          }
+          refusal = answer.refusal
+        }
+        await native.deny(refusal)
+        return { error: refusal }
+      }
+    }
+
+    /**
+     * Judges one call, asks the person where that is needed, runs it and shows
+     * it. `native`: a tool of Claude's own, which runs there once it may. Null
+     * when the reply was stopped meanwhile.
+     */
+    const runOne = async (asked: ToolCall, batch?: string, native?: GateCall): Promise<{ name: string; content: string; failed?: true; images?: ToolImage[]; outcome?: ToolOutcome } | null> => {
+      const testing = asked.name === 'test_own_tool'
+      if (testing) await mcp.prepare()
+      const tested = testing ? testedCall(mcp, asked.input) : null
+      const call: ToolCall = tested && 'name' in tested ? { ...asked, ...tested } : { ...asked, input: mcp.callInput(asked.name, asked.input) }
+      /** A tool of Claude's that changes nothing by itself, and one the app knows nothing of, which is asked about. */
+      const free = native !== undefined && isHarmless(native.tool)
+      const unknownTool = native !== undefined && !free && native.tool === call.name && !isMcpTool(call.name)
+      const waited = waitedCall(call.name, call.input)
+      const own = mcp.ownAction(waited?.name ?? call.name, waited?.input ?? call.input)
+      const me = { kind: 'chat' as const, id: conversation.id, conversationId: conversation.id }
+      // A tool of the person's own to make, change or delete: worked out once, so what runs is what the question showed.
+      let wish = null as Awaited<ReturnType<typeof proposeOwn>> | { refusal: string } | null
+      /** What the mode, the rules and the secrets say about this call, in the mode that is on now. */
+      const judge = async () => {
+        takeMode()
+        const mode = approvals
+        const checked =
+          (await checkScheduleCall(scheduleContext(), call.name, call.input)) ??
+          (await checkReach(db, owner, { conversationId: conversation.id, folder: chatFolder, approvals: mode, unattended: scheduledReply }, call.name, call.input))
+        const inPlan = mode === 'plan' && !free && !planAllows(call.name, call.input, mcp.readers)
+        const wanted = inPlan || (checked && 'refusal' in checked) ? null : await checkSecrets(c.env, call.name, call.input, secretPlace, mode, own?.secrets, chatFolder)
+        const secretRefusal = wanted && ('refusal' in wanted ? wanted.refusal : mode === 'plan' ? planSecrets(wanted) : null)
+        if (!inPlan && isOwnMaker(call.name)) wish ??= scheduledReply && mode !== 'all' ? { refusal: UNATTENDED } : await proposeOwn(c.env, chatFolder, call.name, call.input)
+        const refusal = inPlan
+          ? planRefusal(call.name, call.input, mcp.readers)
+          : secretRefusal || (checked && 'refusal' in checked && checked.refusal) || (wish && 'refusal' in wish && wish.refusal) || (tested && 'refusal' in tested && tested.refusal)
+        if (refusal) return { mode, refusal }
+        const verdict = await judgeCall({
+          env: c.env, db, owner, conversationId: conversation.id, folder: chatFolder, projectId, mode, name: call.name, input: call.input,
+          toAgent: mode === 'ask' && (unknownTool || (await messageNeedsApproval(db, owner, me, call.name, call.input))),
+          ...(own ? { version: own.version } : {}),
+        })
+        if (verdict.answer === 'block') return { mode, refusal: verdict.reason }
+        // What runs later without the person, or reaches further than this chat, is theirs to allow, also in Auto.
+        // So is a use of their secrets, whatever rule covers the command.
+        const using = wanted && 'ids' in wanted ? wanted : null
+        const reaching = checked !== null && 'detail' in checked && (!('ask' in checked) || checked.ask === true)
+        const trying = testing && own !== null && !own.reads
+        const alwaysAsks = reaching || Boolean(using?.ask) || wish !== null || trying
+        if (!alwaysAsks && verdict.answer !== 'ask') return { mode, ids: [], card: null }
+        const card: ApprovalRequest = {
+          id: call.id,
+          tool: call.name,
+          input: call.input,
+          ...(checked && 'detail' in checked ? { detail: checked.detail } : own ? { detail: own.detail } : native?.helper ? { detail: `Asked for by a helper of Claude (${native.helper}).` } : {}),
+          ...(wish && 'proposal' in wish ? { own: wish.proposal } : {}),
+          ...(using?.names.length ? { secrets: using.names } : {}),
+          ...(using?.keys ? { keys: true as const } : {}),
+          ...(!alwaysAsks && verdict.answer === 'ask' && verdict.always ? { always: verdict.always } : {}),
+          ...(mode === 'auto' ? { auto: whyInAuto({ name: waited?.name ?? call.name, secrets: using, making: wish !== null, testing: trying, scheduling: reaching && checked !== null && 'ask' in checked, reaching }) } : {}),
+        }
+        return { mode, ids: using?.ids ?? [], card }
+      }
+      // A mode chosen while the call is looked at, or while its card is
+      // open, makes it be looked at again. Between the last look at the
+      // mode and the start of the call nothing is awaited.
+      const release = await takeTurn()
+      let judged: Awaited<ReturnType<typeof judge>>
+      let answer: 'approve' | 'deny' | null = null
+      let carded = false
+      try {
+        judged = await judge()
+        let shown = false
+        while (!answer) {
+          await tellMode()
+          takeMode()
+          if (approvals !== judged.mode) {
+            judged = await judge()
+            continue
+          }
+          if (judged.refusal !== undefined) break
+          // Auto mode is a yes to everything that would be asked.
+          if (judged.mode === 'all') {
+            answer = 'approve'
+            break
+          }
+          if (!judged.card) {
+            // A no that came just before the change is still a no.
+            if (!shown) break
+            shown = false
+            answer = await answered(call.id, false)
+            continue
+          }
+          if (!(await send({ type: 'approval', approval: judged.card }))) return null
+          if (!shown) announce('approval', call.name, judged.card)
+          shown = carded = true
+          const given = await waitForApproval(call.id, wish !== null, judged.mode)
+          if (gone) return null
+          if (given !== 'mode') answer = given
+        }
+      } finally {
+        release()
+      }
+      // What a helper of Claude does is a line in the helper's card, unless the person was asked about it.
+      const quiet = Boolean(native?.helper) && !carded
+      if (judged.refusal !== undefined) {
+        const error = judged.refusal
+        const refused: ToolCall = { ...call, status: 'error', error }
+        if (!quiet) {
+          tools.set(call.id, refused)
+          steps.push({ kind: 'tool', tool: refused, startedAt: Date.now(), ms: 0 })
+          if (!(await send({ type: 'tool', tool: refused }))) return null
+        }
+        await native?.deny(error)
+        return { name: call.name, content: `Error: ${error}`, failed: true }
+      }
+      if (answer === 'deny') {
+        const declined: ToolCall = { ...call, status: 'declined' }
+        tools.set(call.id, declined)
+        steps.push({ kind: 'tool', tool: declined, startedAt: Date.now(), ms: 0 })
+        if (!(await send({ type: 'tool', tool: declined }))) return null
+        await native?.deny(DECLINED)
+        return { name: call.name, content: DECLINED }
+      }
+      // Only the person's yes allows a secret that is asked about.
+      const approved = answer === 'approve' ? judged.ids : []
+      const running: ToolCall = { ...call, status: 'running' }
+      if (!quiet) tools.set(call.id, running)
+      const step: ActivityStep = { kind: 'tool', tool: running, startedAt: Date.now(), ms: 0 }
+      if (!quiet) {
+        steps.push(step)
+        if (!(await send({ type: 'tool', tool: running }))) return null
+      }
+      const secretUse: SecretUse = { place: secretPlace, approved, asks: !worksAlone(judged.mode), keys: judged.mode === 'all' || (answer === 'approve' && judged.card?.keys === true) }
+      /** What goes back to Claude with its own question or plan; without it the call is answered with the outcome's words. */
+      let fill: { input: object; leavePlan?: true } | null = null
+      // Memory and the chat's own history live in D1 here; everything else
+      // goes to the desktop service.
+      let outcome: ToolOutcome & { backgrounded?: boolean }
+      if (call.name === 'todo_write') {
+        // The plan is shown in the app and kept by the person reading it;
+        // nothing on disk changes.
+        const todos = parseTodos(call.input)
+        if (!todos) outcome = { error: 'todo_write needs a todos array with at least one step that has text.' }
+        else {
+          if (!(await send({ type: 'todos', todos }))) return null
+          outcome = { output: todosForModel(todos) }
+        }
+      } else if (call.name === 'ask_questions') {
+        // The questions are a popup on the person's screen, so the tool is
+        // answered here rather than by the desktop service. The call's id
+        // is the key both sides use for the answer.
+        const request = questionRequest(call.input, call.id)
+        if (!request) {
+          outcome = { error: 'ask_questions needs at least one question, each with a title and at least two options.' }
+        } else {
+          const { timeout_seconds } = (call.input ?? {}) as { timeout_seconds?: unknown }
+          const answers = await inTurn(async () => {
+            if (!(await send({ type: 'questions', request }))) return null
+            announce('question', request.questions[0]?.title ?? '')
+            return whileWaiting(waitForAnswers(call.id, timeout_seconds ? readCallOptions(call.name, call.input).timeoutMs : personTimeout))
+          })
+          if (gone) return null
+          if (native && Array.isArray(answers)) fill = { input: { answers: claudeAnswers(native.input, request.questions, answers) } }
+          outcome = answers === 'wrote'
+            ? { output: 'The person closed the questions by writing to you instead. Their message follows: take it as the answer, and ask again only for what it leaves open.' }
+            : answers
+            ? { output: answersForModel(request, answers) }
+            : { error: 'The person did not answer in time. Continue with what you know, or say what you still need.' }
+        }
+      } else if (call.name === 'request_secret') {
+        // A form on the person's screen, like the questions. Its value goes
+        // from the app to the desktop service, never through this reply.
+        const request = secretRequest(call.input, call.id, secretPlace)
+        const known = 'error' in request || scheduledReply ? null : await askSecrets<{ items: Secret[] }>(c.env, 'visible', { place: secretPlace })
+        const there = known && known.error === undefined ? known.items.find((item) => !('error' in request) && item.name === request.name) : undefined
+        if (scheduledReply) outcome = { error: 'Nobody is there to fill in a form in a scheduled run. Say in your answer which secret is missing: its name, what it is for, and that it can be added under Settings, Secrets.' }
+        else if ('error' in request) outcome = { error: request.error }
+        else if (known?.error !== undefined) outcome = { error: known.error }
+        else if (there) outcome = { output: alreadyThere(there, request.scope) }
+        else {
+          const row = await inTurn(async () => {
+            if (!(await send({ type: 'secret', request }))) return null
+            announce('question', `Needs ${request.label || request.name}`)
+            return whileWaiting(waitForRow(call.id, personTimeout))
+          })
+          if (gone) return null
+          outcome = row === 'wrote'
+            ? { output: 'The person closed the form by writing to you instead. Their message follows. If it holds a key, do not use or repeat it: ask them to put a new one into the form.' }
+            : row
+            ? { output: answerForModel(row.answers, request.name) }
+            : { error: 'The person did not fill in the form in time. Go on without this secret where you can, and say what is left until they add it.' }
+        }
+      } else if (call.name === 'present_plan') {
+        const plan = parsePlan(call.input)
+        if (approvals !== 'plan') {
+          outcome = { error: 'Plan mode is off, so there is nothing to approve. Carry on with the task.' }
+        } else if (!plan) {
+          outcome = { error: 'present_plan needs the whole plan as Markdown in plan, and a short title.' }
+        } else {
+          const answer = await inTurn(async () => {
+            if (!(await send({ type: 'plan', request: { id: call.id, ...plan } }))) return null
+            announce('question', `Plan ready: ${plan.title}`)
+            return whileWaiting(waitForPlan(call.id))
+          })
+          if (gone) return null
+          if (answer && answer !== 'wrote' && answer.decision !== 'keep') {
+            await leavePlan(answer.decision, answer.at)
+            fill = { input: {}, leavePlan: true }
+            if (native && answer.feedback?.trim()) addedToPlan.push(answer.feedback.trim())
+          }
+          outcome = {
+            output: answer === 'wrote'
+              ? 'The person wrote to you instead of deciding on the card. Their message follows. Plan mode stays on. If they want changes, revise the plan and present it again. If they agree, present the same plan again and say in one line that the work starts when they approve it on the card.'
+              : answer
+              ? planDecisionForModel(answer.decision, answer.feedback)
+              : 'The person has not decided yet. Plan mode stays on: change nothing, and end your reply with one short line saying the plan is ready for them.',
+          }
+        }
+      } else if (native) {
+        outcome = await runAtClaude(native, call, secretUse)
+      } else if (call.name === 'open_tools') {
+        const requested = (call.input as { categories?: unknown } | null)?.categories
+        // The person's Chrome only works through the extension: look first,
+        // so the model gets the reason instead of tools that all fail.
+        let chromeWhy: string | null = null
+        if (Array.isArray(requested) && requested.some((id) => typeof id === 'string' && id.trim().toLowerCase() === 'chrome')) {
+          const status = await runTool(c.env, 'browser_status', {}, chatFolder ?? undefined, owner).catch((error: unknown) => ({ error: String(error) }) as ToolOutcome)
+          if (status.error) chromeWhy = status.error
+          else if (/not connected/i.test(status.output ?? '')) chromeWhy = status.output ?? 'The browser extension is not connected.'
+        }
+        await mcp.prepare(requested)
+        const opened = openToolsResult(requested, { unavailable: (id) => (id === 'chrome' ? chromeWhy : mcp.unavailable(id)), skills: skills.skills, mcp })
+        await saveToolState(noteSkills(openCategories(toolState, opened.open, mcp.categories), { open: opened.skills }))
+        outcome = opened.error ? { error: opened.error } : { output: opened.output }
+      } else if (call.name === 'search_tools') {
+        const parsed = parseToolQuery(call.input)
+        await mcp.prepare()
+        const semantic = 'error' in parsed ? null : await toolSearchSemantic(c.env, parsed, smartToolSearch, [...skillDocs(skills.skills), ...mcp.docs])
+        const found = searchToolsResult(call.input, toolState.order, { semantic, skills: skills.skills, mcp })
+        await saveToolState(enableTools(toolState, found.tools, mcp.categories))
+        outcome = found.error ? { error: found.error } : { output: found.output }
+      } else if (wish && 'proposal' in wish) {
+        const done = await carryOutOwn(c.env, chatFolder, wish, secretPlace)
+        if (!done.error) await forgetAllowed(db, owner, wish.proposal.name)
+        await mcp.prepare()
+        if (done.made) await saveToolState(openCategories(toolState, [done.made], mcp.categories))
+        outcome = done
+      } else if (call.name === 'list_own_tools') {
+        outcome = await listOwn(c.env, chatFolder, secretPlace, call.input)
+      } else {
+        outcome = await runCall(hostFor(call.id, secretUse, call.name === 'wait_subagent' || !NO_BACKGROUND.has(call.name) ? batch : undefined), call.name, call.input)
+        // The model may want to look at or stop what now runs on its own.
+        if (outcome.backgrounded) await saveToolState(openCategories(toolState, ['tasks']))
+        if (outcome.skillRead) await saveToolState(noteSkills(toolState, { read: [outcome.skillRead] }))
+      }
+      if (native && ANSWERED_HERE.has(call.name)) {
+        if (fill || call.name === 'todo_write') {
+          await native.allow(fill ? { fill } : { chat: conversation.id })
+          const given = await native.result()
+          if (given.error !== undefined) outcome = given
+        } else await native.deny(outcome.error ?? outcome.output ?? '')
+      }
+      // What its helper did on the way stands above what it came back with.
+      const said = helperLog.get(call.id)
+      if (said && outcome.output) outcome = { ...outcome, output: `${said}\n\n${outcome.output}` }
+      const finished: ToolCall = {
+        ...running,
+        status: outcome.error ? 'error' : 'completed',
+        ...(outcome.output ? { output: outcome.output } : {}),
+        ...(outcome.error ? { error: outcome.error } : {}),
+        ...(outcome.attachments?.length ? { attachments: outcome.attachments } : {}),
+      }
+      if (!quiet) tools.set(call.id, finished)
+      if (step.kind === 'tool') {
+        step.tool = finished
+        step.ms = Date.now() - step.startedAt
+      }
+      // Stopped while this tool was running: record its result now, so the
+      // saved timeline is not left saying "running" forever.
+      if (gone) {
+        await stopping
+        await save(true)
+        return null
+      }
+      if (!quiet && !(await send({ type: 'tool', tool: finished }))) return null
+      if (outcome.open && !(await send({ type: 'open_chat', conversationId: outcome.open }))) return null
+      if (outcome.chatsChanged && !(await send({ type: 'chats_changed', changed: outcome.chatsChanged }))) return null
+      // A catalog tool the model called before opening it: its category is
+      // open from now on, so the next step has its neighbours too.
+      await saveToolState(afterCall(toolState, asked.name, mcp.categories))
+      if (call.name !== asked.name) await saveToolState(afterCall(toolState, call.name, mcp.categories))
+      return { name: call.name, content: outcome.error ? `Error: ${outcome.error}` : (outcome.output ?? 'Done.'), ...(outcome.error ? { failed: true as const } : {}), images: outcome.images, outcome }
+    }
+
+    /** The whole reply by the person's own Claude Code (claudeAgent.ts). */
+    const claudeReply = async () => {
+      let asked = false
+      let open = false
+      const reply = crypto.randomUUID()
+      const resumed = session && !cutSince ? session : null
+      await runClaude({
+        env: c.env,
+        reply,
+        signal: controller.signal,
+        gone: () => gone,
+        session: resumed,
+        spec: { root: chatFolder ?? undefined, model: target.model, effort, plan: approvals === 'plan', append: claudeSystem(), tools: toolsForClaude([...ALL_TOOLS, ...mcp.tools]) },
+        prompt: (goesOn) => {
+          // Written since the session's last answer: by another chat, or a question that never got one.
+          const since = goesOn && resumed ? past.slice(past.length - (before.length - resumed.place - 1)) : past
+          const earlier = chatAsText(since)
+          const shown = turn.filter(({ content }) => content !== resumeNote || !goesOn)
+          return partsOf([
+            ...(earlier ? [{ type: 'text' as const, text: goesOn ? earlier.replace(/^.*\n.*\n/, '# Written in this chat since your last answer\n') : earlier }] : []),
+            ...(think ? [{ type: 'text' as const, text: THINK_PROMPT }] : []),
+            ...shown.flatMap(({ content }) => (typeof content === 'string' ? [{ type: 'text' as const, text: content }] : content)),
+          ])
+        },
+        text: addText,
+        thought: addThought,
+        thoughtOver: endThought,
+        toNote: moveToNote,
+        note: (words) => {
+          steps.push({ kind: 'note', text: words, startedAt: Date.now(), ms: 0, notice: true })
+          return send({ type: 'note', text: words, at: steps.length - 1, notice: true })
+        },
+        request: () => {
+          if (!asked) onSent()
+          asked = open = true
+          speed.request()
+        },
+        wrote: (words, thinking) => {
+          speed.arrived(Date.now(), false)
+          speed.wrote(words, thinking)
+        },
+        requestDone: (usage) => {
+          open = false
+          speed.done(usage)
+        },
+        usage: count,
+        gate: async (native) => {
+          const { name, input } = asOwnCall(native.tool, native.input)
+          await runOne({ id: native.id, name, input, status: 'pending' }, undefined, native)
+        },
+        tool: async (callId, name, input) => {
+          const done = await runOne({ id: callId, name, input, status: 'pending' })
+          if (!done) return { error: 'The reply was stopped.' }
+          return done.failed ? { error: done.content } : { output: done.content, images: done.images }
+        },
+        silent: async (call, outcome) => {
+          const tool: ToolCall = { ...asOwnCall(call.tool, call.input), id: call.id, status: outcome.error ? 'error' : 'completed', ...(outcome.error ? { error: outcome.error } : { output: outcome.output }) }
+          tools.set(tool.id, tool)
+          steps.push({ kind: 'tool', tool, startedAt: Date.now(), ms: 0 })
+          await send({ type: 'tool', tool })
+        },
+        trust: (files) =>
+          inTurn(async () => {
+            const approvalId = id()
+            for (let shown = false; ; shown = true) {
+              takeMode()
+              await tellMode()
+              const mode = approvals
+              if (mode !== 'all') {
+                const card: ApprovalRequest = { id: approvalId, tool: 'claude_settings', detail: files.join('\n') }
+                if (!(await send({ type: 'approval', approval: card }))) return false
+                if (!shown) announce('approval', 'claude_settings', card)
+                const answer = await waitForApproval(approvalId, true, mode)
+                if (answer === 'deny') return false
+                if (answer === 'mode') continue
+              }
+              if (chatFolder) await callService(c.env, '/claude-agent/settings', { json: { trust: chatFolder } }).catch(() => {})
+              return true
+            }
+          }),
+        directions: async () => {
+          const from = messages.length
+          const taken = await pendingSteering(keepPart)
+          if (taken.gone) return []
+          const added = addedToPlan.splice(0).map((words) => partsOf(`The person added this to their yes to the plan, and it wins over the plan:\n\n${words}`))
+          return [...added, ...messages.slice(from).filter((message) => directions.has(message)).map(({ content }) => partsOf(content))]
+        },
+        helper: async (callId, line) => {
+          const log = `${helperLog.get(callId) ?? ''}${line}\n`.slice(-HELPER_LOG)
+          helperLog.set(callId, log)
+          const tool = tools.get(callId)
+          if (tool?.status === 'running') await send({ type: 'tool', tool: { ...tool, output: log } })
+        },
+        remember: (claudeSession, uuid) => noteSession(db, owner, conversation.id, assistantMessageId, claudeSession, uuid),
+      }).finally(() => {
+        // Cut short before it said what it used.
+        if (open) unknown++
+      })
+      endThought()
+    }
+
     try {
       if (!(await send({ type: 'start', conversation, userMessage, assistantMessageId, startedAt, approvals, ...(chosenLater ? { chosenLater } : {}), ...(replacing?.ids.length ? { replacedIds: replacing.ids } : {}), ...(editMessageId ? { edited: true as const } : {}) }))) return await abandon()
       // /think: the first pass is a draft the person never sees. It is saved,
       // then the reply is written again with the draft in front of the model so
       // it can check, correct and only then answer.
-      if (think) {
+      if (agent) await claudeReply()
+      else if (think) {
         await makeRoom()
         if (gone) return
         let draft = ''
@@ -1669,7 +2159,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
       let refusedFull = false
       // Rounds continue until the model answers without asking for another
       // tool; how much work a reply needs is the model's call, not a cap here.
-      for (;;) {
+      while (!agent) {
         const before = await pendingSteering()
         if (before.gone) return await abandon()
         await tellWindow()
@@ -1702,15 +2192,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
           if (!late.added) break
           continue
         }
-        if (roundText) {
-          // It led to a tool call, so it is commentary: take it out of the
-          // answer and put it in the timeline, before this round's tools.
-          text = text.slice(0, text.length - roundText.length)
-          const note = roundText.trim()
-          if (note) steps.splice(noteAt, 0, { kind: 'note', text: note, startedAt: roundTextAt, ms: Date.now() - roundTextAt })
-          if (!(await send({ type: 'note', text: roundText, at: noteAt }))) return await abandon()
-          roundText = ''
-        }
+        if (!(await moveToNote())) return await abandon()
         // The model's side of the exchange: the calls it made, then the results.
         messages.push({
           role: 'assistant',
@@ -1736,256 +2218,12 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
             messages.push({ role: 'tool', tool_call_id: asked.id, content: rejection(asked), failed: true })
             continue
           }
-          const testing = asked.name === 'test_own_tool'
-          if (testing) await mcp.prepare()
-          const tested = testing ? testedCall(mcp, asked.input) : null
-          const call: ToolCall = tested && 'name' in tested ? { ...asked, ...tested } : { ...asked, input: mcp.callInput(asked.name, asked.input) }
-          const waited = waitedCall(call.name, call.input)
-          const own = mcp.ownAction(waited?.name ?? call.name, waited?.input ?? call.input)
-          const me = { kind: 'chat' as const, id: conversation.id, conversationId: conversation.id }
-          // A tool of the person's own to make, change or delete: worked out once, so what runs is what the question showed.
-          let wish = null as Awaited<ReturnType<typeof proposeOwn>> | { refusal: string } | null
-          /** What the mode, the rules and the secrets say about this call, in the mode that is on now. */
-          const judge = async () => {
-            takeMode()
-            const mode = approvals
-            const checked =
-              (await checkScheduleCall(scheduleContext(), call.name, call.input)) ??
-              (await checkReach(db, owner, { conversationId: conversation.id, folder: chatFolder, approvals: mode, unattended: scheduledReply }, call.name, call.input))
-            const inPlan = mode === 'plan' && !planAllows(call.name, call.input, mcp.readers)
-            const wanted = inPlan || (checked && 'refusal' in checked) ? null : await checkSecrets(c.env, call.name, call.input, secretPlace, mode, own?.secrets, chatFolder)
-            const secretRefusal = wanted && ('refusal' in wanted ? wanted.refusal : mode === 'plan' ? planSecrets(wanted) : null)
-            if (!inPlan && isOwnMaker(call.name)) wish ??= scheduledReply && mode !== 'all' ? { refusal: UNATTENDED } : await proposeOwn(c.env, chatFolder, call.name, call.input)
-            const refusal = inPlan
-              ? planRefusal(call.name, call.input, mcp.readers)
-              : secretRefusal || (checked && 'refusal' in checked && checked.refusal) || (wish && 'refusal' in wish && wish.refusal) || (tested && 'refusal' in tested && tested.refusal)
-            if (refusal) return { mode, refusal }
-            const verdict = await judgeCall({
-              env: c.env, db, owner, conversationId: conversation.id, folder: chatFolder, projectId, mode, name: call.name, input: call.input,
-              toAgent: mode === 'ask' && (await messageNeedsApproval(db, owner, me, call.name, call.input)),
-              ...(own ? { version: own.version } : {}),
-            })
-            if (verdict.answer === 'block') return { mode, refusal: verdict.reason }
-            // What runs later without the person, or reaches further than this chat, is theirs to allow, also in Auto.
-            // So is a use of their secrets, whatever rule covers the command.
-            const using = wanted && 'ids' in wanted ? wanted : null
-            const reaching = checked !== null && 'detail' in checked && (!('ask' in checked) || checked.ask === true)
-            const trying = testing && own !== null && !own.reads
-            const alwaysAsks = reaching || Boolean(using?.ask) || wish !== null || trying
-            if (!alwaysAsks && verdict.answer !== 'ask') return { mode, ids: [], card: null }
-            const card: ApprovalRequest = {
-              id: call.id,
-              tool: call.name,
-              input: call.input,
-              ...(checked && 'detail' in checked ? { detail: checked.detail } : own ? { detail: own.detail } : {}),
-              ...(wish && 'proposal' in wish ? { own: wish.proposal } : {}),
-              ...(using?.names.length ? { secrets: using.names } : {}),
-              ...(using?.keys ? { keys: true as const } : {}),
-              ...(!alwaysAsks && verdict.answer === 'ask' && verdict.always ? { always: verdict.always } : {}),
-              ...(mode === 'auto' ? { auto: whyInAuto({ name: waited?.name ?? call.name, secrets: using, making: wish !== null, testing: trying, scheduling: reaching && checked !== null && 'ask' in checked, reaching }) } : {}),
-            }
-            return { mode, ids: using?.ids ?? [], card }
-          }
-          // A mode chosen while the call is looked at, or while its card is
-          // open, makes it be looked at again. Between the last look at the
-          // mode and the start of the call nothing is awaited.
-          let judged = await judge()
-          let answer: 'approve' | 'deny' | null = null
-          let shown = false
-          while (!answer) {
-            await tellMode()
-            takeMode()
-            if (approvals !== judged.mode) {
-              judged = await judge()
-              continue
-            }
-            if (judged.refusal !== undefined) break
-            // Auto mode is a yes to everything that would be asked.
-            if (judged.mode === 'all') {
-              answer = 'approve'
-              break
-            }
-            if (!judged.card) {
-              // A no that came just before the change is still a no.
-              if (!shown) break
-              shown = false
-              answer = await answered(call.id, false)
-              continue
-            }
-            if (!(await send({ type: 'approval', approval: judged.card }))) return await abandon()
-            if (!shown) announce('approval', call.name, judged.card)
-            shown = true
-            const given = await waitForApproval(call.id, wish !== null, judged.mode)
-            if (gone) return
-            if (given !== 'mode') answer = given
-          }
-          if (judged.refusal !== undefined) {
-            const error = judged.refusal
-            const refused: ToolCall = { ...call, status: 'error', error }
-            tools.set(call.id, refused)
-            steps.push({ kind: 'tool', tool: refused, startedAt: Date.now(), ms: 0 })
-            if (!(await send({ type: 'tool', tool: refused }))) return await abandon()
-            messages.push({ role: 'tool', tool_call_id: call.id, content: `Error: ${error}`, failed: true })
-            continue
-          }
-          if (answer === 'deny') {
-            const declined: ToolCall = { ...call, status: 'declined' }
-            tools.set(call.id, declined)
-            steps.push({ kind: 'tool', tool: declined, startedAt: Date.now(), ms: 0 })
-            if (!(await send({ type: 'tool', tool: declined }))) return await abandon()
-            messages.push({ role: 'tool', tool_call_id: call.id, content: 'The user declined this action. Do not retry it unless they ask you to.' })
-            continue
-          }
-          // Only the person's yes allows a secret that is asked about.
-          const approved = answer === 'approve' ? judged.ids : []
-          const running: ToolCall = { ...call, status: 'running' }
-          tools.set(call.id, running)
-          const step: ActivityStep = { kind: 'tool', tool: running, startedAt: Date.now(), ms: 0 }
-          steps.push(step)
-          if (!(await send({ type: 'tool', tool: running }))) return await abandon()
-          // Memory and the chat's own history live in D1 here; everything else
-          // goes to the desktop service.
-          let outcome: ToolOutcome & { backgrounded?: boolean }
-          if (call.name === 'todo_write') {
-            // The plan is shown in the app and kept by the person reading it;
-            // nothing on disk changes.
-            const todos = parseTodos(call.input)
-            if (!todos) outcome = { error: 'todo_write needs a todos array with at least one step that has text.' }
-            else {
-              if (!(await send({ type: 'todos', todos }))) return await abandon()
-              outcome = { output: todosForModel(todos) }
-            }
-          } else if (call.name === 'ask_questions') {
-            // The questions are a popup on the person's screen, so the tool is
-            // answered here rather than by the desktop service. The call's id
-            // is the key both sides use for the answer.
-            const request = questionRequest(call.input, call.id)
-            if (!request) {
-              outcome = { error: 'ask_questions needs at least one question, each with a title and at least two options.' }
-            } else {
-              if (!(await send({ type: 'questions', request }))) return await abandon()
-              const { timeout_seconds } = (call.input ?? {}) as { timeout_seconds?: unknown }
-              announce('question', request.questions[0]?.title ?? '')
-              entry.waiting = true
-              const answers = await waitForAnswers(call.id, timeout_seconds ? readCallOptions(call.name, call.input).timeoutMs : personTimeout)
-              entry.waiting = false
-              if (gone) return
-              outcome = answers === 'wrote'
-                ? { output: 'The person closed the questions by writing to you instead. Their message follows: take it as the answer, and ask again only for what it leaves open.' }
-                : answers
-                ? { output: answersForModel(request, answers) }
-                : { error: 'The person did not answer in time. Continue with what you know, or say what you still need.' }
-            }
-          } else if (call.name === 'request_secret') {
-            // A form on the person's screen, like the questions. Its value goes
-            // from the app to the desktop service, never through this reply.
-            const request = secretRequest(call.input, call.id, secretPlace)
-            const known = 'error' in request || scheduledReply ? null : await askSecrets<{ items: Secret[] }>(c.env, 'visible', { place: secretPlace })
-            const there = known && known.error === undefined ? known.items.find((item) => !('error' in request) && item.name === request.name) : undefined
-            if (scheduledReply) outcome = { error: 'Nobody is there to fill in a form in a scheduled run. Say in your answer which secret is missing: its name, what it is for, and that it can be added under Settings, Secrets.' }
-            else if ('error' in request) outcome = { error: request.error }
-            else if (known?.error !== undefined) outcome = { error: known.error }
-            else if (there) outcome = { output: alreadyThere(there, request.scope) }
-            else {
-              if (!(await send({ type: 'secret', request }))) return await abandon()
-              announce('question', `Needs ${request.label || request.name}`)
-              entry.waiting = true
-              const row = await waitForRow(call.id, personTimeout)
-              entry.waiting = false
-              if (gone) return
-              outcome = row === 'wrote'
-                ? { output: 'The person closed the form by writing to you instead. Their message follows. If it holds a key, do not use or repeat it: ask them to put a new one into the form.' }
-                : row
-                ? { output: answerForModel(row.answers, request.name) }
-                : { error: 'The person did not fill in the form in time. Go on without this secret where you can, and say what is left until they add it.' }
-            }
-          } else if (call.name === 'present_plan') {
-            const plan = parsePlan(call.input)
-            if (approvals !== 'plan') {
-              outcome = { error: 'Plan mode is off, so there is nothing to approve. Carry on with the task.' }
-            } else if (!plan) {
-              outcome = { error: 'present_plan needs the whole plan as Markdown in plan, and a short title.' }
-            } else {
-              if (!(await send({ type: 'plan', request: { id: call.id, ...plan } }))) return await abandon()
-              announce('question', `Plan ready: ${plan.title}`)
-              entry.waiting = true
-              const answer = await waitForPlan(call.id)
-              entry.waiting = false
-              if (gone) return
-              if (answer && answer !== 'wrote' && answer.decision !== 'keep') await leavePlan(answer.decision, answer.at)
-              outcome = {
-                output: answer === 'wrote'
-                  ? 'The person wrote to you instead of deciding on the card. Their message follows. Plan mode stays on. If they want changes, revise the plan and present it again. If they agree, present the same plan again and say in one line that the work starts when they approve it on the card.'
-                  : answer
-                  ? planDecisionForModel(answer.decision, answer.feedback)
-                  : 'The person has not decided yet. Plan mode stays on: change nothing, and end your reply with one short line saying the plan is ready for them.',
-              }
-            }
-          } else if (call.name === 'open_tools') {
-            const requested = (call.input as { categories?: unknown } | null)?.categories
-            // The person's Chrome only works through the extension: look first,
-            // so the model gets the reason instead of tools that all fail.
-            let chromeWhy: string | null = null
-            if (Array.isArray(requested) && requested.some((id) => typeof id === 'string' && id.trim().toLowerCase() === 'chrome')) {
-              const status = await runTool(c.env, 'browser_status', {}, chatFolder ?? undefined, owner).catch((error: unknown) => ({ error: String(error) }) as ToolOutcome)
-              if (status.error) chromeWhy = status.error
-              else if (/not connected/i.test(status.output ?? '')) chromeWhy = status.output ?? 'The browser extension is not connected.'
-            }
-            await mcp.prepare(requested)
-            const opened = openToolsResult(requested, { unavailable: (id) => (id === 'chrome' ? chromeWhy : mcp.unavailable(id)), skills: skills.skills, mcp })
-            await saveToolState(noteSkills(openCategories(toolState, opened.open, mcp.categories), { open: opened.skills }))
-            outcome = opened.error ? { error: opened.error } : { output: opened.output }
-          } else if (call.name === 'search_tools') {
-            const parsed = parseToolQuery(call.input)
-            await mcp.prepare()
-            const semantic = 'error' in parsed ? null : await toolSearchSemantic(c.env, parsed, smartToolSearch, [...skillDocs(skills.skills), ...mcp.docs])
-            const found = searchToolsResult(call.input, toolState.order, { semantic, skills: skills.skills, mcp })
-            await saveToolState(enableTools(toolState, found.tools, mcp.categories))
-            outcome = found.error ? { error: found.error } : { output: found.output }
-          } else if (wish && 'proposal' in wish) {
-            const done = await carryOutOwn(c.env, chatFolder, wish, secretPlace)
-            if (!done.error) await forgetAllowed(db, owner, wish.proposal.name)
-            await mcp.prepare()
-            if (done.made) await saveToolState(openCategories(toolState, [done.made], mcp.categories))
-            outcome = done
-          } else if (call.name === 'list_own_tools') {
-            outcome = await listOwn(c.env, chatFolder, secretPlace, call.input)
-          } else {
-            outcome = await runCall(hostFor(call.id, { place: secretPlace, approved, asks: !worksAlone(judged.mode), keys: judged.mode === 'all' || (answer === 'approve' && judged.card?.keys === true) }, call.name === 'wait_subagent' || !NO_BACKGROUND.has(call.name) ? batch?.batch : undefined), call.name, call.input)
-            // The model may want to look at or stop what now runs on its own.
-            if (outcome.backgrounded) await saveToolState(openCategories(toolState, ['tasks']))
-            if (outcome.skillRead) await saveToolState(noteSkills(toolState, { read: [outcome.skillRead] }))
-          }
-          const finished: ToolCall = {
-            ...running,
-            status: outcome.error ? 'error' : 'completed',
-            ...(outcome.output ? { output: outcome.output } : {}),
-            ...(outcome.error ? { error: outcome.error } : {}),
-            ...(outcome.attachments?.length ? { attachments: outcome.attachments } : {}),
-          }
-          tools.set(call.id, finished)
-          if (step.kind === 'tool') {
-            step.tool = finished
-            step.ms = Date.now() - step.startedAt
-          }
-          // Stopped while this tool was running: record its result now, so the
-          // saved timeline is not left saying "running" forever.
-          if (gone) {
-            await stopping
-            await save(true)
-            return
-          }
-          if (!(await send({ type: 'tool', tool: finished }))) return await abandon()
-          if (outcome.open && !(await send({ type: 'open_chat', conversationId: outcome.open }))) return await abandon()
-          if (outcome.chatsChanged && !(await send({ type: 'chats_changed', changed: outcome.chatsChanged }))) return await abandon()
-          messages.push({ role: 'tool', tool_call_id: call.id, content: outcome.error ? `Error: ${outcome.error}` : (outcome.output ?? 'Done.'), ...(outcome.error ? { failed: true as const } : {}) })
-          // A catalog tool the model called before opening it: its category is
-          // open from now on, so the next step has its neighbours too.
-          await saveToolState(afterCall(toolState, asked.name, mcp.categories))
-          if (call.name !== asked.name) await saveToolState(afterCall(toolState, call.name, mcp.categories))
+          const done = await runOne(asked, batch?.batch)
+          if (!done) return
+          messages.push({ role: 'tool', tool_call_id: asked.id, content: done.content, ...(done.failed ? { failed: true as const } : {}) })
           // Pictures made by a tool cannot ride in a tool message, so they are
           // added once after every tool result in this round has been recorded.
-          if (outcome.images?.length && modelInfo?.images !== false) roundImages.push(...outcome.images.map((image) => ({ ...image, from: call.name })))
+          if (done.images?.length && modelInfo?.images !== false) roundImages.push(...done.images.map((image) => ({ ...image, from: done.name })))
         }
         const ended = unusable(calls)
         if (ended) throw ended
@@ -2023,7 +2261,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
         ...(measured?.requests ? { speed: measured } : {}),
       }
       // Most of the next request, and of a /compact, is in the provider's cache by now.
-      if (!aside && text.trim()) {
+      if (!agent && !aside && text.trim()) {
         texts.set(message.id, message)
         const said = [...texts].filter(([, { createdAt }]) => createdAt > summary.upTo)
         keepRequest(conversation.id, { model: target.id, messages: [...messages, { role: 'assistant', content: text }], tools: roundTools(), effort, upTo: summary.upTo, texts: new Map(said.map(([key, { content }]) => [key, content])) })

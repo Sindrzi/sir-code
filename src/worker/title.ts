@@ -175,7 +175,8 @@ export async function nameChat(
     const said = messages.find(saysSomething)
     // Pictures cost more than words, so they go along only when there are none.
     const seen = said === undefined && images.length > 0 && (await capabilitiesOf(env, model))?.images === true ? images : []
-    const ask = said !== undefined || seen.length > 0
+    // Claude Agent writes whole replies only, so without another model the beginning of the message is the name.
+    const ask = model.kind !== 'agent' && (said !== undefined || seen.length > 0)
     // Counted before it is sent, so that a restart does not start over.
     const claimed =
       !ask || (await db.prepare(`UPDATE conversations SET title_asked = title_asked + 1 WHERE owner_sub = ? AND id = ? AND titled = 0 AND title_tries < ? AND title_asked < ? RETURNING id`).bind(owner, conversationId, TRIES, REQUESTS).first())

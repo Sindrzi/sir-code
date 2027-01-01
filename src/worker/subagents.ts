@@ -13,6 +13,7 @@
 // parent's hands.
 
 import { DEFAULT_COMPACT_TOKENS,
+  CLAUDE_AGENT_ONLY_CHATS,
   DEFAULT_MODEL,
   DEFAULT_SUBAGENT_LIMIT,
   UNLIMITED_SUBAGENTS,
@@ -22,6 +23,7 @@ import { DEFAULT_COMPACT_TOKENS,
   effortLabel,
   effortNamed,
   isEffortLevel,
+  parseClaudeAgentModelId,
   type ApprovalMode,
   type ModelId,
   worksAlone,
@@ -1260,6 +1262,7 @@ export async function runSubagentTool(ctx: ToolContext, name: string, input: unk
       const gone = wanted ? null : await missingChatgptModel(ctx.env, ctx.owner, requestedModel)
       if (gone) return { error: gone }
       const model = wanted?.id ?? ctx.model
+      if (parseClaudeAgentModelId(model)) return { error: CLAUDE_AGENT_ONLY_CHATS }
       const requestedEffort = field(input, 'effort')
       const level = typeof requestedEffort === 'string' ? effortNamed(requestedEffort) : ctx.effort
       const target = wanted ?? (await resolveModel(ctx.env, ctx.owner, model))

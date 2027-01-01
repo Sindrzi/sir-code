@@ -4,7 +4,7 @@
 // D1 (not only in the browser) so a queued prompt survives a reload and can be
 // managed while the chat is open in another window.
 
-import { DEFAULT_MODEL, MAX_MESSAGE_CHARS, type ApprovalMode, type EffortLevel } from '../shared/config'
+import { CLAUDE_AGENT_MIX, DEFAULT_MODEL, MAX_MESSAGE_CHARS, otherKind, type ApprovalMode, type EffortLevel } from '../shared/config'
 import { isPromptEffort, joinPrompt, modeWord, splitPrompt, stricterMode } from '../shared/queuedPrompt'
 import type { InputImage } from '../shared/types'
 import { capabilitiesOf, missingChatgptModel, resolveModel } from './ai'
@@ -116,6 +116,8 @@ export async function checkPrompt(env: Env, db: D1Database, owner: string, conve
     if (gone) throw new Error(gone)
     const known = await resolveModel(env, owner, settings.model)
     if (!known) throw new Error(`Unknown model “${settings.model}”. Write /model on a line of its own with an id from the list of models (list_models).`)
+    const chat = await db.prepare(`SELECT model FROM conversations WHERE owner_sub = ? AND id = ?`).bind(owner, conversationId).first<{ model: string }>()
+    if (chat && otherKind(known.id, chat.model)) throw new Error(CLAUDE_AGENT_MIX)
   }
   if (settings.effort !== undefined) {
     if (!isPromptEffort(settings.effort)) throw new Error(`Unknown thinking effort “${settings.effort}”. Write /effort on a line of its own with a level the model has, or default.`)

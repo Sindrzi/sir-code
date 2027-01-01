@@ -210,6 +210,7 @@ export const chatRows = (db: D1Database, owner: string, conversationId: string):
   db.prepare(`DELETE FROM side_usage WHERE owner_sub = ? AND conversation_id = ?`).bind(owner, conversationId),
   db.prepare(`DELETE FROM messages WHERE owner_sub = ? AND conversation_id = ?`).bind(owner, conversationId),
   db.prepare(`DELETE FROM reply_drafts WHERE owner_sub = ? AND conversation_id = ?`).bind(owner, conversationId),
+  db.prepare(`DELETE FROM claude_turns WHERE owner_sub = ? AND conversation_id = ?`).bind(owner, conversationId),
   db.prepare(`DELETE FROM conversation_marks WHERE owner_sub = ? AND conversation_id = ?`).bind(owner, conversationId),
   db.prepare(`DELETE FROM prompt_queue WHERE owner_sub = ? AND conversation_id = ?`).bind(owner, conversationId),
   db.prepare(`DELETE FROM turn_steering WHERE owner_sub = ? AND conversation_id = ?`).bind(owner, conversationId),

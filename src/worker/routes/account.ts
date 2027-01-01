@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 
 import {
+  CLAUDE_AGENT_ONLY_CHATS,
   DAILY_MESSAGE_LIMIT,
   DEFAULT_COMPACT_TOKENS,
   DEFAULT_SUBAGENT_DEPTH,
@@ -13,9 +14,11 @@ import {
   NOT_READY,
   isSubagentLimit,
   normalizeProviderId,
+  parseClaudeAgentModelId,
 } from '../../shared/config'
 import { callName, readProfileChanges, shortName } from '../../shared/profile'
 import type { Me } from '../../shared/types'
+import { claudeStatus } from '../claudeAgent'
 import { aiConfigured, chatgptAccount, chatgptHasPlanUse, resolveModel } from '../ai'
 import { privateJson } from '../auth'
 import { listedModels, refreshModels } from '../modelList'
@@ -54,7 +57,7 @@ account.get('/me', async (c) => {
     user: { sub: user.sub, name: callName(profile) || user.name, shortName: shortName(profile.fullName), email: user.email, picture: profile.picture || user.picture },
     welcome: !asked,
     capabilities: {
-      ai: aiConfigured(c.env) || connections.results.some(({ provider }) => !NOT_READY[normalizeProviderId(provider)]) || Boolean(chatgpt && chatgptHasPlanUse(chatgpt)),
+      ai: aiConfigured(c.env) || connections.results.some(({ provider }) => !NOT_READY[normalizeProviderId(provider)]) || Boolean(chatgpt && chatgptHasPlanUse(chatgpt)) || (await claudeStatus(c.env)).state === 'ready',
       database: true,
     },
     usage: { used: await repliesToday(db, user.sub), limit: DAILY_MESSAGE_LIMIT, resetsAt: utcDay().end },
@@ -182,6 +185,7 @@ account.put('/settings', async (c) => {
   }
   // '' is the model of the chat.
   if (input.goalModel !== undefined && input.goalModel !== '' && !(await resolveModel(c.env, c.get('user').sub, input.goalModel))) return c.json({ error: 'Unknown model.' }, 400)
+  if (parseClaudeAgentModelId(input.goalModel)) return c.json({ error: CLAUDE_AGENT_ONLY_CHATS }, 400)
   // Only what was sent is written over, so two saves at once keep both.
   const changes = Object.entries({
     instructions,
@@ -251,6 +255,7 @@ account.delete('/account/conversations', async (c) => {
     db.prepare(`DELETE FROM side_usage WHERE owner_sub = ?`).bind(owner),
     db.prepare(`DELETE FROM messages WHERE owner_sub = ?`).bind(owner),
     db.prepare(`DELETE FROM reply_drafts WHERE owner_sub = ?`).bind(owner),
+    db.prepare(`DELETE FROM claude_turns WHERE owner_sub = ?`).bind(owner),
     db.prepare(`DELETE FROM conversation_marks WHERE owner_sub = ?`).bind(owner),
     db.prepare(`DELETE FROM chat_pictures WHERE owner_sub = ?`).bind(owner),
     // An import that is being written sees that its row is gone, and stops.

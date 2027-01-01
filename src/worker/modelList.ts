@@ -2,8 +2,9 @@
 // lists stay new. The picker, the agent's list_models and the settings all read
 // them here.
 
-import { MODELS, NOT_READY, normalizeProviderId, providerModelId } from '../shared/config'
+import { MODELS, NOT_READY, claudeAgentModelId, isEffortLevel, normalizeProviderId, providerModelId } from '../shared/config'
 import type { ChatGptList, ModelInfo } from '../shared/types'
+import { claudeProblem, claudeStatus } from './claudeAgent'
 import { aiConfigured, askChatgptModels, askModelsAgain, availableModels, builtinTarget, capabilitiesOf, chatgptAtOnce, chatgptTarget, forgetThinking, multiplierAt, ownKind, type Described } from './ai'
 import { claudeDetails, claudeModels } from './claudeModels'
 import { cloudflareModels, isCloudflare } from './cloudflareAi'
@@ -124,7 +125,12 @@ export async function listedModels(env: Env, db: D1Database, owner: string, behi
       return [{ ...describe(id, target.model, known), provider, description, ...(notReady ? { available: false, notReady } : {}) }]
     }),
   )
-  return { items: [...own, ...others, ...mine.flat()], chatgpt: list }
+  const agent = await claudeStatus(env)
+  const problem = claudeProblem(agent)
+  const claude = (agent.models ?? []).map(({ id, name, description, efforts }): ModelInfo => ({
+    id: claudeAgentModelId(id), name, description, provider: 'Claude Agent', images: true, multiplier: 1, efforts: efforts.filter(isEffortLevel), available: !problem, ...(problem ? { notReady: problem } : {}),
+  }))
+  return { items: [...own, ...others, ...mine.flat(), ...claude], chatgpt: list }
 }
 
 /**

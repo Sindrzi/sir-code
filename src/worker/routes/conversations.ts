@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 
-import { DEFAULT_COMPACT_TOKENS, DEFAULT_EFFORT, effortNamed, isApprovalMode, isEffortLevel } from '../../shared/config'
+import { CLAUDE_AGENT_MIX, DEFAULT_COMPACT_TOKENS, DEFAULT_EFFORT, effortNamed, isApprovalMode, isEffortLevel, otherKind } from '../../shared/config'
 import { AiError, capabilitiesOf, missingChatgptModel, resolveModel } from '../ai'
 import { privateJson } from '../auth'
 import { saveMode } from '../chatMode'
@@ -123,8 +123,17 @@ conversations.get('/:id/usage', async (c) => {
 })
 
 conversations.post('/:id/duplicate', async (c) => {
-  const conversation = await duplicateConversation(c.env, c.get('db'), c.get('user').sub, c.req.param('id'))
+  const [db, owner] = [c.get('db'), c.get('user').sub]
+  // The copy may go on with a model of the other kind: Claude Agent, or one of this app's own.
+  const input = await c.req.json<{ model?: unknown }>().catch(() => ({ model: undefined }))
+  const target = input.model === undefined ? null : await resolveModel(c.env, owner, input.model)
+  if (input.model !== undefined && !target) return c.json({ error: 'model', message: 'Unknown model.' }, 400)
+  const conversation = await duplicateConversation(c.env, db, owner, c.req.param('id'))
   if (!conversation) return c.json({ error: 'Not found.' }, 404)
+  if (target) {
+    conversation.model = target.id
+    await db.prepare(`UPDATE conversations SET model = ?, effort = '' WHERE owner_sub = ? AND id = ?`).bind(target.id, owner, conversation.id).run()
+  }
   return privateJson(c, { conversation })
 })
 
@@ -154,6 +163,7 @@ conversations.patch('/:id', async (c) => {
   if (input.model !== undefined) {
     const known = await resolveModel(c.env, owner, input.model)
     if (!known) return c.json({ error: 'Unknown model.' }, 400)
+    if (otherKind(known.id, model) && (await db.prepare(`SELECT 1 FROM messages WHERE owner_sub = ? AND conversation_id = ? AND role = 'assistant' LIMIT 1`).bind(owner, existing.id).first())) return c.json({ error: 'model', message: CLAUDE_AGENT_MIX }, 400)
     model = known.id
   }
   // Chosen while a reply runs, it counts from the next one on.
@@ -280,6 +290,7 @@ conversations.post('/:id/context', async (c) => {
   if (active.length < 2) return privateJson(c, { conversation: mapConversation(row), summarized: 0, kept: active.length })
   const model = await resolveModel(c.env, owner, row.model)
   if (!model) return c.json({ error: 'summary', message: (await missingChatgptModel(c.env, owner, row.model)) ?? 'This chat\'s model is no longer connected. Choose another model, then compact.' }, 400)
+  if (model.kind === 'agent') return c.json({ error: 'summary', message: 'Claude keeps its own record of this chat and compacts it by itself when it gets long.' }, 400)
   const window = (await capabilitiesOf(c.env, model))?.context ?? 0
   const settings = await db.prepare(`SELECT compact_at FROM user_settings WHERE owner_sub = ?`).bind(owner).first<{ compact_at: number }>()
   const covered = active.at(-1)!.createdAt

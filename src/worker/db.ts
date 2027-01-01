@@ -636,6 +636,9 @@ const MIGRATIONS = [
   // of compact_tokens, where a chosen 64k and the old default looked the same.
   `ALTER TABLE user_settings ADD COLUMN compact_at INTEGER NOT NULL DEFAULT 0`,
   `UPDATE user_settings SET compact_at = compact_tokens, compact_tokens = 64000 WHERE compact_tokens <> 64000`,
+  // The session of Claude Code that wrote an answer, and its last message there.
+  `CREATE TABLE IF NOT EXISTS claude_turns (message_id TEXT PRIMARY KEY, owner_sub TEXT NOT NULL, conversation_id TEXT NOT NULL, session_id TEXT NOT NULL, uuid TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS claude_turns_session ON claude_turns(owner_sub, session_id)`,
 ]
 
 /**
