@@ -35,7 +35,8 @@ afterAll(() => cloud.stop())
 
 const enter = async (account: string) => (await (await fetch(`${cloud.origin}/enter/${account}`)).json()) as { token: string; key: string }
 const phone = (token: string) => {
-  const send = (path: string, init: RequestInit = {}) => fetch(`${cloud.origin}/v1/app${path}`, { ...init, headers: { origin: 'https://localhost', authorization: `Bearer ${token}`, ...(init.body ? { 'content-type': 'application/json' } : {}), ...init.headers } })
+  // Each request has a connection of its own: workerd may drop one whose last body nobody read, as with a refusal, and the next request on it would fail.
+  const send = (path: string, init: RequestInit = {}) => fetch(`${cloud.origin}/v1/app${path}`, { keepalive: false, ...init, headers: { origin: 'https://localhost', authorization: `Bearer ${token}`, ...(init.body ? { 'content-type': 'application/json' } : {}), ...init.headers } })
   const json = async (path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST') => (await send(`/api${path}`, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })).json() as Promise<any>
   return {
     send,
@@ -192,8 +193,9 @@ test('a reply may need more requests than one call has', async () => {
   model = () => (++rounds > 60 ? say('Sixty rounds.') : call('create_dir', { path: `f${rounds}` }, `call_${rounds}`))
   const answer = ann.chat({ draftId: chat, content: 'Make folders', model: id, kind: 'chat', approvals: 'auto' }).then((found) => found.text())
   const messages = await until(async () => {
+    // None yet while the chat is being made.
     const all = await ann.messages(chat)
-    return all.at(-1)?.content === 'Sixty rounds.' && all
+    return all?.at(-1)?.content === 'Sixty rounds.' && all
   }, 45_000)
   expect(messages).toHaveLength(2)
   await answer
