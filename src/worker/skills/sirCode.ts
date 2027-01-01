@@ -278,7 +278,7 @@ Change the model with /model or the picker, for the next message on, also while 
 - **General**: appearance (light, dark, system), today's usage, how deep and how many subagents, the model that checks goals, always-on tools and smart tool search, the latest projects, and which services are connected.
 - **Updates**, in the desktop app only: the installed and the newest version, "Check for updates", what is new, install, and "Update automatically", which the installer asks about too. Off, a new version only shows a download icon beside the account at the bottom left. A copy run from its source folder cannot update itself; it links to the installer. Neither can one that stands where it cannot be replaced, such as a Mac app outside Applications. The .deb on Linux never installs by itself: the person starts it, because the system asks for the password.
 - **Data**: delete every chat. It cannot be undone. On a Mac and on Linux also Uninstall, which asks what stays: chats, settings, keys, models; on Windows that is in the system's list of apps.
-- **Computer**: only on a connected phone, first in its list: the computer it uses, and Disconnect. A phone does not show the settings that stay on the computer, and cannot move a chat to another folder or project, change a project's folder or instructions, or delete a project. A new chat, project or scheduled task from a phone only takes a folder the computer knows already; another is chosen on the computer first.
+- **Cloud or computer**: only on a phone, first in its list: whether it works in the cloud, with an account and no computer, or on the person's computer, and Sign out or Disconnect. Both can be kept and changed at any time; each has its own chats on the screen. In the cloud there is Chat mode only, with Python for short programs. A phone connected to a computer does not show the settings that stay on the computer, and cannot move a chat to another folder or project, change a project's folder or instructions, or delete a project. A new chat, project or scheduled task from a phone only takes a folder the computer knows already; another is chosen on the computer first.
 
 In a browser tab the app opens with the link its server printed in the terminal (bun run dev). Without it the page says "Sir Code is locked". The desktop window needs no link.
 
@@ -431,8 +431,10 @@ If none of this fits, say what you see and what you do not know. Do not invent a
 export const CLOUD_NOTE = `# This chat runs in the cloud
 The guide below describes the whole app on a computer. Here, in the cloud, only this is there:
 - Chats, projects, memory, helpers, queued prompts, files of the account (100 MB together, 25 MB each) and reading the web.
+- run_python: short Python programs on the phone itself, without network, for calculations, charts, pictures, sound, Word, Excel, PowerPoint and PDF files. The app has to be open. Packages are downloaded once, when a program first needs them.
+- image_ocr through OCR.space, Cloudflare or Mistral, when one is connected.
 - Models of the providers the person connects with their own key in Settings → AI providers. The key is kept encrypted, and the service uses it for their requests.
-- No commands, terminals, browser, git, MCP servers, own tools, secrets, scheduled tasks or undo. For these the person connects the phone to their computer: on the computer Settings → Phone shows a QR code.
+- No other programs or commands, terminals, browser, git, MCP servers, own tools, secrets, scheduled tasks or undo. For these the person connects the phone to their computer: on the computer Settings → Phone shows a QR code.
 - The person's messages and files are kept by the service, which can read them, because the agent runs there. They can export or delete everything in Settings.
 - A reply pauses when the app has been closed for two minutes and goes on when it is opened.`
 

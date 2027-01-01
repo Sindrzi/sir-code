@@ -7,7 +7,7 @@ import { Shell } from './components/Shell'
 import { WindowBar } from './components/WindowBar'
 import { Spinner, ToastProvider } from './components/ui'
 import { ApiError, useMe } from './lib/api'
-import { isPhone } from './lib/platform'
+import { byComputer, isPhone } from './lib/platform'
 import { Artifacts } from './pages/Artifacts'
 import { Chat } from './pages/Chat'
 import { Locked } from './pages/Locked'
@@ -40,7 +40,7 @@ function Gate() {
   // A phone goes on with its copies while the computer is away.
   if (me.error && isPhone()) return me.data ? <Screens /> : <Unreachable message={me.error.message} />
   if (me.error) return <SetupNeeded message={me.error.message} />
-  if (me.data?.welcome && !welcomed && !isPhone()) return <Welcome onDone={enter} />
+  if (me.data?.welcome && !welcomed && !byComputer()) return <Welcome onDone={enter} />
   return <Screens />
 }
 

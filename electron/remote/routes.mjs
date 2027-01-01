@@ -51,6 +51,12 @@ export const ROUTES = {
   'GET /chat/running': 'yes',
   'GET /chat/live/:conversationId': 'yes',
 
+  // Programs for a phone without a computer: only the cloud has any (src/worker/cloud/door.ts).
+  'POST /phone-jobs/:id/take': 'no',
+  'POST /phone-jobs/:id/alive': 'no',
+  'PUT /phone-jobs/:id/file': 'no',
+  'POST /phone-jobs/:id/done': 'no',
+
   'GET /projects': 'yes',
   'GET /projects/:id': 'yes',
   'POST /projects': 'yes',

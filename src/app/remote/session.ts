@@ -7,7 +7,7 @@ import { useSyncExternalStore } from 'react'
 import { platform } from '../lib/platform'
 import { setTransport } from '../lib/transport'
 import type { RemoteConnection } from './connection'
-import { databaseShelf, forgetComputer, keepCopies, loadCopies, writeComputer, type Saved, type Shelf } from './store'
+import { PLACE, databaseShelf, forgetCloud, forgetComputer, keepCopies, loadCopies, writeComputer, type Place, type Saved, type Shelf } from './store'
 
 let connection: RemoteConnection | null = null
 let release = () => {}
@@ -19,8 +19,8 @@ const tell = () => {
   for (const listener of [...listeners]) listener()
 }
 
-/** Sends every request of the screens through `next` from now on. */
-export function attach(client: QueryClient, next: RemoteConnection, saved: Saved, shelf: Shelf = databaseShelf()): void {
+/** Sends every request of the screens through `next` from now on. `saved` is the computer's entry, null for the cloud. */
+export function attach(client: QueryClient, next: RemoteConnection, saved: Saved | null, shelf: Shelf = databaseShelf(saved ? 'computer' : 'cloud')): void {
   release()
   connection?.close()
   connection = next
@@ -29,8 +29,9 @@ export function attach(client: QueryClient, next: RemoteConnection, saved: Saved
   stopKeeping = keepCopies(client, shelf)
 
   // The next start must know it before anybody answers.
-  let refused = Boolean(saved.refused)
+  let refused = Boolean(saved?.refused)
   const remember = () => {
+    if (!saved) return
     if (next.state !== 'online' && next.state !== 'refused') return
     if (refused === (next.state === 'refused')) return
     refused = !refused
@@ -57,19 +58,19 @@ export function attach(client: QueryClient, next: RemoteConnection, saved: Saved
 }
 
 /** Shows the kept chats until the computer answers. They would otherwise be thrown away unused. */
-export async function openCopies(client: QueryClient): Promise<void> {
+export async function openCopies(client: QueryClient, place: Place): Promise<void> {
   client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, networkMode: 'always', gcTime: Infinity }, mutations: { networkMode: 'always' } })
-  await loadCopies(client, databaseShelf())
+  await loadCopies(client, databaseShelf(place))
 }
 
-/** Takes the computer, its keys and everything read from it off this phone. Only the theme stays. False when something is left. */
-export async function forgetEverything(): Promise<boolean> {
+/** Takes the computer, or the account, and everything read from it off this phone. Only the theme and the other place stay. False when something is left. */
+export async function forgetEverything(place: Place): Promise<boolean> {
   release()
   connection?.close()
   await stopKeeping()
   await writing
-  const done = await Promise.allSettled([forgetComputer(), databaseShelf().clear()])
-  for (const name of Object.keys(localStorage)) if (name !== 'sircode.theme') localStorage.removeItem(name)
+  const done = await Promise.allSettled([place === 'computer' ? forgetComputer() : forgetCloud(), databaseShelf(place).clear()])
+  for (const name of Object.keys(localStorage)) if (name !== 'sircode.theme' && name !== PLACE) localStorage.removeItem(name)
   sessionStorage.clear()
   return done.every(({ status }) => status === 'fulfilled')
 }

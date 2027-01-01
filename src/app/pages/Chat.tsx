@@ -9,6 +9,7 @@ import { BRAND, compactLabel, DEFAULT_COMPACT_TOKENS, DEFAULT_EFFORT, DEFAULT_MO
 import { chatPlace } from '../../shared/chatPlace'
 import { initPrompt } from '../../shared/initPrompt'
 import { joinPrompt, settingsFor, splitPrompt } from '../../shared/queuedPrompt'
+import { KEYS_IN_CLOUD } from '../../shared/keyStore'
 import type { ChatKind, Conversation, InputImage, Message, Project } from '../../shared/types'
 import { ApprovalCard } from '../components/ApprovalCard'
 import { ChatUsage } from '../components/ChatUsage'
@@ -68,7 +69,8 @@ import { shellMessage, typedText } from '../lib/composerKeys'
 import { endGoal, isLive, loadGoal, setGoal, stopGoal, useGoal } from '../lib/goals'
 import { goalCommand, goalLine } from '../../shared/goal'
 import { writeTheme } from '../lib/theme'
-import { isPhone, ON_COMPUTER, mayApprove, mayUseMode } from '../lib/platform'
+import { byComputer, isPhone, ON_COMPUTER, mayApprove, mayUseMode } from '../lib/platform'
+import { inCloud } from '../lib/transport'
 import { Follower } from '../lib/follower'
 import { readerActs } from '../lib/shownFormat'
 import { onFormatted } from '../lib/useFormat'
@@ -209,7 +211,8 @@ export function Chat() {
   // project the whole computer; a picked folder applies to the first message too.
   const [savedWorkdir, setWorkdir] = useState<string | null>(null)
   // Chat has only the chat's own files and no commands; chosen before the first message.
-  const kind: ChatKind = (id ? (page.data?.conversation ?? client.getQueryData<{ items: Conversation[] }>(['conversations'])?.items.find((item) => item.id === id))?.kind : fresh?.kind) ?? 'code'
+  // The cloud has nothing but that.
+  const kind: ChatKind = inCloud() ? 'chat' : ((id ? (page.data?.conversation ?? client.getQueryData<{ items: Conversation[] }>(['conversations'])?.items.find((item) => item.id === id))?.kind : fresh?.kind) ?? 'code')
   const workdir = kind === 'chat' ? null : id ? savedWorkdir : (fresh?.folder ?? null)
   // The front of the queue is sent one at a time; a failed send goes back and
   // waits instead of disappearing or retrying in a loop.
@@ -1043,10 +1046,10 @@ export function Chat() {
     }
   }
   const changeAutocompact = async (arg: string) => {
-    if (isPhone() && arg) return toast(ON_COMPUTER, 'danger')
+    if (byComputer() && arg) return toast(ON_COMPUTER, 'danger')
     if (!arg) {
       const now = settings?.compactTokens ?? DEFAULT_COMPACT_TOKENS
-      toast(now >= MAX_COMPACT_TOKENS ? 'Chats use the model’s whole context. Set a size with /autocompact 100k.' : `Chats compact at ${compactLabel(now)} tokens. ${isPhone() ? 'It is set on your computer.' : 'Change it with /autocompact 400k, or off.'}`)
+      toast(now >= MAX_COMPACT_TOKENS ? 'Chats use the model’s whole context. Set a size with /autocompact 100k.' : `Chats compact at ${compactLabel(now)} tokens. ${byComputer() ? 'It is set on your computer.' : 'Change it with /autocompact 400k, or off.'}`)
       return
     }
     const size = parseCompactSize(arg)
@@ -1271,7 +1274,7 @@ export function Chat() {
         <div className="grid flex-1 place-items-center p-6 text-center">
           <div>
             <p className="text-[15px] font-medium">This chat is not on this phone yet.</p>
-            <p className="mt-1 text-[13.5px] text-muted">It opens as soon as your computer is connected.</p>
+            <p className="mt-1 text-[13.5px] text-muted">It opens as soon as {inCloud() ? 'the service is reached' : 'your computer is connected'}.</p>
           </div>
         </div>
       </>
@@ -1296,7 +1299,7 @@ export function Chat() {
 
   // A project without a folder does not narrow anything. Until it is known, assume it has one.
   const inProjectFolder = project ? Boolean(project.path) : !projectGone && Boolean(projectId)
-  const folderLabel = kind === 'chat' ? 'Chat mode' : workdir ? folderName(workdir) : inProjectFolder ? 'Project folder' : 'Whole PC'
+  const folderLabel = inCloud() ? 'In the cloud' : kind === 'chat' ? 'Chat mode' : workdir ? folderName(workdir) : inProjectFolder ? 'Project folder' : 'Whole PC'
   const usageMeter = id && <ChatUsage key={id} id={id} streaming={busy} version={`${saved.length}:${page.data?.marks?.length ?? 0}`} onExplain={() => setUsageOpen(true)} />
   const screen = (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -1474,8 +1477,8 @@ export function Chat() {
         </div>
         {!ai && !empty ? (
           <Notice>
-            {isPhone() ? 'Add a model API key on your computer to continue.' : 'Add a model API key to continue.'}{' '}
-            {!isPhone() && (
+            {byComputer() ? 'Add a model API key on your computer to continue.' : 'Add a model API key to continue.'}{' '}
+            {!byComputer() && (
               <Link to="/settings?tab=providers" className="font-medium text-fg underline underline-offset-2">
                 Open settings
               </Link>
@@ -1509,7 +1512,7 @@ export function Chat() {
             busy={busy}
             judging={!busy && goal?.judging === true}
             disabled={!ai || away}
-            placeholder={away ? 'You can write when your computer is back' : ai ? `Message ${BRAND}` : 'Add an API key to start chatting'}
+            placeholder={away ? (inCloud() ? 'You can write when the service is reached again' : 'You can write when your computer is back') : ai ? `Message ${BRAND}` : 'Add an API key to start chatting'}
             autoFocus={!phone}
             model={model}
             onModelChange={changeModel}
@@ -1683,7 +1686,7 @@ function EmptyState({ kind, onKind, onPick, disabled }: { kind: ChatKind; onKind
       <Mark size={34} className="mb-5 rounded-[10px]" />
       <p className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-faint">Start a conversation</p>
       <h1 className="mt-2 text-balance text-[28px] font-semibold tracking-[-0.02em] md:text-[32px]">What can I help with?</h1>
-      <KindPicker kind={kind} onKind={onKind} />
+      {inCloud() ? <p className="mt-4 max-w-[440px] text-balance text-[13px] leading-relaxed text-muted">Questions, research, calculations, charts, documents and pictures. Python runs on this phone.</p> : <KindPicker kind={kind} onKind={onKind} />}
       <ul className="mt-6 grid w-full gap-2 sm:grid-cols-2">
         {SUGGESTIONS.map((text) => (
           <li key={text}>
@@ -1705,7 +1708,7 @@ function EmptyState({ kind, onKind, onPick, disabled }: { kind: ChatKind; onKind
 
 /** Shown to everyone until the server has an API key. The key itself never comes here. */
 function SetupCard() {
-  if (isPhone()) {
+  if (byComputer()) {
     return (
       <div className="flex min-h-[52vh] flex-col items-center justify-end pb-8 text-center">
         <h1 className="text-[22px] font-semibold tracking-[-0.02em]">No model yet</h1>
@@ -1720,8 +1723,14 @@ function SetupCard() {
       </div>
       <h1 className="mt-5 text-[22px] font-semibold tracking-[-0.02em]">Connect a model API</h1>
       <p className="mt-2 max-w-sm text-[14px] leading-relaxed text-muted">
-        Add an API key in Settings → AI providers, or set{' '}
-        <code className="rounded-[6px] bg-surface-2 px-1.5 py-0.5 font-mono text-[12.5px] text-fg">OPENAI_API_KEY</code>, and {BRAND} starts answering.
+        {inCloud() ? (
+          <>Add an API key or sign in with OpenCode, and {BRAND} starts answering.</>
+        ) : (
+          <>
+            Add an API key in Settings → AI providers, or set{' '}
+            <code className="rounded-[6px] bg-surface-2 px-1.5 py-0.5 font-mono text-[12.5px] text-fg">OPENAI_API_KEY</code>, and {BRAND} starts answering.
+          </>
+        )}
       </p>
       <Link
         to="/settings?tab=providers"
@@ -1730,7 +1739,7 @@ function SetupCard() {
         Open AI providers
         <ArrowUpRight className="size-4" />
       </Link>
-      <p className="mt-4 text-[12.5px] text-faint">Keys stay on this computer. No account needed.</p>
+      <p className="mt-4 max-w-sm text-[12.5px] leading-relaxed text-faint">{inCloud() ? KEYS_IN_CLOUD : 'Keys stay on this computer. No account needed.'}</p>
     </motion.div>
   )
 }

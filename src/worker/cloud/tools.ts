@@ -281,14 +281,15 @@ export function cloudService({ files, outbound, search, projectOf, fileUrl }: Op
 
   const aboutFile = (root: string, target: string) => {
     const [own, path] = at(target)
-    const url = fileUrl(own, path)
-    return { path: display(root, target), name: nameOf(path), bytes: look(target)!.bytes, mediaType: mimeFor(path).split(';')[0]!, url, downloadUrl: `${url}?download=1` }
+    // The time makes it another address once the file changes, so no old picture is shown.
+    const url = `${fileUrl(own, path)}?v=${files.find(own, path)?.changedAt ?? 0}`
+    return { path: display(root, target), name: nameOf(path), bytes: look(target)!.bytes, mediaType: mimeFor(path).split(';')[0]!, url, downloadUrl: url }
   }
   const isFile = (root: string, target: string) => {
     if (look(target)?.folder !== false) throw new ToolError(`There is no file at ${display(root, target)}.`)
   }
 
-  const binary = async ({ action, path, chat, dataUrl }: Input) => {
+  const binary = async ({ action, path, chat, dataUrl, region, bytes: limit }: Input) => {
     const root = await rootOf(chat)
     if (action === 'place') {
       try {
@@ -302,6 +303,16 @@ export function cloudService({ files, outbound, search, projectOf, fileUrl }: Op
       isFile(root, target)
       const { name, mediaType, bytes } = aboutFile(root, target)
       return { name, mediaType, bytes, dataUrl: `data:${mediaType};base64,${base64(bytesOf(target))}` }
+    }
+    if (action === 'picture') {
+      isFile(root, target)
+      const { mediaType, bytes } = aboutFile(root, target)
+      const most = Math.min(Number(limit) || MAX_IMAGE, MAX_IMAGE)
+      // Nothing here can cut or shrink a picture; a program on the phone can.
+      if (region && Object.keys(region).length) return { error: 'A part of a picture cannot be taken here. Cut it out with run_python first and give that file.' }
+      if (!MODEL_IMAGES.has(mediaType)) return { error: `${display(root, target)} is not a PNG, JPEG, GIF or WebP picture. Convert it with run_python first.` }
+      if (bytes > most) return { error: `${display(root, target)} is ${size(bytes)}; at most ${size(most)} can be sent. Make a smaller copy with run_python and give that file.` }
+      return { dataUrl: `data:${mediaType};base64,${base64(bytesOf(target))}` }
     }
     if (action !== 'write') return { error: NOT_YET }
     if (typeof dataUrl !== 'string' || !/^data:(image|audio)\/[\w.+-]+;base64,/.test(dataUrl)) return { error: 'Only image or audio data can be saved this way.' }
@@ -372,6 +383,22 @@ export function cloudService({ files, outbound, search, projectOf, fileUrl }: Op
     return { path: display('', target), name: kept, bytes: bytes.length, mediaType, url }
   }
 
+  /** What a program on the phone finds in its folder: the files of the chat, and of its project. */
+  const jobFiles = async ({ chat }: Input) => {
+    const root = await rootOf(chat)
+    const roots = [...new Set([root, chatRoot(chat as string)])]
+    const all = roots.flatMap((each) => files.list(each).filter((entry) => !entry.folder).map((entry) => ({ ...aboutFile(root, `${each}\0${entry.path}`), changedAt: entry.changedAt })))
+    return { items: all.sort((a, b) => b.changedAt - a.changedAt).map(({ path, url, bytes }) => ({ path, url, bytes })) }
+  }
+  const jobSave = async (address: URL, body: BodyInit | undefined) => {
+    const root = await rootOf(address.searchParams.get('chat'))
+    const target = inside(root, address.searchParams.get('path'))
+    if (look(target)?.folder) throw new ToolError('a folder has that name.')
+    const bytes = new Uint8Array(await new Response(body).arrayBuffer())
+    write(target, bytes)
+    return { output: `Saved ${display(root, target)} (${size(bytes.length)})` }
+  }
+
   const chats = (action: string, input: Input) => {
     if (action === 'forget') {
       for (const chat of Array.isArray(input.chats) ? input.chats : []) if (isChatId(chat)) files.removeRoot(chatRoot(chat))
@@ -392,6 +419,8 @@ export function cloudService({ files, outbound, search, projectOf, fileUrl }: Op
         case '/attach': return Response.json(await attach(input))
         case '/mentions': return Response.json(await mentions(input))
         case '/mentions/upload': return Response.json(await upload(address, request.body))
+        case '/job/files': return Response.json(await jobFiles(input))
+        case '/job/save': return Response.json(await jobSave(address, request.body))
         case '/chats/forget': return Response.json(chats('forget', input))
         case '/chats/copy': return Response.json(chats('copy', input))
         // There are no secrets here, so no call wants one.

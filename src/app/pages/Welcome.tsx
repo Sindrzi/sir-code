@@ -12,6 +12,7 @@ import { hasWindowBar } from '../lib/windowBar'
 import { desktop } from '../lib/desktop'
 import { useProfile, useSaveProfile } from '../lib/profile'
 import { useSync } from '../lib/sync'
+import { inCloud } from '../lib/transport'
 
 /** The first start: as a guest or with an account, then a few questions. Only the name is needed. */
 export function Welcome({ onDone }: { onDone: () => void }) {
@@ -201,7 +202,7 @@ function Questions({ profile, accountName, onDone }: { profile: ProfilePage; acc
               <ProfileCard profile={profile} onSave={(changes) => save.mutate(changes, { onError: failed })} />
             </div>
             <p className="mx-auto mt-8 max-w-[440px] text-center text-[12.5px] leading-relaxed text-faint">
-              The profile stays on this computer. The model you chat with reads your answers, not the picture. You can change or turn that off in Settings → Profile.
+              {inCloud() ? 'The profile is kept with your account’s agent in the cloud.' : 'The profile stays on this computer.'} The model you chat with reads your answers, not the picture. You can change or turn that off in Settings → Profile.
             </p>
             <div className="mt-6 flex items-center justify-center gap-2">
               <Button variant="ghost" onClick={() => go(last - 1)}>

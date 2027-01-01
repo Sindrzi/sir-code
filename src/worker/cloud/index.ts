@@ -12,8 +12,14 @@ export { Desk } from './desk'
 /** The phone's app, which is a page of its own there. Nothing else in a browser may read an answer. */
 const PHONE = 'https://localhost'
 
+/** An object that is let go, or a plan that is used up, answers with an error of its own. */
+const broken = (error: unknown) => {
+  const full = /exceeded|free tier|limit/i.test(error instanceof Error ? error.message : '')
+  return full ? say(503, 'full', 'Sir Code’s service has used up what it may do today. It goes on after midnight UTC.') : say(502, 'again', 'The service did not answer. Try again in a moment.')
+}
+
 const passed = async (answer: Response | Promise<Response>, request: Request) => {
-  const from = await answer
+  const from = await Promise.resolve(answer).catch(broken)
   const response = new Response(from.body, from)
   response.headers.set('cache-control', 'no-store')
   response.headers.set('x-content-type-options', 'nosniff')

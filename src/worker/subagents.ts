@@ -60,6 +60,8 @@ import { planAllows, planRefusal, planTools, withoutPlanTool } from './planMode'
 import { isScheduleTool } from './scheduleTools'
 import { toolImageParts } from './mentions'
 import { runTool, type ToolImage, type ToolOutcome } from './tools'
+import { defaultTimeoutMs } from './callOptions'
+import { runPhoneTool } from './phoneJobs'
 import { parseToolQuery, toolSearchSemantic } from './toolSearch'
 import { availableTools, notHere } from './available'
 import { catalogPrompt, META_TOOLS, openToolsResult, searchToolsResult } from './catalogPrompt'
@@ -627,7 +629,8 @@ const runOneTool = async (ctx: RunContext, name: string, input: unknown, secretU
       (await runHistoryTool(ctx.db, ctx.owner, ctx.row.conversation_id, name, input)) ??
       (await runChatSearchTool(ctx.db, ctx.owner, ctx.row.conversation_id, name, input)) ??
       (await runUsageTool(ctx.db, ctx.owner, name, input, { env: ctx.env, conversationId: ctx.row.conversation_id })) ??
-      (await runSubagentTool({ ...nested, released }, name, input))
+      (await runSubagentTool({ ...nested, released }, name, input)) ??
+      (await runPhoneTool(ctx.env, name, input, { chat: ctx.row.conversation_id, timeoutMs: timeoutMs ?? defaultTimeoutMs(name), signal: ctx.controller.signal }))
     if (local) return local
     const outcome = await runTool(ctx.env, name, input, workdir ?? undefined, ctx.owner, { chat: ctx.row.conversation_id, fullAccess: !workdir, ...(auto ? { allowOutside: everywhere ? true : ('auto' as const), auto } : {}), full, timeoutMs, memoryKey: ctx.row.id, checkpoint: ctx.checkpoint, saving, ...(USES_SECRETS.has(name) ? { secretUse } : {}) })
     return outcome.outside ? { error: refused(outcome.outside, outcome.outsideKeys) } : outcome

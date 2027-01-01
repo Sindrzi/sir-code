@@ -3,6 +3,8 @@
 
 import type { Env } from './env'
 import { isMcpTool } from '../shared/mcp'
+import { cloudDefs } from './cloudDefs'
+import { PYTHON } from './phoneJobs'
 import { ALL_TOOLS, NEEDS_COMPUTER, type ToolDef } from './tools'
 
 type Where = Pick<Env, 'TOOLS' | 'CLOUD'>
@@ -19,7 +21,10 @@ function hereIn(tools: ReadonlySet<string>) {
   if (!found) {
     const missing = ALL_TOOLS.map((tool) => tool.function.name).filter((name) => !tools.has(name))
     const names = new RegExp(`(?<![\\w-])(?:${missing.join('|')}|(?:terminal|web|browser|preview|artifact|image|computer_use)_[a-z*]\\w*|browser_\\*)(?![\\w-])`)
-    const list = ALL_TOOLS.filter((tool) => tools.has(tool.function.name)).map((tool) => {
+    // Only the cloud has that one, and some others in its own way.
+    const own = new Map((tools.has(PYTHON) ? cloudDefs() : []).map((tool) => [tool.function.name, tool]))
+    const list = [...ALL_TOOLS.filter((tool) => tools.has(tool.function.name) && !own.has(tool.function.name)), ...own.values()].map((tool) => {
+      if (own.has(tool.function.name)) return tool
       const [first, ...rest] = sentences(tool.function.description)
       return { ...tool, function: { ...tool.function, description: [first, ...rest.filter((sentence) => !names.test(sentence))].join(' ') } }
     })

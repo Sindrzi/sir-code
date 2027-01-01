@@ -16,6 +16,7 @@
   },
   "devDependencies": {
     "@capacitor/cli": "^9.2.0",
+    "pyodide": "314.0.8",
     "typescript": "5.9"
   }
 }

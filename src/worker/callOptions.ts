@@ -15,6 +15,7 @@ const WAIT_MAX_MS = 86_400_000
 
 /** Tools the app answers at once or that wait for the person: nothing to put in the background. */
 export const NO_BACKGROUND = new Set([
+  'run_python',
   'ask_questions',
   'request_secret',
   'list_secrets',
@@ -113,6 +114,7 @@ const DEFAULTS: Record<string, number> = {
   download_file: 150_000,
   web_search: 150_000,
   terminal_read: 45_000,
+  run_python: 120_000,
 }
 
 /** How long a tool may take when the call does not say. */

@@ -2,8 +2,8 @@
 
 The service behind Sir Code's accounts, on Cloudflare. `Desk` is one object that
 signs people in, and every account has an `Account` of its own with its devices and
-its chats. `Brain`, the chat server for people without a computer, is not finished
-and answers nobody yet. Below is also the probe that measured what the free plan
+its chats. `Brain` is the whole chat server for one account: the agent of a phone
+without a computer. Below is also the probe that measured what the free plan
 allows.
 
 ## Run the service
@@ -21,14 +21,19 @@ Nothing is deployed by itself. The code is in `src/worker/cloud/`.
    | Apple | The Apple Developer Program, 99 $ a year: a Services ID with the return address `<address>/v1/auth/apple/finish`, and a key for Sign in with Apple | `APPLE_SERVICES_ID`, `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY` |
 
    Each secret: `bunx wrangler secret put <NAME> --config cloud/wrangler.jsonc`.
-3. Say who may make an account: `INVITED` in `wrangler.jsonc`, mail addresses with
+3. Give it a secret of its own, which seals the keys that people add for the agent:
+   `openssl rand -base64 32 | bunx wrangler secret put KEYS_SECRET --config cloud/wrangler.jsonc`.
+   Without it a phone cannot work without a computer. If it is lost or changed,
+   everyone has to add their keys again.
+4. Say who may make an account: `INVITED` in `wrangler.jsonc`, mail addresses with
    spaces between, or `*` for everyone. Empty means nobody. Deploy again.
-4. Put the address in `service` in `package.json` and build the app. To try it
+5. Put the address in `service` in `package.json` and build the app. To try it
    first, start the app with `SIRCODE_SERVICE=<address>`.
 
 An account holds 100 MB of chats, 25 MB at most in one, and 20 devices. Each device
 asks once a minute, about 1,440 requests a day, so the free plan with its 100,000
-requests is enough for about 70 devices that are always on. After that the
+requests is enough for about 70 devices that are always on. A phone that is open and
+works in the cloud asks about 15 times a minute, and more while it answers. After that the
 Workers Paid plan is needed.
 
 The service keeps the mail address, the name, the devices and the chats. It has the

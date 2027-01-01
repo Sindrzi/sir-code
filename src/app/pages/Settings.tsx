@@ -34,7 +34,8 @@ import { ProvidersSettings } from '../components/ProvidersSettings'
 import { SearchSettings } from '../components/SearchSettings'
 import { PermissionRules } from '../components/PermissionRules'
 import { SecretsView } from '../components/SecretsView'
-import { ComputerSettings } from '../remote/ComputerSettings'
+import { inCloud } from '../lib/transport'
+import { PlaceSettings } from '../remote/PlaceSettings'
 import { SettingsIntro } from '../components/SettingsIntro'
 import { UpdateSettings } from '../components/UpdateParts'
 import { VoiceSettings } from '../components/VoiceSettings'
@@ -42,9 +43,8 @@ import { Badge, Button, ConfirmDialog, Spinner, useToast } from '../components/u
 import { Switch } from '../components/McpView'
 import { useConversations, useDeleteAllConversations, useMe, useModels, useProjects, useSaveSettings, useSettings } from '../lib/api'
 import { readApprovalMode, writeApprovalMode } from '../lib/approvals'
-import { mayUseMode } from '../lib/platform'
+import { byComputer, isPhone, mayUseMode } from '../lib/platform'
 import { SHORTCUT_GROUPS, SHOT_LABEL } from '../../shared/shortcuts'
-import { isPhone } from '../lib/platform'
 import { projectsByActivity } from '../lib/projects'
 import { cx } from '../lib/cx'
 import { desktop } from '../lib/desktop'
@@ -57,11 +57,11 @@ import { readWebSettings, subscribeWebSettings, writeWebSettings, type WebSettin
 const THEMES: { id: Theme; label: string; description: string; Icon: typeof Sun }[] = [
   { id: 'light', label: 'Light', description: 'Warm paper and soft shadows.', Icon: Sun },
   { id: 'dark', label: 'Dark', description: 'Warm graphite, easier at night.', Icon: Moon },
-  { id: 'system', label: 'System', description: 'Follow the computer setting.', Icon: Monitor },
+  { id: 'system', label: 'System', description: 'Follow the setting of this device.', Icon: Monitor },
 ]
 
 export const SETTINGS_SECTIONS = [
-  { id: 'computer', label: 'Computer', Icon: Laptop },
+  { id: 'computer', label: 'Cloud or computer', Icon: Laptop },
   { id: 'profile', label: 'Profile', Icon: UserRound },
   { id: 'account', label: 'Account', Icon: CircleUser },
   { id: 'sync', label: 'Sync', Icon: RefreshCw },
@@ -81,10 +81,11 @@ export const SETTINGS_SECTIONS = [
   { id: 'data', label: 'Data', Icon: Database },
 ] as const
 
-/** The pages that work here. A phone shows its computer, and only what the computer lets
- * it change; only the desktop app can connect a phone or keep chats in another place. */
+/** The pages that work here. A phone that shows a computer has only what the computer lets
+ * it change, and one that works in the cloud what there is without a computer; only the desktop app can connect a phone or keep chats in another place. */
 const ON_PHONE = ['computer', 'profile', 'security', 'secrets', 'memory', 'voice', 'general']
-export const settingsPages = () => SETTINGS_SECTIONS.filter(({ id }) => (isPhone() ? ON_PHONE.includes(id) : id !== 'computer' && (id !== 'phone' || desktop()?.phone) && ((id !== 'account' && id !== 'sync') || desktop()?.sync) && (id !== 'updates' || desktop()?.updates)))
+const IN_CLOUD = ['computer', 'profile', 'account', 'personalization', 'security', 'memory', 'providers', 'voice', 'general', 'data']
+export const settingsPages = () => SETTINGS_SECTIONS.filter(({ id }) => (isPhone() ? (byComputer() ? ON_PHONE : IN_CLOUD).includes(id) : id !== 'computer' && (id !== 'phone' || desktop()?.phone) && ((id !== 'account' && id !== 'sync') || desktop()?.sync) && (id !== 'updates' || desktop()?.updates)))
 
 type TabId = (typeof SETTINGS_SECTIONS)[number]['id']
 
@@ -93,7 +94,8 @@ export function Settings() {
   const toast = useToast()
   const navigate = useNavigate()
   const [confirm, setConfirm] = useState(false)
-  const synced = Boolean(useSync()?.place)
+  const sync = useSync()
+  const synced = Boolean(sync?.place || (isPhone() && sync?.account))
   const [params, setParams] = useSearchParams()
   // The open tab lives in the URL, so a refresh or the back button lands on the
   // same page and a link to Settings can point at one section.
@@ -307,7 +309,7 @@ export function Settings() {
             aria-labelledby={`settings-tab-${tab}`}
             className="mt-6 flex min-w-0 flex-col gap-8 md:mt-0"
           >
-        {tab === 'computer' && <ComputerSettings />}
+        {tab === 'computer' && <PlaceSettings />}
         {tab === 'profile' && <ProfileSettings />}
         {tab === 'updates' && <UpdateSettings />}
         {tab === 'secrets' && <SecretsView />}
@@ -317,7 +319,7 @@ export function Settings() {
           <SettingsIntro
             Icon={Sun}
             title="Appearance"
-            description="Warm paper by day, warm graphite at night. System follows your computer while Sir Code is open."
+            description="Warm paper by day, warm graphite at night. System follows your device while Sir Code is open."
           />
           <div role="radiogroup" aria-label="Theme" className="mt-3 grid gap-2 sm:grid-cols-3">
             {THEMES.map(({ id, label, description, Icon }) => {
@@ -544,7 +546,7 @@ export function Settings() {
           <SearchSettings />
         </div>
 
-        {!isPhone() && (
+        {!byComputer() && (
           <div className={cx(tab !== 'providers' && 'hidden')}>
             <ProvidersSettings />
           </div>
@@ -581,7 +583,7 @@ export function Settings() {
         </section>
         {tab === 'voice' && <VoiceSettings />}
 
-        <section className={cx((tab !== 'general' || isPhone()) && 'hidden')}>
+        <section className={cx((tab !== 'general' || byComputer()) && 'hidden')}>
           <SettingsIntro
             Icon={Users}
             title="Subagents"
@@ -643,7 +645,7 @@ export function Settings() {
           </div>
         </section>
 
-        <section className={cx((tab !== 'general' || isPhone()) && 'hidden')}>
+        <section className={cx((tab !== 'general' || byComputer()) && 'hidden')}>
           <SettingsIntro title="Goals" description="After each reply to a /goal, a model checks whether the goal is met. A cheaper one saves tokens; a stronger one judges better." />
           <div className="mt-3 rounded-card bg-surface p-4 shadow-card">
             <div role="radiogroup" aria-label="Model that checks goals" className="flex flex-wrap items-center gap-2">
@@ -668,7 +670,7 @@ export function Settings() {
           </div>
         </section>
 
-        <div className={cx((tab !== 'general' || isPhone()) && 'hidden')}>
+        <div className={cx((tab !== 'general' || byComputer()) && 'hidden')}>
           <AlwaysOnTools />
         </div>
 
@@ -697,7 +699,7 @@ export function Settings() {
         </section>
 
         <section className={cx(tab !== 'data' && 'hidden')}>
-          <SettingsIntro Icon={Database} title="Data" description="Chats and messages stored by this window. Removing them cannot be undone." />
+          <SettingsIntro Icon={Database} title="Data" description={inCloud() ? 'Your chats in the cloud, the same on every device you sign in on. Removing them cannot be undone.' : 'Chats and messages stored by this window. Removing them cannot be undone.'} />
           <div className="mt-3 flex items-center justify-between gap-4 rounded-card border border-danger/25 bg-danger-soft/35 p-4 shadow-card">
             <div className="flex min-w-0 items-start gap-3">
               <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-[8px] bg-danger-soft text-danger">
@@ -705,7 +707,7 @@ export function Settings() {
               </span>
               <div className="min-w-0">
                 <p className="text-[13.5px] font-medium">Delete all chats</p>
-                <p className="mt-0.5 text-[12.5px] leading-relaxed text-faint">Removes every conversation and message for good.</p>
+                <p className="mt-0.5 text-[12.5px] leading-relaxed text-faint">Removes every conversation and message for good{inCloud() && ', also from your other devices'}.</p>
               </div>
             </div>
             <Button variant="danger" onClick={() => setConfirm(true)}>

@@ -8,7 +8,9 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 // @ts-expect-error plain ESM module of the desktop app
-import { createAccount, serviceAddress } from '../electron/sync/account.mjs'
+import { createAccount } from '../electron/sync/account.mjs'
+// @ts-expect-error plain ESM module of the desktop app
+import { serviceAddress } from '../electron/sync/service.mjs'
 // @ts-expect-error plain ESM module of the desktop app
 import { syncRound } from '../electron/sync/engine.mjs'
 // @ts-expect-error plain ESM module of the desktop app

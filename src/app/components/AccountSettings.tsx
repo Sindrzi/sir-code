@@ -1,9 +1,12 @@
-import { Laptop } from 'lucide-react'
+import { Laptop, Smartphone } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
-import { desktop, formatSize, type AccountPage } from '../lib/desktop'
+import { accountDoor } from '../lib/accountDoor'
+import { formatSize, type AccountPage } from '../lib/desktop'
 import { dayGroup } from '../lib/format'
+import { isPhone } from '../lib/platform'
 import { reason, useSync } from '../lib/sync'
+import { forgetEverything, startOver } from '../remote/session'
 import { SettingsIntro } from './SettingsIntro'
 import { SignIn, useSignInOptions } from './SignIn'
 import { Button, ConfirmDialog, useToast } from './ui'
@@ -26,9 +29,9 @@ export function AccountSettings() {
   const id = account?.id
   useEffect(() => {
     setPage(null)
-    if (id) void desktop()?.sync?.act<AccountPage>('about').then(setPage, () => {})
+    if (id) void accountDoor()?.act<AccountPage>('about').then(setPage, () => {})
   }, [id])
-  const sync = desktop()?.sync
+  const sync = accountDoor()
   if (!sync || !status) return null
 
   const act = async (what: string, value?: unknown) => {
@@ -45,6 +48,11 @@ export function AccountSettings() {
     }
   }
 
+  /** A phone has nothing to show without its account. */
+  const left = () => {
+    if (isPhone()) void forgetEverything('cloud').then(startOver)
+  }
+
   if (!account) {
     return (
       <section>
@@ -56,7 +64,7 @@ export function AccountSettings() {
   }
   return (
     <section>
-      <SettingsIntro title="Account" description="Your chats are in the cloud and the same on every device you sign in on. API keys, files and secrets stay on each computer." />
+      <SettingsIntro title="Account" description={isPhone() ? 'Your chats are in the cloud and the same on every device you sign in on. What you add in AI providers here is for the agent in the cloud; your computers have their own.' : 'Your chats are in the cloud and the same on every device you sign in on. API keys, files and secrets stay on each computer.'} />
       <div className="mt-4 divide-y divide-line rounded-card bg-surface shadow-card">
         <div className="flex flex-wrap items-center gap-3 px-4 py-3">
           <div className="min-w-0 flex-1">
@@ -86,11 +94,11 @@ export function AccountSettings() {
           <ul className="mt-3 divide-y divide-line rounded-card bg-surface shadow-card">
             {page.devices.map((device) => (
               <li key={device.id} className="flex items-center gap-3 px-4 py-3">
-                <Laptop className="size-4 shrink-0 text-muted" />
+                {/phone|^i(?:Phone|Pad)|^Pixel|^SM-/i.test(device.name) ? <Smartphone className="size-4 shrink-0 text-muted" /> : <Laptop className="size-4 shrink-0 text-muted" />}
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-[13.5px] font-medium">{device.name}</p>
                   <p className="mt-0.5 text-[12px] text-faint">
-                    {device.here ? 'This computer' : `Last seen ${day(device.seen)}`} · with {WAY[device.way] ?? device.way}
+                    {device.here ? (isPhone() ? 'This phone' : 'This computer') : `Last seen ${day(device.seen)}`} · with {WAY[device.way] ?? device.way}
                   </p>
                 </div>
                 {!device.here && (
@@ -107,7 +115,7 @@ export function AccountSettings() {
       <div className="mt-8 flex flex-wrap items-center gap-4 rounded-card bg-surface px-4 py-3 shadow-card">
         <div className="min-w-0 flex-1">
           <p className="text-[13.5px] font-medium">Delete the account</p>
-          <p className="mt-0.5 text-[12px] leading-relaxed text-faint">Removes it and all chats in the cloud. What is on your computers stays there.</p>
+          <p className="mt-0.5 text-[12px] leading-relaxed text-faint">Removes it, all chats in the cloud and the keys and files of the agent there. What is on your computers stays.</p>
         </div>
         <Button variant="danger" onClick={() => setAsking('delete')}>
           Delete
@@ -117,9 +125,9 @@ export function AccountSettings() {
       <ConfirmDialog
         open={asking === 'out'}
         onClose={() => setAsking(null)}
-        onConfirm={() => void act('signOut')}
+        onConfirm={() => void act('signOut').then((done) => done && left())}
         title="Sign out?"
-        description="Your chats stay on this computer and in the cloud, but no longer follow each other."
+        description={isPhone() ? 'Your chats stay in the cloud. This phone forgets them until you sign in again.' : 'Your chats stay on this computer and in the cloud, but no longer follow each other.'}
         confirmLabel="Sign out"
         tone="primary"
         loading={busy}
@@ -127,7 +135,7 @@ export function AccountSettings() {
       <ConfirmDialog
         open={asking === 'delete'}
         onClose={() => setAsking(null)}
-        onConfirm={() => void act('deleteAccount').then((done) => done && toast('The account is deleted'))}
+        onConfirm={() => void act('deleteAccount').then((done) => done && (toast('The account is deleted'), left()))}
         title="Delete the account?"
         description="All chats in the cloud are removed for good and every device is signed out. The chats on your computers stay."
         confirmLabel="Delete account"

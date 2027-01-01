@@ -81,7 +81,7 @@ test('an empty balance is explained', async () => {
   const text = await providerError(Response.json({ error: { message: 'This model is from OpenCode API, which is billed from your balance, not your Go subscription. Your balance is empty.' } }, { status: 402 }))
   expect(text).toContain('balance')
   expect(text).toContain('Go')
-  expect(text).toContain('This computer')
+  expect(text).toContain('This device')
 })
 
 // --- This computer ----------------------------------------------------------

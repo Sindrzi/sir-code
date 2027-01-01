@@ -4,6 +4,7 @@
 
 import { CORE_TOOLS, categoryOf, findCategory, isCatalogTool, toolsIn, type ToolCategory } from './toolCatalog'
 import { withCallOptions } from './callOptions'
+import { PYTHON } from './phoneJobs'
 import type { ToolDef } from './tools'
 
 export type ToolState = {
@@ -106,7 +107,8 @@ export function activeTools(state: ToolState, pinned: string[], all: ToolDef[], 
   const names = activeToolNames(state, pinned, mcp.categories)
   const core = CORE_TOOLS.filter((name) => !META.has(name)).length
   const defs = (list: string[]) => list.map((name) => byName.get(name)).filter((tool): tool is ToolDef => Boolean(tool))
-  return withCallOptions([...defs(names.slice(0, core)), ...extra, ...defs(names.slice(core))])
+  // The cloud's only way to run anything is always at hand.
+  return withCallOptions([...defs([...names.slice(0, core), ...(byName.has(PYTHON) ? [PYTHON] : [])]), ...extra, ...defs(names.slice(core))])
 }
 
 /** What a tool takes, whether or not it was offered yet; undefined for a name nobody knows. */

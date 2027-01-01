@@ -2207,7 +2207,7 @@ ipcMain.handle('sircode:phone', async (_event, action, value) => {
 
 // The same chats on other computers, and the account. Apart from the rest too.
 async function openSync() {
-  const [{ createSync }, { serviceAddress }, { localRequest }] = await Promise.all([import('./sync/sync.mjs'), import('./sync/account.mjs'), import('./remote/request.mjs')])
+  const [{ createSync }, { serviceAddress }, { localRequest }] = await Promise.all([import('./sync/sync.mjs'), import('./sync/service.mjs'), import('./remote/request.mjs')])
   const made = createSync({
     folder: path.join(app.getPath('userData'), 'sync'),
     seal: systemSeal,

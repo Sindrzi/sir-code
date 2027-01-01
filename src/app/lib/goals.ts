@@ -8,6 +8,7 @@ import { api } from './api'
 import { useSpokenIn } from './dictations'
 import { newChat } from './newChats'
 import { isPhone } from './platform'
+import { between } from './transport'
 
 const JUDGE_BEGINS = 600
 type GoalPage = { goal: Goal | null }
@@ -22,7 +23,7 @@ export function useGoal(client: QueryClient, conversationId: string | undefined,
     queryKey: key(conversationId ?? ''),
     queryFn: () => api<GoalPage>(path(conversationId!)),
     enabled: Boolean(conversationId),
-    refetchInterval: ({ state }) => (state.data?.goal?.status !== 'active' ? false : document.hidden && isPhone() ? 15_000 : 3_000),
+    refetchInterval: ({ state }) => (state.data?.goal?.status !== 'active' ? false : document.hidden && isPhone() ? 15_000 : between(3_000)),
   })
   useEffect(() => {
     if (!conversationId) return

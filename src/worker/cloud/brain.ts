@@ -17,7 +17,7 @@ import { DurableObject } from 'cloudflare:workers'
 import { mimeFor } from '../../shared/tools/mime.mjs'
 import { ToolError } from '../../shared/tools/toolError.mjs'
 import { bootId } from '../backgroundTasks'
-import { ANYWHERE } from '../chatTools'
+import { CLOUD_TOOLS } from '../chatTools'
 import type { Env } from '../env'
 import app from '../index'
 import { replies } from '../replyRegistry'
@@ -145,7 +145,7 @@ export class Brain extends DurableObject<CloudEnv> {
       // New with each start and known only here, so that nothing but this object speaks to its app.
       SIRCODE_LOCAL_KEY: crypto.randomUUID() + crypto.randomUUID(),
       SERVICE: (path, request) => (path.startsWith('/keys/') ? keys(path.slice('/keys/'.length), request) : service(path, request)),
-      TOOLS: ANYWHERE,
+      TOOLS: CLOUD_TOOLS,
       CLOUD: { refuse: (address) => refusal(address, { own: ownHosts, secure: true }), paused: () => paused, draftEvery: this.times.draft },
     }
     return { files, service, app }

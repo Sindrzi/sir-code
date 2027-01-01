@@ -6,6 +6,7 @@ import { openAttachmentPreview, type MentionPlace, type PreviewItem } from '../l
 import { formatSize } from '../lib/desktop'
 import type { ComposerFile } from '../lib/useComposerMentions'
 import { MentionIcon, useOpenMention } from './MentionChip'
+import { ShownImage, ShownVideo } from './Shown'
 
 const chip = 'flex max-w-full items-center rounded-control border border-line bg-surface-2 text-[12px] text-muted'
 const removeButton = 'mr-1 grid size-5 shrink-0 place-items-center rounded-[6px] text-faint transition-colors hover:bg-line hover:text-fg'
@@ -79,11 +80,11 @@ export function ComposerAttachments({
 
 function FileThumb({ file }: { file: ComposerFile }) {
   const look = 'size-8 shrink-0 rounded-[6px] border border-line object-cover'
-  if (file.url && file.mediaType?.startsWith('image/')) return <img src={file.dataUrl ?? file.url} alt="" className={look} />
+  if (file.url && file.mediaType?.startsWith('image/')) return <ShownImage src={file.dataUrl ?? file.url} alt="" className={look} />
   if (file.url && file.mediaType?.startsWith('video/')) {
     return (
       <span className="relative shrink-0">
-        <video src={file.url} muted preload="metadata" className={`${look} bg-black`} />
+        <ShownVideo src={file.url} muted preload="metadata" className={`${look} bg-black`} />
         <Play className="absolute inset-0 m-auto size-3 fill-white text-white drop-shadow" />
       </span>
     )

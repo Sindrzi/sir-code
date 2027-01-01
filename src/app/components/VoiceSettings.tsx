@@ -17,6 +17,7 @@ import {
   type VoiceStatus,
 } from '../../shared/voice'
 import { cx } from '../lib/cx'
+import { inCloud } from '../lib/transport'
 import { useDownloadModel, useSaveVoice, useVoice } from '../lib/voiceApi'
 import { loadComputerVoices, VoiceSpeaker } from '../lib/voiceSpeaker'
 import { SettingsIntro } from './SettingsIntro'
@@ -155,7 +156,7 @@ export function VoiceSettings() {
           }
         />
         <div className="mt-3 divide-y divide-line rounded-card bg-surface shadow-card">
-          <Row name="Speaks with" description={usesApi ? 'Natural voices through an API. The text of each answer is sent there.' : 'This computer’s own voices: free, offline and private.'}>
+          <Row name="Speaks with" description={usesApi ? 'Natural voices through an API. The text of each answer is sent there.' : 'The voices of this device: free, offline and private.'}>
             <EngineSelect
               label="Speaks with"
               value={speaking}
@@ -245,7 +246,7 @@ export function VoiceSettings() {
                 ? 'Whisper on this computer: free, offline and private. The recording never leaves it.'
                 : hearing
                   ? 'Speech recognition through an API. Your recordings are sent there.'
-                  : 'Open the desktop app to listen on this computer, or choose an API.'
+                  : inCloud() ? 'Choose an API from Settings → AI providers.' : 'Open the desktop app to listen on this computer, or choose an API.'
             }
           >
             <EngineSelect label="Listens with" value={hearing} models={hearers} onChange={(id) => change(id === COMPUTER ? { hearing: 'computer' } : { hearing: 'api', hearModel: id })} />
@@ -285,13 +286,13 @@ function Switch({ label, on, onChange }: { label: string; on: boolean; onChange:
   )
 }
 
-/** This computer or one of the API models, with what they cost. */
+/** This device or one of the API models, with what they cost. */
 function EngineSelect({ label, value, models, onChange }: { label: string; value: string; models: VoiceModel[]; onChange: (id: string) => void }) {
   const sources = [...new Set(models.map((model) => model.name))]
   return (
     <select aria-label={label} value={value} onChange={(event) => onChange(event.target.value)} className={cx(selectClass, 'sm:w-72!')}>
       {!value && <option value="">Nothing yet</option>}
-      <option value={COMPUTER}>This computer · free</option>
+      <option value={COMPUTER}>This device · free</option>
       {sources.map((source) => (
         <optgroup key={source} label={models.some((model) => model.name === source && model.price) ? `${source} API · paid from your balance` : `${source} API`}>
           {models

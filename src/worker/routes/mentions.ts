@@ -38,6 +38,9 @@ async function folderFor(c: Context<AppContext>): Promise<string | null> {
   return project?.path?.trim() || null
 }
 
+/** A new chat's files are already under the id it will have. */
+const chatOf = (c: Context<AppContext>) => c.req.query('conversationId') || (c.req.query('chat') ?? '')
+
 /** The app as this chat has it: in Chat mode there are only its own files. A new chat says its kind and the id it will have. */
 async function envOf(c: Context<AppContext>) {
   const chat = c.req.query('conversationId')
@@ -73,7 +76,7 @@ mentions.get('/', async (c) => {
       artifacts?: { id: string; title: string; kind: string; updatedAt: number; where: 'workspace' | 'chat' }[]
       truncated?: boolean
       error?: string
-    }>(env, { action: 'search', root: folder, q: query, limit }, 5_000),
+    }>(env, { action: 'search', root: folder, chat: chatOf(c), q: query, limit }, 5_000),
     db
       .prepare(`SELECT id, title, updated_at, archived FROM conversations WHERE owner_sub = ? AND id <> ? ORDER BY updated_at DESC LIMIT 1000`)
       .bind(owner, conversationId)
@@ -135,7 +138,7 @@ mentions.get('/open', async (c) => {
   const kind = c.req.query('kind') ?? ''
   const ref = c.req.query('ref') ?? ''
   if (!KINDS.has(kind) || !ref) return c.json({ error: 'mention', message: 'Say what to open.' }, 400)
-  const context = { conversationId: c.req.query('conversationId') ?? '', folder: await folderFor(c) }
+  const context = { conversationId: chatOf(c), folder: await folderFor(c) }
   const { error, dataUrl: _dataUrl, ...found } = await openMention(await envOf(c), c.get('db'), c.get('user').sub, context, { kind: kind as MentionKind, ref, label: ref }, { content: true })
   if (error) return c.json({ error: 'not_found', message: error.charAt(0).toUpperCase() + error.slice(1) }, 404)
   return privateJson(c, found)

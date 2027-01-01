@@ -15,6 +15,7 @@ import {
   useSaveProjectMemoryFile,
   type MemoryTarget,
 } from '../lib/projectMemory'
+import { inCloud } from '../lib/transport'
 import { Badge, Button, Dialog, Spinner, useToast } from './ui'
 
 const SCOPES: Record<ProjectMemoryFile['scope'], string> = { user: 'Yours', project: 'Project', local: 'Local', import: 'Import' }
@@ -36,7 +37,7 @@ function MemoryFiles({ target, onEdit }: { target: MemoryTarget; onEdit: (file: 
   }
   if (!data) return <p className="text-[12.5px] text-danger">{error?.message ?? 'Could not load the files.'}</p>
   const problems = memoryProblems(data)
-  if (data.offline) return <p className="text-[12.5px] text-faint">{problems[0]}</p>
+  if (data.offline) return <p className="text-[12.5px] text-faint">{inCloud() ? 'SIR.md and AGENTS.md are files on a computer. In the cloud, write what every chat follows in Settings → Personalization, and what a project follows in its instructions.' : problems[0]}</p>
   const missing = missingFiles(data)
   return (
     <div className="space-y-4">

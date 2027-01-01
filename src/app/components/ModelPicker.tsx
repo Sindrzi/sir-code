@@ -5,7 +5,7 @@ import { Link } from 'react-router'
 import { MODELS, parseClaudeAgentModelId } from '../../shared/config'
 import type { ModelInfo } from '../../shared/types'
 import { useModels, useRefreshModels } from '../lib/api'
-import { isPhone } from '../lib/platform'
+import { byComputer } from '../lib/platform'
 import { cx } from '../lib/cx'
 import { bareModelName, modelProviders, pickerSections, providerKindOf, remembered, whyNot } from '../lib/modelGroups'
 import { usePhone } from '../lib/phoneLayout'
@@ -313,7 +313,7 @@ export function ModelPicker({
           <Link to="/models" onClick={() => setOpen(false)} className="text-[11.5px] font-medium text-muted underline-offset-2 max-md:inline-flex max-md:min-h-11 max-md:items-center max-md:text-[13px] hover:text-fg hover:underline">
             All models
           </Link>
-          {!isPhone() && <Link to="/settings?tab=providers" onClick={() => setOpen(false)} className="text-[11.5px] font-medium text-muted underline-offset-2 max-md:inline-flex max-md:min-h-11 max-md:items-center max-md:text-[13px] hover:text-fg hover:underline">
+          {!byComputer() && <Link to="/settings?tab=providers" onClick={() => setOpen(false)} className="text-[11.5px] font-medium text-muted underline-offset-2 max-md:inline-flex max-md:min-h-11 max-md:items-center max-md:text-[13px] hover:text-fg hover:underline">
             Manage providers
           </Link>}
         </div>

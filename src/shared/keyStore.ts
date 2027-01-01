@@ -20,6 +20,9 @@ export const STORE_NAME: Record<KeyStoreKind, string> = {
   none: "the system's key manager",
 }
 
+/** What a person should know before they give a key to the agent in the cloud. */
+export const KEYS_IN_CLOUD = 'Sir Code’s service keeps your keys encrypted. It uses them and can read your chats, because the agent works there.'
+
 /** Why a request to the key manager failed. Only the code goes over the private channel. */
 export type KeyStoreCode = 'browser' | 'missing' | 'forgets' | 'broken' | 'closed' | 'waiting' | 'busy' | 'failed' | 'damaged' | 'offline'
 /** No key manager can be reached, now or perhaps ever, and no window of the system would help. */

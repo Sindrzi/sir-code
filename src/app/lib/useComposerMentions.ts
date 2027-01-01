@@ -28,6 +28,7 @@ import type { InputImage } from '../../shared/types'
 import { flatMentions } from '../components/MentionMenu'
 import { api, ApiError } from './api'
 import { placeParams, type MentionPlace, type PreviewItem } from './attachmentPreview'
+import { isCloudFile } from './cloudFiles'
 import { attachmentText, desktop, type Attachment } from './desktop'
 import { changeWords, inWords, replaceInWords, wordsFor } from './returnedWords'
 
@@ -172,7 +173,7 @@ export function useComposerMentions({
         if (attachment.modified) params.set('modified', String(Math.floor(attachment.modified)))
         const saved = await api<{ path: string; bytes: number; mediaType: string; url: string; facts?: FileFacts }>(`/mentions/upload?${params}`, { method: 'POST', body })
         settle(label, local, saved.path)
-        update({ ref: saved.path, path: saved.path, mediaType: saved.mediaType, url: saved.url, downloadUrl: `${saved.url}?download=1`, facts: saved.facts })
+        update({ ref: saved.path, path: saved.path, mediaType: saved.mediaType, url: saved.url, downloadUrl: isCloudFile(saved.url) ? saved.url : `${saved.url}?download=1`, facts: saved.facts })
       } catch (error) {
         const offline = !(error instanceof ApiError) || error.code === 'offline'
         // Without the desktop service a picture or a short text still fits

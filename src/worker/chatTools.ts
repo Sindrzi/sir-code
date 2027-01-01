@@ -4,6 +4,7 @@
 import { FILE_TOOLS, PICTURE_TOOLS } from '../shared/chatToolNames'
 import type { ChatKind } from '../shared/types'
 import type { Env } from './env'
+import { cloudDefs } from './cloudDefs'
 import { ALL_TOOLS } from './tools'
 
 /** Commands, programs, windows, keys, waits and schedules. tests/cloudTools.test.ts lists what is left. */
@@ -11,6 +12,9 @@ const NOT_IN_CHAT = /^(?:run_command|write_env_file|list_secrets|request_secret|
 
 /** Without what only a computer can do with pictures and sound. */
 export const ANYWHERE: ReadonlySet<string> = new Set([...FILE_TOOLS, ...ALL_TOOLS.map((tool) => tool.function.name).filter((name) => !FILE_TOOLS.includes(name) && !NOT_IN_CHAT.test(name))])
+
+/** The cloud has the phone to run programs on, and services that read pictures. */
+export const CLOUD_TOOLS: ReadonlySet<string> = new Set([...ANYWHERE, ...cloudDefs().map((tool) => tool.function.name)])
 
 export const CHAT_TOOLS: ReadonlySet<string> = new Set([...ANYWHERE, ...PICTURE_TOOLS, 'voice_settings'])
 

@@ -221,6 +221,7 @@ const SHARED: Record<string, string> = {
   'toolCatalog.ts byTool': 'filled once from a constant table while the module loads',
   'available.ts kept': 'worked out from a constant list of tools',
   'chatTools.ts ANYWHERE': 'filled once from constant lists while the module loads',
+  'chatTools.ts CLOUD_TOOLS': 'filled once from constant lists while the module loads',
   'chatTools.ts CHAT_TOOLS': 'filled once from constant lists while the module loads',
   'usageReport.ts catalogSizes': 'counted from the constant tool list',
   'wake.ts appFetch': 'the app itself, the same for everyone',

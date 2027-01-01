@@ -5,10 +5,11 @@ import { useNavigate } from 'react-router'
 
 import { compactLabel, effortLabel } from '../../shared/config'
 import type { PlanLimits, UsageAction, UsageContributor, UsagePeriod, UsageReport } from '../../shared/usageTypes'
-import { isPhone } from '../lib/platform'
+import { byComputer } from '../lib/platform'
 import { api, useModels, useSaveSettings, useSettings } from '../lib/api'
 import { cx } from '../lib/cx'
 import { costLabel, tokenCount } from '../lib/format'
+import { inCloud } from '../lib/transport'
 import { periodStarts, resetLabel, shareLabel } from '../lib/usageReport'
 import { Button, Dialog, Spinner, useToast } from './ui'
 
@@ -157,7 +158,7 @@ function Report({ chatId, onClose, ...actions }: Actions & { chatId?: string; on
         {insights.basis === 'cost'
           ? 'Shares are of the estimated cost at published prices; your plan may weigh models differently. '
           : 'Shares are of the tokens used, with a cached token counted as a tenth of a new one, because not every model here has a known price. '}
-        Counted on this computer since {since}, subagents included. Earlier replies were not measured reliably and are left out, and so are deleted chats.
+        Counted {inCloud() ? 'in the cloud' : 'on this computer'} since {since}, subagents included. Earlier replies were not measured reliably and are left out, and so are deleted chats.
         {insights.partial && ' Only the newest 3,000 replies were looked at.'}
       </p>
     </div>
@@ -209,7 +210,7 @@ function Contributor({ item, onClose, model, onContext, onModel, onEffort }: Act
     }
   }
   // A model without this effort, or settings still loading, has nothing to click.
-  const possible = action && !(isPhone() && (action.kind === 'autocompact' || action.kind === 'unpin')) && !(action.kind === 'effort' && !efforts.includes(action.effort)) && !(action.kind === 'unpin' && !settings)
+  const possible = action && !(byComputer() && (action.kind === 'autocompact' || action.kind === 'unpin')) && !(action.kind === 'effort' && !efforts.includes(action.effort)) && !(action.kind === 'unpin' && !settings)
 
   return (
     <li className="grid grid-cols-[3rem_minmax(0,1fr)] gap-x-3 py-3.5">

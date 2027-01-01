@@ -5,7 +5,7 @@ import type { ChatGptList, Conversation, ConversationMark, Me, MemoryFact, Memor
 import type { TransportRequest } from '../../shared/transport'
 import { forgetChats } from './keptForReload'
 import type { ModelsPage } from './modelGroups'
-import { send } from './transport'
+import { between, send } from './transport'
 
 export class ApiError extends Error {
   constructor(
@@ -97,7 +97,7 @@ export const useConversations = () =>
     queryFn: () => api<{ items: Conversation[] }>('/conversations'),
     // Replies also start and end without this window: finished work wakes a
     // chat. Watch closely while one runs, and look in now and then otherwise.
-    refetchInterval: (query) => (query.state.data?.items.some((chat) => chat.working || chat.needsApproval) ? 3_000 : 10_000),
+    refetchInterval: (query) => (query.state.data?.items.some((chat) => chat.working || chat.needsApproval) ? between(3_000) : between(10_000)),
   })
 
 /** The chats of one project, also those too old for the general list. */

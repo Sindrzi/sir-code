@@ -8,6 +8,7 @@ main. GitHub Actions builds the installers and publishes them.
 
 ## Next
 
+- The phone works without a computer. Sign in on it, add the key of your AI provider, and Sir Code answers from the cloud: questions, web search, pictures, reading text in pictures, documents, spreadsheets, PDFs, charts and web pages. Short Python programs run on the phone itself, closed off from the internet, from your other files and from your keys. A reply goes on for two minutes after you leave the app, and then when you open it again. Settings, "Cloud or computer", changes between the cloud and your computer. There are no commands and no projects with code there yet. It needs an account, and accounts are not open in this build yet.
 - Guest or account: the first start asks. A guest works as before, with the chats only on this computer. With an account, by Google, Apple or a code sent by e-mail, the chats are in the cloud and the same on every computer you sign in on. You can make one later in Settings, Account, sign devices out there, and delete it with all it holds. Accounts are not open in this build yet.
 - Sync without an account, in Settings, Sync: over Wi-Fi between your computers, or through a cloud of your own, which is a folder of Google Drive, OneDrive, iCloud or Dropbox, Nextcloud, or S3 storage. Everything is encrypted before it leaves. Keys, secrets and project files stay on each computer.
 - The profile needs a name; the other questions can still be skipped.

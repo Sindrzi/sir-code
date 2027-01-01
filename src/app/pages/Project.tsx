@@ -14,7 +14,7 @@ import { chatState } from '../lib/chatState'
 import { cx } from '../lib/cx'
 import { shortDay } from '../lib/format'
 import { useChats } from '../lib/newChats'
-import { isPhone, ON_COMPUTER } from '../lib/platform'
+import { byComputer, isPhone, ON_COMPUTER } from '../lib/platform'
 import { keepInstructions, projectChats, typedDraft, unsavedInstructions, type Draft } from '../lib/projects'
 import { turnOf, useTurns } from '../lib/turn'
 
@@ -48,7 +48,7 @@ function Chats({ project }: { project: ProjectInfo }) {
     return (
       <div className="rounded-card border border-dashed border-line px-6 py-12 text-center">
         <p className="text-[13.5px] font-medium">No chats yet</p>
-        <p className="mt-1 text-[12.5px] text-faint">{isPhone() ? 'Start one here. On your computer you can also move chats in.' : 'Start one here, or move one in from its menu in the sidebar.'}</p>
+        <p className="mt-1 text-[12.5px] text-faint">{byComputer() ? 'Start one here. On your computer you can also move chats in.' : 'Start one here, or move one in from its menu in the sidebar.'}</p>
       </div>
     )
   }
@@ -105,14 +105,14 @@ function Instructions({ project }: { project: ProjectInfo }) {
   const toast = useToast()
   const save = useUpdateProject()
   // Null while nothing was typed, so a change from elsewhere shows by itself.
-  const [draft, setDraft] = useState(() => (isPhone() ? null : unsavedInstructions(project.id)))
+  const [draft, setDraft] = useState(() => (byComputer() ? null : unsavedInstructions(project.id)))
   const dirty = draft !== null && draft.text !== project.instructions
   const change = (text: string | null) => {
     const next = typedDraft(draft, text, project.instructions, save.isPending)
     setDraft(next)
     keepInstructions(project.id, next)
   }
-  if (isPhone()) {
+  if (byComputer()) {
     return (
       <div className={cx(card, 'p-4')}>
         <InstructionsField value={project.instructions} onChange={() => {}} rows={10} readOnly />
@@ -301,8 +301,8 @@ export function Project() {
                 </Button>
               }
               items={[
-                { label: isPhone() ? 'Rename' : 'Edit', icon: <Pencil />, onSelect: () => edit(project) },
-                ...(isPhone() ? [] : [{ label: 'Delete', icon: <Trash2 />, danger: true, onSelect: () => remove(project) }]),
+                { label: byComputer() ? 'Rename' : 'Edit', icon: <Pencil />, onSelect: () => edit(project) },
+                ...(byComputer() ? [] : [{ label: 'Delete', icon: <Trash2 />, danger: true, onSelect: () => remove(project) }]),
               ]}
             />
           </div>

@@ -5,7 +5,7 @@ import { useState } from 'react'
 
 import { FILES, ruleWords, type PermissionRule, type RuleEffect, type RuleScope } from '../../shared/rules'
 import { useProjects } from '../lib/api'
-import { isPhone } from '../lib/platform'
+import { byComputer } from '../lib/platform'
 import { useRemoveRule, useRules, useSaveRule } from '../lib/rules'
 import { Badge, Button, Dialog, Input, inputClass, Spinner, useToast } from './ui'
 
@@ -129,7 +129,7 @@ export function PermissionRules() {
   const { data, error, isPending } = useRules()
   const remove = useRemoveRule()
   // The phone's connection refuses changes to rules (electron/remote/routes.mjs).
-  const fixed = isPhone()
+  const fixed = byComputer()
   const [open, setOpen] = useState<PermissionRule | 'new' | null>(null)
   return (
     <section className="mt-8">

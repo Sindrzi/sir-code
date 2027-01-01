@@ -217,7 +217,7 @@ function findVoice(voices: VoiceOption[], wanted: string): VoiceOption | undefin
   )
 }
 
-const engineOf = (support: VoiceSupport) => (support.engine === 'computer' ? 'This computer’s own speech' : `${support.name}${support.model ? ` (${support.model})` : ''}`)
+const engineOf = (support: VoiceSupport) => (support.engine === 'computer' ? 'The speech of this device' : `${support.name}${support.model ? ` (${support.model})` : ''}`)
 
 export function describeVoice(settings: VoiceSettings, support: VoiceSupport): string {
   const voice = support.engine === 'computer' ? settings.computerVoice : settings.voice
@@ -299,7 +299,7 @@ export function applyVoiceChange(current: VoiceSettings, input: Record<string, u
     } else if (!language) refused.push(`"${wanted}" is not a language it knows; give a code such as "de" or an English name.`)
     else if (support.engine === 'computer' && (support.listed || support.voices.length > 0) && !support.voices.some((voice) => baseLanguage(voice.language ?? '') === baseLanguage(language))) {
       const have = [...new Set(support.voices.map((voice) => baseLanguage(voice.language ?? '')).filter(Boolean))].map(languageName)
-      refused.push(`This computer has no voice for ${languageName(language)}. ${have.length ? `It has voices for ${have.slice(0, 20).join(', ')}.` : ''} More can be installed in the system's speech settings, or a speech API connected in Settings → AI providers.`)
+      refused.push(`This device has no voice for ${languageName(language)}. ${have.length ? `It has voices for ${have.slice(0, 20).join(', ')}.` : ''} More can be installed in the system's speech settings, or a speech API connected in Settings → AI providers.`)
     } else {
       next.language = language
       done.push(

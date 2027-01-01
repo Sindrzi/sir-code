@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 
 import { cx } from '../lib/cx'
 import { desktop, type SearchApiEntry, type SearchApiInput, type SearchApiTest, type SearchProviderId } from '../lib/desktop'
+import { inCloud } from '../lib/transport'
 import { SettingsIntro } from './SettingsIntro'
 import { Badge, Button, Input, Spinner, useToast } from './ui'
 
@@ -96,7 +97,7 @@ export function SearchSettings() {
         <SettingsIntro
           Icon={Search}
           title="Search APIs"
-          description="Paid search APIs are configured in the desktop app, because the keys are kept on this computer and used by the local search tool."
+          description={inCloud() ? 'In the cloud the agent searches with the free search engines the service uses. Paid search APIs belong to a computer: set them in Sir Code there.' : 'Paid search APIs are configured in the desktop app, because the keys are kept on this computer and used by the local search tool.'}
         />
       </section>
     )

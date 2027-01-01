@@ -85,11 +85,11 @@ test('turning auto mode on asks on the phone; every other mode, and the computer
 
 test('an exported chat goes where the phone lets it be saved', async () => {
   const saved: string[][] = []
-  setPlatform({ ...browserPlatform(), phone: true, saveText: async (name, text) => (saved.push([name, text]), true) })
+  setPlatform({ ...browserPlatform(), phone: true, saveFile: async (name, content) => (saved.push([name, await content.text()]), true) })
   expect(await downloadMarkdown('A/B', '# hi')).toBe('A-B.md')
   expect(saved).toEqual([['A-B.md', '# hi']])
   // Closing the save page is not an export.
-  setPlatform({ ...browserPlatform(), phone: true, saveText: async () => false })
+  setPlatform({ ...browserPlatform(), phone: true, saveFile: async () => false })
   expect(await downloadMarkdown('A', '# hi')).toBeNull()
 })
 

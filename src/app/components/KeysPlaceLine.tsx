@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { KeyRound, TriangleAlert } from 'lucide-react'
 import { useState } from 'react'
 
-import { STORE_NAME, leftText, type KeysPlace } from '../../shared/keyStore'
+import { KEYS_IN_CLOUD, STORE_NAME, leftText, type KeysPlace } from '../../shared/keyStore'
 import { api } from '../lib/api'
 import { desktop } from '../lib/desktop'
 import { Button, ConfirmDialog, useToast } from './ui'
@@ -24,7 +24,7 @@ export function keysPlaceText({ gone = 0, leaving = 0, ...place }: KeysPlace, in
 
 function whereKeysAre({ kind, reason, left, kept }: KeysPlace, open: boolean, inApp: boolean): { text: string; problem?: string } {
   const store = STORE_NAME[kind]
-  if (kind === 'cloud') return { text: `Your keys are kept encrypted in ${store}, because the agent works there, also while this phone is locked.` }
+  if (kind === 'cloud') return { text: KEYS_IN_CLOUD }
   const others =
     kind === 'macos'
       ? 'macOS asks you before another program reads one.'

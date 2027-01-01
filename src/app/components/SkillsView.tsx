@@ -5,10 +5,11 @@ import { FolderGit2, Package, Plus, TriangleAlert, UserRound } from 'lucide-reac
 import { useMemo, useState, type ReactNode } from 'react'
 
 import { sourceAddress, type SkillInfo, type SkippedSkill } from '../../shared/skills'
-import { isPhone } from '../lib/platform'
+import { byComputer } from '../lib/platform'
 import { useProjects } from '../lib/api'
 import { cx } from '../lib/cx'
 import { useRemoveSkills, useSkills, useSkillSwitch, useSkillText, type SkillTarget } from '../lib/skills'
+import { inCloud } from '../lib/transport'
 import { Markdown } from './Markdown'
 import { Badge, Button, ConfirmDialog, Dialog, inputClass, Spinner, useToast } from './ui'
 
@@ -36,7 +37,7 @@ function SkillRow({ skill, onOpen, onSwitch }: { skill: SkillInfo; onOpen: () =>
         type="button"
         role="switch"
         aria-checked={skill.on}
-        disabled={isPhone()}
+        disabled={byComputer()}
         aria-label={`Use ${skill.call}`}
         onClick={() => onSwitch(!skill.on)}
         className={cx(
@@ -166,16 +167,16 @@ export function SkillsView({ query, onInstall }: { query: string; onInstall: (ad
           A skill is a procedure the agent opens when a task needs it. It sees only their categories, so many skills cost next to nothing. Start a message with <code className="rounded bg-surface-2 px-1 py-0.5 text-[12px] text-fg">/</code>{' '}
           and a skill’s name to use one yourself.
         </p>
-        {isPhone() ? (
+        {byComputer() ? (
           <p className="shrink-0 text-[12.5px] text-faint">Skills are switched and installed on your computer.</p>
         ) : (
-          <Button variant="primary" size="sm" className="shrink-0 self-start" onClick={() => onInstall('')}>
+          !inCloud() && <Button variant="primary" size="sm" className="shrink-0 self-start" onClick={() => onInstall('')}>
             <Plus /> Add from GitHub
           </Button>
         )}
       </div>
       {data.offline && (
-        <p className="mt-4 rounded-control bg-warning-soft px-3 py-2 text-[12.5px] leading-relaxed text-fg">Your own and installed skills need the Sir Code desktop app, which is not running. These are the built-in ones.</p>
+        <p className="mt-4 rounded-control bg-warning-soft px-3 py-2 text-[12.5px] leading-relaxed text-fg">{inCloud() ? 'These come with Sir Code. Your own and those from GitHub work on a computer.' : 'Your own and installed skills need the Sir Code desktop app, which is not running. These are the built-in ones.'}</p>
       )}
 
       {!data.offline && (
@@ -225,7 +226,7 @@ export function SkillsView({ query, onInstall }: { query: string; onInstall: (ad
                   </>
                 }
                 actions={
-                  !isPhone() && <>
+                  !byComputer() && <>
                     <Button size="sm" onClick={() => onInstall(sourceAddress(source))}>
                       Check for updates
                     </Button>

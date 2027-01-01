@@ -97,7 +97,7 @@ export async function providerError(response: Response): Promise<string> {
     /* not JSON */
   }
   if (response.status === 402 && /opencode/i.test(detail)) {
-    return 'The OpenCode balance is empty. Speech models are paid from the balance; a Go plan does not include them. Add credit at opencode.ai, or choose This computer in Settings → Voice.'
+    return 'The OpenCode balance is empty. Speech models are paid from the balance; a Go plan does not include them. Add credit at opencode.ai, or choose This device in Settings → Voice.'
   }
   if (response.status === 401 || response.status === 403) return 'The API key for this connection was refused. Check it in Settings → AI providers.'
   if (response.status === 404) return `The provider has no such model or endpoint${detail ? `: ${detail}` : '.'}`
@@ -499,13 +499,13 @@ async function ocrApi(env: Env, owner: string, input: ToolInput, place: Place, a
   const path = text(input.path, 300)
   if (!path) return { error: 'Give the picture or PDF to read.' }
   const engine = OCR_ENGINES.find((each) => each === input.engine)
-  if (!engine) return { error: `There is no OCR engine called ${text(input.engine, 40)}. Choose local, ${OCR_ENGINES.join(', ')}.` }
+  if (!engine) return { error: `There is no OCR engine called ${text(input.engine, 40)}. Choose ${env.CLOUD ? '' : 'local, '}${OCR_ENGINES.join(', ')}.` }
   const connection = (await connectionsOf(env, owner, engine))[0]
   if (!connection) {
     const connected: string[] = []
     for (const each of OCR_ENGINES) if ((await connectionsOf(env, owner, each)).length) connected.push(each)
     return {
-      error: `${engine} is not connected. ${connected.length ? `Connected: ${connected.join(', ')}.` : 'In Settings → AI providers add OCR.space (free key at ocr.space/ocrapi/freekey), Cloudflare Workers AI (free daily allowance) or Mistral (paid).'} engine local reads pictures on this computer without any.`,
+      error: `${engine} is not connected. ${connected.length ? `Connected: ${connected.join(', ')}.` : 'In Settings → AI providers add OCR.space (free key at ocr.space/ocrapi/freekey), Cloudflare Workers AI (free daily allowance) or Mistral (paid).'}${env.CLOUD ? ' Without one, a model that sees pictures can read the file itself: name it in "look" of run_python.' : ' engine local reads pictures on this computer without any.'}`,
     }
   }
   const region = Object.fromEntries(['x', 'y', 'width', 'height', 'normalized'].flatMap((key) => (input[key] === undefined ? [] : [[key, input[key]]])))

@@ -3,7 +3,7 @@
 // object of its own (account.ts); nothing of a chat ever comes here.
 //
 // GET  /v1/auth/options                  which ways in are set up
-// GET  /v1/auth/<provider>/start         to the provider's page; ?challenge&port&state of the app
+// GET  /v1/auth/<provider>/start         to the provider's page; ?challenge&state of the app, and &port of a computer or &app=phone
 // ANY  /v1/auth/<provider>/finish        back from it, and on to the app with a code for one use
 // POST /v1/auth/email                    {email, challenge}: sends six digits
 // POST /v1/auth/email/check              {id, code}: the same code for one use
@@ -28,6 +28,9 @@ const CHALLENGE = /^[\w-]{43}$/
 const STATE = /^[\w-]{16,100}$/
 const MAIL = /^[^\s@<>"',;:()[\]\\]{1,64}@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/
 
+/** Opens the phone's app (mobile/android/app/src/main/AndroidManifest.xml). */
+const PHONE = 'sircode://signed-in'
+
 const INVITE_ONLY = 'Sir Code accounts are invite-only for now. You can go on as a guest.'
 const OVER = 'This sign-in has ended. Start it again in Sir Code.'
 const LATER = 'Too many tries. Wait a few minutes and try again.'
@@ -38,6 +41,12 @@ const page = (title: string, detail: string, status = 200) =>
     `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="color-scheme" content="light dark"><title>${title}</title><body style="font:16px/1.6 system-ui;max-width:32rem;margin:15vh auto;padding:0 1.5rem"><h1 style="font-size:1.25rem">${title}</h1><p>${detail}</p></body></html>`,
     { status, headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'", 'referrer-policy': 'no-referrer' } },
   )
+
+/** A browser follows a link to an app by itself only at times, so there is also a button. What is in `link` was checked or made here. */
+const toPhone = (link: string, done: boolean) => {
+  const href = link.replaceAll('&', '&amp;')
+  return page(done ? 'You are signed in' : 'Not signed in', `<a href="${href}" style="display:inline-block;margin-top:.5rem;padding:.7rem 1.2rem;border-radius:.6rem;background:#1b1a17;color:#fff;text-decoration:none">Open Sir Code</a><meta http-equiv="refresh" content="0;url=${href}">`)
+}
 
 export class Desk extends DurableObject<CloudEnv> {
   private readonly sql = this.ctx.storage.sql
@@ -101,12 +110,14 @@ export class Desk extends DurableObject<CloudEnv> {
     const challenge = url.searchParams.get('challenge') ?? ''
     const state = url.searchParams.get('state') ?? ''
     const port = Number(url.searchParams.get('port'))
-    if (!CHALLENGE.test(challenge) || !STATE.test(state) || !Number.isInteger(port) || port < 1024 || port > 65_535) return page('This did not work', OVER, 400)
+    const phone = url.searchParams.get('app') === 'phone'
+    if (!CHALLENGE.test(challenge) || !STATE.test(state) || (!phone && (!Number.isInteger(port) || port < 1024 || port > 65_535))) return page('This did not work', OVER, 400)
     if (!this.take(`start ${from}`, 30, 10 * MINUTE)) return page('One moment', LATER, 429)
     const [ticket, verifier] = [secret(), secret()]
     const id = await sha256(ticket)
-    // Only ever this computer itself: nobody can have the code sent elsewhere.
-    this.begin({ id, way, challenge, back: `http://127.0.0.1:${port}/signed-in?state=${state}`, verifier })
+    // Only ever this computer itself, or the app on this phone: nobody can have the
+    // code sent elsewhere. Another app that takes the phone's link lacks the secret of the challenge.
+    this.begin({ id, way, challenge, back: phone ? `${PHONE}?state=${state}` : `http://127.0.0.1:${port}/signed-in?state=${state}`, verifier })
     return Response.redirect(await signInPage(this.env, way, { redirect: `${url.origin}/v1/auth/${way}/finish`, state: ticket, nonce: id, verifier }), 302)
   }
 
@@ -116,7 +127,7 @@ export class Desk extends DurableObject<CloudEnv> {
     // Taken away first, so that it can be used only once.
     const [row] = this.sql.exec<{ way: string; challenge: string; back: string; verifier: string; ends: number }>('DELETE FROM sign_ins WHERE id = ? AND way = ? RETURNING way, challenge, back, verifier, ends', id, way).toArray()
     if (!row || row.ends < Date.now()) return page('This did not work', OVER, 400)
-    const back = (name: string, value: string) => Response.redirect(`${row.back}&${name}=${value}`, 302)
+    const back = (name: string, value: string) => (row.back.startsWith(PHONE) ? toPhone(`${row.back}&${name}=${value}`, name === 'code') : Response.redirect(`${row.back}&${name}=${value}`, 302))
     const code = given.get('code')
     if (given.get('error') || !code) return back('error', 'cancelled')
     let person: Person

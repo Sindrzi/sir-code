@@ -47,7 +47,7 @@ import { judgeCall } from '../rules'
 import { allowableNotice, noticeFor, notifyPerson, type PersonNotice } from '../notify'
 import { personTime, windowClosed, WINDOW_CLOSED, WINDOW_OPEN } from '../personTime'
 import { claimSteer, launchChats, personSteered, reportChat, runTaskTool, wakeForLeftovers, type TaskTarget } from '../backgroundTasks'
-import { readCallOptions, NO_BACKGROUND } from '../callOptions'
+import { defaultTimeoutMs, readCallOptions, NO_BACKGROUND } from '../callOptions'
 import { waitedCall } from '../waitCall'
 import { runCall, type CallHost, type OutsideAnswer } from '../callRunner'
 import { undoNotes } from '../checkpoints'
@@ -90,6 +90,7 @@ import { carryOutOwn, forgetAllowed, isOwnMaker, listOwn, loadConnected, propose
 import { askedSkills, loadSkills, runSkillTool, skillDocs, skillsNote } from '../skills'
 import { createSpeedMeter } from '../speed'
 import { PLAN_PROMPT, parsePlan, planAllows, planDecisionForModel, planRefusal, planTools, withoutPlanTool } from '../planMode'
+import { runPhoneTool, waitingJobs } from '../phoneJobs'
 import { PHONE_APPROVED } from './approvals'
 import { takePlanDecision } from './plans'
 import { answersForModel, parseAnswers, questionRequest } from '../questions'
@@ -390,7 +391,8 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
   const existingModel = typeof conversationRow?.model === 'string' ? (conversationRow.model as string) : undefined
   const wantedModel = typeof input.model === 'string' ? input.model : existingModel
   const agent = parseClaudeAgentModelId(wantedModel) !== null
-  const kind = kindOf(conversationRow ? conversationRow.kind : input.kind)
+  // A chat begun in the cloud stays without commands when it comes to a computer.
+  const kind = conversationRow ? kindOf(conversationRow.kind) : c.env.CLOUD ? 'chat' : kindOf(input.kind)
   if (agent && kind === 'chat') return c.json({ error: 'model', message: 'Claude Agent works with commands and a folder. Start a new chat in Code mode for it, or choose another model.' }, 400)
   // Another program keeps its own record of such a chat, so the two kinds do not take turns in one.
   if (conversationRow && existingModel && otherKind(wantedModel, existingModel) && (await db.prepare(`SELECT 1 FROM messages WHERE owner_sub = ? AND conversation_id = ? AND role = 'assistant' LIMIT 1`).bind(owner, conversationRow.id).first())) {
@@ -1352,6 +1354,7 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
         (await runChatSearchTool(db, owner, conversation.id, name, input)) ??
         (await runHistoryTool(db, owner, conversation.id, name, input)) ??
         (await runUsageTool(db, owner, name, input, { env: c.env, conversationId: conversation.id })) ??
+        (await runPhoneTool(c.env, name, input, { chat: conversation.id, timeoutMs: timeoutMs ?? defaultTimeoutMs(name), signal: controller.signal })) ??
         (await runFileTool(name, input, timeoutMs, released, full, saving, secretUse, asIs ?? input, allowed))
       if (!outcome.launches?.length) return outcome
       const lines = await launchChats(tasks, outcome.launches.map((launch) => (conversationRow?.schedule_id ? { ...launch, scheduled: true } : launch)))
@@ -2474,7 +2477,7 @@ chat.post('/stop', async (c) => {
 // for pages that did not start them, and the chats that just got their names.
 chat.get('/running', (c) => {
   c.header('Cache-Control', 'private, no-store')
-  return c.json({ named: newNames(), items: replies.running().map(({ conversationId, replyId, waiting }) => ({ conversationId, replyId, waiting })) })
+  return c.json({ ...(c.env.CLOUD ? { jobs: waitingJobs() } : {}), named: newNames(), items: replies.running().map(({ conversationId, replyId, waiting }) => ({ conversationId, replyId, waiting })) })
 })
 
 // GET /api/chat/live/:id: a running reply from its beginning, then as it grows.

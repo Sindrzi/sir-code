@@ -1,0 +1,18 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Page</title>
+<script>
+  // A page that an agent made. The frame has no origin of its own, so the page
+  // reaches nothing of the app; the app only hands over its text.
+  addEventListener(
+    'message',
+    function (event) {
+      if (event.source !== parent || typeof event.data.page !== 'string') return
+      document.open()
+      document.write(event.data.page)
+      document.close()
+    },
+    { once: true },
+  )
+  parent.postMessage({ ready: true }, '*')
+</script>

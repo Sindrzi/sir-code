@@ -1,6 +1,6 @@
 # Sir Code on Android
 
-The phone app is the desktop's own screens in a [Capacitor](https://capacitorjs.com) shell. The work still happens on your computer.
+The phone app is the desktop's own screens in a [Capacitor](https://capacitorjs.com) shell. The work happens on your computer, or in the cloud with an account; only Python programs of a chat in the cloud run on the phone.
 
 ## Build
 
@@ -33,6 +33,7 @@ A debug build is signed with a key that exists only on the computer that built i
 | `src/native.ts` | The phone's side of `src/app/lib/platform.ts`, the only thing the screens know about it |
 | `src/scan.ts` | The QR scanner. It runs in the page, so it works offline and without Google Play Services |
 | `vite.config.ts` | The desktop's `index.html` with the phone's entry file and a content policy |
+| `frames/` | Where Python and the pages an agent makes run: frames without an origin, each with its own content policy. `python-packages.json` names the packages beyond Pyodide's own, with their hashes |
 | `android/.../PhonePlugin.java` | Keys in the Android Keystore, the fingerprint or PIN question, shared photos, saving an exported chat, the colour of the system bars |
 
 ## Good to know
@@ -40,6 +41,8 @@ A debug build is signed with a key that exists only on the computer that built i
 - `ws://` is allowed because the connection to the computer is encrypted end to end by the app itself. The page's content policy refuses plain `http://` for everything it loads.
 - Notifications come only while the app is still connected. Android freezes an app soon after you leave it, often within a minute. Reliable ones need push, see below.
 - The app targets Android 16 on purpose. From target 37 on, Android blocks the local network until the person allows it, so moving up needs the `ACCESS_LOCAL_NETWORK` permission and a question before the first connection.
+- Python is [Pyodide](https://pyodide.org) (MPL-2.0), about 13 MB of the APK. Other packages are not in it: the phone loads them from jsDelivr and PyPI when a program first needs them, each under its own licence.
+- To have the phone use a service, build with its address: `SIRCODE_SERVICE=https://… node scripts/build-mobile.mjs`, or put it in `service` in `package.json`. Without one the app only connects to a computer.
 - Capacitor's logging is off, because it writes everything that crosses to the native side, keys included, into the system log.
 
 ## What still needs you

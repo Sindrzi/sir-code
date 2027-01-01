@@ -2,7 +2,9 @@ import { Mail } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 import { cx } from '../lib/cx'
-import { desktop, type SignInOptions, type SyncStatus } from '../lib/desktop'
+import { accountDoor } from '../lib/accountDoor'
+import type { SignInOptions, SyncStatus } from '../lib/desktop'
+import { isPhone } from '../lib/platform'
 import { reason } from '../lib/sync'
 import { Button, Input } from './ui'
 
@@ -34,8 +36,8 @@ export function useSignInOptions(): SignInOptions | undefined {
   useEffect(() => {
     // Without an answer there is still the way without an account.
     const none = { ready: true, open: false, google: false, apple: false, email: false, problem: '' }
-    desktop()
-      ?.sync?.act<SignInOptions>('options')
+    accountDoor()
+      ?.act<SignInOptions>('options')
       .then(setOptions, (error) => setOptions({ ...none, problem: reason(error) }))
   }, [])
   return options
@@ -43,7 +45,7 @@ export function useSignInOptions(): SignInOptions | undefined {
 
 /** Making an account or signing in: it is the same thing. */
 export function SignIn({ options, onDone }: { options: SignInOptions; onDone?: (status: SyncStatus) => void }) {
-  const sync = desktop()?.sync
+  const sync = accountDoor()
   const [email, setEmail] = useState('')
   const [step, setStep] = useState<'ways' | 'email' | 'code'>('ways')
   const [code, setCode] = useState('')
@@ -146,7 +148,7 @@ export function SignIn({ options, onDone }: { options: SignInOptions; onDone?: (
         </p>
       )}
       <p className="mt-4 text-[12px] leading-relaxed text-faint">
-        Chats in the cloud are encrypted, but our service has the key and could read them. API keys, files and secrets stay on this computer.
+        Chats in the cloud are encrypted, but our service has the key and could read them. {isPhone() ? 'The agent works there too, so a chat and the key it uses are open to it while it answers.' : 'API keys, files and secrets stay on this computer.'}
       </p>
     </div>
   )

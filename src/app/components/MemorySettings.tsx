@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react'
 import type { MemoryFact, MemoryNote, MemoryNoteFull } from '../../shared/types'
 import { useDeleteMemoryFact, useDeleteMemoryNote, useMemory, useMemoryNote, useSaveMemoryFact, useSaveMemoryNote } from '../lib/api'
 import { noteChanges } from '../lib/memoryNote'
+import { inCloud } from '../lib/transport'
 import { ProjectMemorySettings } from './ProjectMemory'
 import { SettingsIntro } from './SettingsIntro'
 import { Button, ConfirmDialog, Dialog, Input, Spinner, useToast } from './ui'
@@ -157,7 +158,7 @@ export function MemorySettings() {
         )}
       </div>
 
-      <ProjectMemorySettings />
+      {!inCloud() && <ProjectMemorySettings />}
 
       <Dialog
         open={factOpen}

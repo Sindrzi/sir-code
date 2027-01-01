@@ -23,17 +23,40 @@ export type Saved = {
 
 const COMPUTER = 'computer'
 
-export async function readComputer(): Promise<Saved | null> {
+/** Where Sir Code works for this phone. */
+export type Place = 'cloud' | 'computer'
+export const PLACE = 'sircode.place'
+export const readPlace = (): Place | null => {
+  const kept = localStorage.getItem(PLACE)
+  return kept === 'cloud' || kept === 'computer' ? kept : null
+}
+export const writePlace = (place: Place): void => localStorage.setItem(PLACE, place)
+
+export async function readKey<T>(name: string): Promise<T | null> {
   try {
-    const saved = JSON.parse((await platform().keys.get(COMPUTER)) ?? 'null') as Saved | null
-    return saved?.v === 1 && [saved.relay, saved.id, saved.key, saved.publicKey, saved.secretKey, saved.token].every((part) => typeof part === 'string' && part) ? saved : null
+    return JSON.parse((await platform().keys.get(name)) ?? 'null') as T | null
   } catch {
     return null
   }
 }
 
+export async function readComputer(): Promise<Saved | null> {
+  const saved = await readKey<Saved>(COMPUTER)
+  return saved?.v === 1 && [saved.relay, saved.id, saved.key, saved.publicKey, saved.secretKey, saved.token].every((part) => typeof part === 'string' && part) ? saved : null
+}
+
 export const writeComputer = (saved: Saved): Promise<void> => platform().keys.set(COMPUTER, JSON.stringify(saved))
 export const forgetComputer = (): Promise<void> => platform().keys.remove(COMPUTER)
+
+/** The phone's account with the service. */
+export type CloudSaved = { v: 1; service: string; token: string; account: { id: string; email: string; name: string } }
+const ACCOUNT = 'account'
+export async function readCloud(): Promise<CloudSaved | null> {
+  const saved = await readKey<CloudSaved>(ACCOUNT)
+  return saved?.v === 1 && [saved.service, saved.token].every((part) => typeof part === 'string' && part) ? saved : null
+}
+export const writeCloud = (saved: CloudSaved): Promise<void> => platform().keys.set(ACCOUNT, JSON.stringify(saved))
+export const forgetCloud = (): Promise<void> => platform().keys.remove(ACCOUNT)
 
 export type Copy = { data: unknown; at: number }
 /** A place for the copies: IndexedDB in the app, a Map in tests. */
@@ -106,15 +129,16 @@ export function keepCopies(client: QueryClient, shelf: Shelf, wait = 500): () =>
   }
 }
 
-const DATABASE = 'sircode-phone'
+/** Each place has its own copies: what one may show is not the other's. */
+const DATABASES = { computer: 'sircode-phone', cloud: 'sircode-phone-cloud' }
 const TABLE = 'copies'
 
 /** The browser's own database. Without one there are simply no copies. */
-export function databaseShelf(): Shelf {
+export function databaseShelf(place: Place): Shelf {
   let opening: Promise<IDBDatabase> | null = null
   const open = () =>
     (opening ??= new Promise((resolve, reject) => {
-      const request = indexedDB.open(DATABASE, 1)
+      const request = indexedDB.open(DATABASES[place], 1)
       request.onupgradeneeded = () => request.result.createObjectStore(TABLE)
       request.onsuccess = () => resolve(request.result)
       request.onerror = () => reject(request.error)

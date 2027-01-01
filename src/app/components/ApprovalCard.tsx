@@ -4,7 +4,8 @@ import { mcpNames } from '../../shared/mcp'
 import { isOwnTool, ownNames } from '../../shared/ownTools'
 import { shownLine } from '../../shared/shownText'
 import type { ApprovalRequest } from '../../shared/types'
-import { isPhone, ON_COMPUTER } from '../lib/platform'
+import { byComputer, isPhone, ON_COMPUTER } from '../lib/platform'
+import { inCloud } from '../lib/transport'
 import { AlwaysAllow } from './AlwaysAllow'
 import { CallInput } from './CallInput'
 import { CallText, CallValue, type CallPart } from './CallText'
@@ -163,7 +164,7 @@ export function ApprovalCard({
                 ? 'This sends the text above to an MCP server you connected, which acts on it.'
                 : approval.tool === 'http_request' || approval.tool === 'download_file'
                 ? 'This sends a request to a website.'
-                : 'This changes something on your computer.'}
+                : inCloud() ? 'This changes something.' : 'This changes something on your computer.'}
           </p>
         </div>
       </div>
@@ -178,7 +179,7 @@ export function ApprovalCard({
         >
           Deny
         </button>
-        {approval.always && !isPhone() && (
+        {approval.always && !byComputer() && (
           <button
             type="button"
             disabled={busy}

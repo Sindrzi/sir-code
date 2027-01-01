@@ -17,7 +17,7 @@ import { connectionsFor } from '../src/worker/apiTools'
 import { ensureSchema } from '../src/worker/db'
 import type { Env } from '../src/worker/env'
 import app from '../src/worker/index'
-import { forgetOldKeys, keyStore, moveKeys } from '../src/worker/keyStore'
+import { forgetOldKeys, keyStore, moveKeys, readKey } from '../src/worker/keyStore'
 import { accountAccess } from '../src/worker/opencodeAccount'
 import { replies } from '../src/worker/replyRegistry'
 import { runInScope } from '../src/worker/scope'
@@ -397,13 +397,22 @@ test('only the Worker gets a value from the service', async () => {
   expect(await (await post({ 'x-sircode-key': TEST_KEY })).json()).toEqual({ value: KEY })
 })
 
-test('the cloud keeps its keys its own way', async () => {
-  const asked: string[] = []
-  const cloud = { ...env, SERVICE: async (at: string) => (asked.push(at), Response.json({})) } as Env
+test('the cloud moves its keys into the store of the account, and never to the key manager of a computer', async () => {
+  const kept = new Map<string, string>()
+  const SERVICE = async (at: string, request?: { json?: unknown }) => {
+    const { ref = '', value = '' } = (request?.json ?? {}) as { ref?: string; value?: string }
+    if (at === '/keys/set') kept.set(ref, value)
+    if (at === '/keys/remove') kept.delete(ref)
+    return Response.json(at === '/keys/status' ? { kind: 'cloud' } : at === '/keys/get' ? { value: kept.get(ref) ?? null } : {})
+  }
+  const cloud = { ...env, SERVICE } as Env
   await addOld('one')
   await inApp(() => moveKeys(cloud, db, OWNER, { force: true }))
-  expect(await inApp(async () => (await resolveModel(cloud, OWNER, 'p:one/m'))?.apiKey)).toBe(KEY)
-  expect(asked).toEqual([])
+  restart()
+  const ref = await refOf('one')
+  expect(await inApp(() => readKey(cloud, '', ref))).toBe(KEY)
+  expect([...kept.values()]).toEqual([KEY])
+  expect(await db.prepare(`SELECT api_key FROM ai_connections WHERE owner_sub = ?`).bind(OWNER).first<{ api_key: string }>()).toEqual({ api_key: '' })
 })
 
 // --- What the first review found ---------------------------------------------

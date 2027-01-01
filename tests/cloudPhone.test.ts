@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 
+import { mentionToken } from '../src/shared/mentions'
 import { startCloud, type Cloud } from './cloudFixture'
 
 // @ts-expect-error plain ESM module of the desktop app
@@ -264,3 +265,98 @@ test('a device that was signed out is out at once, and a deleted account leaves 
   expect((await again.json('/conversations')).items.map((entry: any) => entry.title)).not.toContain('From the desk')
   expect((await again.json('/providers')).items).toEqual([])
 }, 60_000)
+
+/** Starts a chat in which the model runs `code` once and then repeats what came back. */
+const program = async (ann: ReturnType<typeof phone>, input: object) => {
+  const id = await modelId(ann)
+  const chat = crypto.randomUUID()
+  const results: string[] = []
+  const pictures: unknown[] = []
+  model = (messages) => {
+    const last = messages.at(-1)!
+    if (last.role === 'user' && String(last.content).includes('Count')) return call('run_python', input)
+    results.push(...messages.filter((message) => message.role === 'tool').map((message) => String(message.content)))
+    pictures.push(...messages.flatMap((message) => (Array.isArray(message.content) ? message.content : [])).filter((part: any) => part.type === 'image_url'))
+    return say('Done.')
+  }
+  const answer = ann.chat({ draftId: chat, content: 'Count', model: id, kind: 'chat' }).then((response) => response.text())
+  const job = () => until(async () => (await ann.json('/chat/running')).jobs?.[0] as string | undefined)
+  return { chat, answer, results, pictures, job }
+}
+
+test('a program goes to one phone, and what it printed and made comes back', async () => {
+  const ann = phone((await enter(ANN)).token)
+  const bob = phone((await enter(BOB)).token)
+  const { chat, answer, results, job } = await program(ann, { code: 'print(open("in.txt").read())' })
+  const id = await job()
+  expect((await bob.json('/chat/running')).jobs).toEqual([])
+  expect((await bob.send(`/api/phone-jobs/${id}/take`, { method: 'POST' })).status).toBe(409)
+  const job1 = await ann.json(`/phone-jobs/${id}/take`, {})
+  expect(job1).toMatchObject({ code: 'print(open("in.txt").read())', seconds: 120, files: [], left: 0 })
+  // Another phone of hers comes too late.
+  expect((await ann.send(`/api/phone-jobs/${id}/take`, { method: 'POST' })).status).toBe(409)
+  expect((await ann.json('/chat/running')).jobs).toEqual([])
+  const save = (path: string, body: string) => ann.send(`/api/phone-jobs/${id}/file?${new URLSearchParams({ path })}`, { method: 'PUT', body, headers: { 'content-type': 'application/octet-stream' } })
+  expect((await save('out/a b.txt', 'made')).status).toBe(200)
+  await save('../../other/x.txt', 'no')
+  expect(await ann.json(`/phone-jobs/${id}/done`, { output: 'zażółć\n' })).toEqual({ ok: true })
+  await answer
+  expect(results[0]).toContain('zażółć\nSaved out/a b.txt (4 B)')
+  expect(results[0]).toContain('../../other/x.txt was not saved')
+  const found = await (await ann.send(`/find?${new URLSearchParams({ chat, path: 'out/a b.txt' })}`)).json() as any
+  expect(await (await ann.send(found.url)).text()).toBe('made')
+  // It is over.
+  expect((await ann.send(`/api/phone-jobs/${id}/done`, { method: 'POST', body: '{}' })).status).toBe(410)
+
+  // The next program finds the file.
+  const next = await program(ann, { code: 'x' })
+  const nextId = await next.job()
+  await ann.json(`/phone-jobs/${nextId}/take`, {})
+  await ann.json(`/phone-jobs/${nextId}/done`, { output: 'half', error: 'ValueError: no' })
+  await next.answer
+  expect(next.results[0]).toContain('ValueError: no\n\nBefore that:\nhalf')
+}, 30_000)
+
+test('a stopped reply takes its program back', async () => {
+  const ann = phone((await enter(ANN)).token)
+  const { chat, answer, job } = await program(ann, { code: 'x' })
+  const id = await job()
+  await ann.json(`/phone-jobs/${id}/take`, {})
+  expect((await ann.send(`/api/phone-jobs/${id}/alive`, { method: 'POST' })).status).toBe(200)
+  await ann.json('/chat/stop', { conversationId: chat })
+  await answer.catch(() => {})
+  await until(async () => (await ann.send(`/api/phone-jobs/${id}/alive`, { method: 'POST' })).status === 410)
+}, 30_000)
+
+test('a file sent with the first message is read, and the @ menu and a click on its name find it', async () => {
+  const ann = phone((await enter(ANN)).token)
+  const id = await modelId(ann)
+  const chat = crypto.randomUUID()
+  const sent = (await (await ann.send(`/api/mentions/upload?${new URLSearchParams({ kind: 'chat', chat, name: 'plan.txt' })}`, { method: 'POST', body: 'the sea is green', headers: { 'content-type': 'application/octet-stream' } })).json()) as any
+  let heard = ''
+  model = (messages) => {
+    heard += JSON.stringify(messages.at(-1))
+    return say('Read.')
+  }
+  await (await ann.chat({ draftId: chat, content: `What is in ${mentionToken({ kind: 'attachment', ref: sent.path, label: 'plan.txt' })}?`, model: id })).text()
+  expect(heard).toContain('the sea is green')
+
+  // Said nowhere what kind of chat it is: here every chat is one without commands.
+  expect((await ann.json(`/conversations/${chat}`)).conversation.kind).toBe('chat')
+  const place = { conversationId: chat }
+  expect((await ann.json(`/mentions?${new URLSearchParams({ ...place, q: 'plan' })}`)).files.map((file: any) => file.ref)).toEqual(['attachments/plan.txt'])
+  const open = (of: object) => ann.json(`/mentions/open?${new URLSearchParams({ ...place, ...of })}`)
+  expect(await open({ kind: 'file', ref: 'attachments/plan.txt' })).toMatchObject({ type: 'text', content: 'the sea is green' })
+  // From a chat of his there is no way to hers.
+  const bob = phone((await enter(BOB)).token)
+  expect((await bob.json(`/mentions/open?${new URLSearchParams({ kind: 'attachment', ref: sent.path, conversationId: crypto.randomUUID() })}`)).error).toBe('not_found')
+}, 30_000)
+
+test('an account starts empty and shows only what it has', async () => {
+  const dan = phone((await enter('d'.repeat(32))).token)
+  await dan.json('/me')
+  expect((await dan.json('/conversations')).items).toEqual([])
+  const groups = (await dan.json('/tool-catalog')).items.map((group: any) => group.name)
+  expect(groups).toContain('More file tools')
+  expect(groups).not.toContain('Computer use')
+}, 30_000)

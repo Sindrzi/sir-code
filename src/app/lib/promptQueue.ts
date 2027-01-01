@@ -5,6 +5,7 @@ import { api } from './api'
 import { underOneId, untilAnswered } from './clientIds'
 import { isPhone } from './platform'
 import type { QueuedMessage } from './queuedMessages'
+import { between } from './transport'
 
 /** `paused`: a reply was stopped, on any device, and the queue waits until somebody goes on. */
 export type PromptQueuePage = { items: QueuedMessage[]; paused: boolean }
@@ -21,7 +22,7 @@ export const usePromptQueue = (conversationId: string | undefined, live: boolean
     queryFn: () => api<PromptQueuePage>(`/queue?conversationId=${encodeURIComponent(conversationId!)}`),
     enabled: Boolean(conversationId),
     staleTime: 1_000,
-    refetchInterval: () => (!live ? false : document.hidden && isPhone() ? 15_000 : 1_500),
+    refetchInterval: () => (!live ? false : document.hidden && isPhone() ? 15_000 : between(1_500)),
     // The agent may queue work while the window is in the background; keep the
     // shared list current so it sends as soon as the reply ends.
     refetchIntervalInBackground: true,

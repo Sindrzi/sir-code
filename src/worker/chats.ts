@@ -142,7 +142,7 @@ async function createChats(ctx: ChatToolContext, input: unknown): Promise<ToolOu
         .prepare(
           `INSERT INTO conversations (id, owner_sub, title, model, project_id, created_at, updated_at, titled, workdir, approvals, schedule_id, effort, kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
-        .bind(chat.id, ctx.owner, chat.title, chat.model, ctx.projectId, t, t, chat.titled, ctx.workdir, ctx.approvals, ctx.scheduleId, chat.effort ?? '', ctx.kind === 'chat' ? 'chat' : ''),
+        .bind(chat.id, ctx.owner, chat.title, chat.model, ctx.projectId, t, t, chat.titled, ctx.workdir, ctx.approvals, ctx.scheduleId, chat.effort ?? '', ctx.kind === 'chat' || ctx.env.CLOUD ? 'chat' : ''),
     ),
   )
   const started: ChatLaunch[] = launches.map((chat) => ({

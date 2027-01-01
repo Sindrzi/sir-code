@@ -11,7 +11,7 @@ import { adviceHere, availableTools } from '../src/worker/available'
 import { catalogPrompt, openToolsResult, searchToolsResult } from '../src/worker/catalogPrompt'
 import { cloudService, type Search } from '../src/worker/cloud/tools'
 import { FileLimit, type FileEntry, type Files } from '../src/worker/cloud/files'
-import { ANYWHERE as CLOUD_TOOLS } from '../src/worker/chatTools'
+import { CLOUD_TOOLS } from '../src/worker/chatTools'
 import type { Env } from '../src/worker/env'
 import { buildChatPrompt, buildSubagentPrompt } from '../src/worker/prompt'
 import { callService } from '../src/worker/service'
@@ -117,8 +117,8 @@ const inCloud = (name: string, input: unknown, chat = CHAT) => runTool(cloud, na
 test('the tools of the cloud are these', () => {
   expect([...CLOUD_TOOLS].sort()).toEqual([
     'add_prompt_to_queue', 'append_note', 'artifact_create', 'artifact_delete', 'artifact_list', 'artifact_read', 'artifact_update', 'ask_questions', 'chat_usage', 'code_outline', 'create_chats', 'create_dir', 'decide', 'delete_chat', 'delete_fact', 'delete_file', 'delete_note', 'delete_subagent', 'diff_files', 'download_file',
-    'duplicate_chat', 'edit_file', 'edit_lines', 'edit_many', 'fetch_url', 'file_info', 'find_files', 'generate_image', 'grep', 'http_request', 'json_query', 'list_agents', 'list_chats', 'list_files', 'list_models', 'list_notes', 'list_projects',
-    'list_prompt_queue', 'list_skills', 'list_subagents', 'list_tasks', 'move_file', 'open_chat', 'present_plan', 'read_chat', 'read_file', 'read_history', 'read_many', 'read_note', 'read_skill', 'remove_queued_prompt', 'resume_subagent',
+    'duplicate_chat', 'edit_file', 'edit_lines', 'edit_many', 'fetch_url', 'file_info', 'find_files', 'generate_image', 'grep', 'http_request', 'image_ocr', 'json_query', 'list_agents', 'list_chats', 'list_files', 'list_models', 'list_notes', 'list_projects',
+    'list_prompt_queue', 'list_skills', 'list_subagents', 'list_tasks', 'move_file', 'open_chat', 'present_plan', 'read_chat', 'read_file', 'read_history', 'read_many', 'read_note', 'read_skill', 'remove_queued_prompt', 'resume_subagent', 'run_python',
     'save_fact', 'save_note', 'search_chats', 'send_message', 'send_subagent_message', 'spawn_history_researcher', 'spawn_subagent', 'speak', 'start_chat', 'stop_subagent', 'task_output', 'task_stop', 'todo_write', 'transcribe_audio',
     'update_chat', 'update_queued_prompt', 'wait_subagent', 'web_search', 'write_file',
   ])
@@ -297,6 +297,9 @@ test('no tool that is not there is ever named to the model', async () => {
   const everything = { open: order, tools: [...missing], order, skills: [] }
   const sent = activeTools(everything, order, availableTools(cloud), [])
   expect(sent.map((tool) => tool.function.name).filter((name) => !CLOUD_TOOLS.has(name))).toEqual([])
+  // The one way to run anything is offered from the start, and only here.
+  expect(activeTools({ open: [], tools: [], order, skills: [] }, order, availableTools(cloud), []).map((tool) => tool.function.name)).toContain('run_python')
+  expect(ALL_TOOLS.map((tool) => tool.function.name)).not.toContain('run_python')
   expect(sent.map((tool) => [tool.function.name, named(tool.function.description)]).filter(([, found]) => found!.length)).toEqual([])
   for (const query of ['run a command in the terminal', 'take a screenshot', 'click in the browser', 'schedule a task', 'secret key']) {
     const found = searchToolsResult({ query, limit: 20, for: 'tools' }, order, { env: cloud })

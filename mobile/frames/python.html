@@ -1,0 +1,19 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Python</title>
+<script>
+  // The page sends the program with the port it listens on; both go on to the worker.
+  addEventListener(
+    'message',
+    function (event) {
+      if (event.source !== parent) return
+      var worker = new Worker(URL.createObjectURL(new Blob([event.data.worker], { type: 'text/javascript' })))
+      worker.onerror = function (problem) {
+        parent.postMessage({ failed: String(problem.message || 'Python could not start.') }, '*')
+      }
+      worker.postMessage(event.data.job, [event.ports[0]])
+    },
+    { once: true },
+  )
+  parent.postMessage({ ready: true }, '*')
+</script>

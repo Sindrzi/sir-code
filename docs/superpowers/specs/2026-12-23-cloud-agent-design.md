@@ -169,6 +169,17 @@ Propozycja wykonania (nie jest decyzją właściciela):
 - Python działa w telefonie (Pyodide, w odizolowanym wątku), nie na serwerze. Usługa wysyła zadanie do połączonego telefonu i dostaje wynik z plikami. Gdy telefonu nie ma, zadanie czeka tak jak pytanie o zgodę.
 - Obróbka wideo wymaga sprawdzenia pamięci telefonu, zanim zostanie obiecana.
 
+Jak zbudowane (1 stycznia 2027), razem z moimi rozstrzygnięciami:
+
+- Python: tylko w telefonie. Czat w trybie Chat na komputerze go nie ma, bo okno komputera nie ma jeszcze ramki bez sieci i plików. Koszt pomyłki: na komputerze model liczy bez programu albo prosi o tryb Code.
+- Program dostaje kopie plików czatu (do 30 MB) i nic więcej: żadnej sieci, kluczy ani innych czatów. Pakiety pobiera aplikacja i sprawdza ich skrót. Koszt pomyłki: pakietu spoza listy nie da się użyć.
+- OCR: przez OCR.space, Cloudflare albo Mistral z kluczem użytkownika, bo Tesseract wymaga komputera.
+- Wideo: bez ffmpeg. Pewne są animacje GIF i WebP.
+- PDF: telefon zapisuje go i otwiera w innej aplikacji, bo WebView nie ma podglądu PDF.
+- Strona od agenta działa w ramce bez dostępu do aplikacji. Pliki, które leżą obok niej, są wklejane do środka, najwyżej 40 plików i 15 MB.
+- Klucze dostawców i ustawienia są osobne w chmurze i na każdym komputerze. Koszt pomyłki: klucz trzeba dodać dwa razy.
+- Nie ma jeszcze w chmurze: strony Artifacts (artefakty są w swoich czatach), własnych umiejętności i komend z plików, SIR.md, konektorów, zadań zaplanowanych.
+
 ## Tryb Chat na komputerze i synchronizacja czatów (1 stycznia 2027)
 
 Decyzja właściciela:

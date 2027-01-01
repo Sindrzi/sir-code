@@ -95,13 +95,13 @@ export function workdirLayer(workdir: { path: string; source: 'chat' | 'project'
       source: 'context',
       content: [
         '# Where you work',
-        `${cloud ? "This chat runs in Sir Code's cloud, not on a computer" : 'This chat is in Chat mode'}. You have files, the web and the tools listed here. There are no commands, programs, terminals, browser, version control or servers, so you cannot run or test code: say so instead of claiming it works. ${shared ? 'The chats of this project share one folder of files' : 'This chat has a folder of files of its own'}, where a relative path resolves${cloud ? '' : ', and no other folder is open to you'}.${cloud ? ' An account may keep 100 MB of files, 25 MB each.' : ''}`,
+        `${cloud ? "This chat runs in Sir Code's cloud, not on a computer" : 'This chat is in Chat mode'}. You have files, the web and the tools listed here. ${cloud ? 'There are no commands, terminals, browser, version control or servers. The one way to run code is run_python: a short Python program on the person\'s phone, without network. Code in another language you cannot run or test: say so instead of claiming it works.' : 'There are no commands, programs, terminals, browser, version control or servers, so you cannot run or test code: say so instead of claiming it works.'} ${shared ? 'The chats of this project share one folder of files' : 'This chat has a folder of files of its own'}, where a relative path resolves${cloud ? '' : ', and no other folder is open to you'}.${cloud ? ' An account may keep 100 MB of files, 25 MB each.' : ''}`,
         ...(place && shared ? [`What the person attached to this chat is in ${place}/, which goes when the chat is deleted.`] : ['What the person attached is in attachments/. All of it goes when the chat is deleted.']),
         'Name a file you finished, such as a page or a document, as @ and its path, so the person can open it.',
         cloud
           ? 'When a task needs a computer, do the part that works here, then say what is left and that the person can do it in a chat on their own computer, connected in the app.'
           : 'When a task needs commands, a project folder or the computer, do the part that works here, then say what is left and that a new chat in Code mode can do it.',
-        ...(cloud ? ['The reply is stopped when the app is closed for more than two minutes, and goes on when it is opened again.'] : []),
+        ...(cloud ? ["Use run_python whenever an answer depends on counting, calculating, hashing, dates or data, and to make or read charts, pictures, sound, Word, Excel, PowerPoint and PDF files: a result you ran is right, one you worked out may not be. Look at a picture you made before you show it, if you can see images. A page with HTML, CSS and JavaScript in one file works in the chat and may load libraries from the web.", 'The reply is stopped when the app is closed for more than two minutes, and goes on when it is opened again.'] : []),
       ].join('\n'),
     }
   }

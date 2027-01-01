@@ -124,7 +124,7 @@ export async function openMention(
   mention: Pick<Mention, 'kind' | 'ref' | 'label'>,
   want: { content?: boolean; image?: boolean } = {},
 ): Promise<ServiceFile> {
-  const read = (body: Record<string, unknown>) => askService<ServiceFile>(env, { action: 'read', ...want, ...body })
+  const read = (body: Record<string, unknown>) => askService<ServiceFile>(env, { action: 'read', ...want, chat: context.conversationId, ...body })
   if (mention.kind === 'artifact') return read({ kind: 'artifact', path: mention.ref, root: context.folder })
   if (mention.kind !== 'attachment') return read({ kind: 'file', path: mention.ref, root: context.folder, everywhere: true })
   if (/[\\/]/.test(mention.ref)) return read({ kind: 'attachment', path: mention.ref })
@@ -148,8 +148,9 @@ export async function openMention(
   // The person's own files were copied to the workspace; the agent's live in
   // the folder its chat worked in.
   const folder = row.role === 'user' ? null : await chatFolderOf(db, owner, row.conversation_id)
-  const found = await read({ kind: 'file', path: item.path, root: folder })
-  return found.error && folder ? { ...(await read({ kind: 'file', path: item.path })) } : found
+  const from = { kind: 'file', path: item.path, chat: row.conversation_id }
+  const found = await read({ ...from, root: folder })
+  return found.error && folder ? { ...(await read(from)) } : found
 }
 
 /**

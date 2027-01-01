@@ -10,7 +10,7 @@ import type { ChatState } from '../lib/chatState'
 import { useUnseen } from '../lib/chatTabs'
 import { cx } from '../lib/cx'
 import { placeOf, useDraftAt, type WaitingChat } from '../lib/newChats'
-import { isPhone } from '../lib/platform'
+import { byComputer, isPhone } from '../lib/platform'
 import { useProjectDialogs } from './ProjectDialogs'
 import { Button, ConfirmDialog, Dialog, Input, Menu, useToast } from './ui'
 
@@ -156,7 +156,7 @@ function SavedRow({ conversation, state, archived = false, note }: { conversatio
                 ),
             },
             // Moving changes the folder and the rules of a chat, which a phone may not.
-            ...(isPhone() ? [] : [{ label: 'Project…', icon: <Folder />, onSelect: () => setProjectOpen(true) }]),
+            ...(byComputer() ? [] : [{ label: 'Project…', icon: <Folder />, onSelect: () => setProjectOpen(true) }]),
             {
               label: 'Copy link',
               icon: <Copy />,

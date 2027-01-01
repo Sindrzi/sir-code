@@ -32,6 +32,14 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="image/*" />
             </intent-filter>
+
+            <!-- The browser comes back from Google or Apple. Any app may send this: it counts only with the secret of a sign-in that this app began. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="sircode" android:host="signed-in" />
+            </intent-filter>
         </activity>
 
         <provider

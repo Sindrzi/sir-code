@@ -1,0 +1,153 @@
+{
+  "python-docx": {
+    "version": "1.2.0",
+    "url": "https://files.pythonhosted.org/packages/d0/00/1e03a4989fa5795da308cd774f05b704ace555a70f9bf9d3be057b680bcf/python_docx-1.2.0-py3-none-any.whl",
+    "sha256": "3fd478f3250fbbbfd3b94fe1e985955737c145627498896a8a6bf81f4baf66c7",
+    "imports": [
+      "docx"
+    ],
+    "depends": [
+      "lxml",
+      "typing-extensions"
+    ]
+  },
+  "openpyxl": {
+    "version": "3.1.5",
+    "url": "https://files.pythonhosted.org/packages/c0/da/977ded879c29cbd04de313843e76868e6e13408a94ed6b987245dc7c8506/openpyxl-3.1.5-py2.py3-none-any.whl",
+    "sha256": "5282c12b107bffeef825f4617dc029afaf41d0ea60823bbb665ef3079dc79de2",
+    "imports": [
+      "openpyxl"
+    ],
+    "depends": [
+      "et-xmlfile"
+    ]
+  },
+  "et-xmlfile": {
+    "version": "2.0.0",
+    "url": "https://files.pythonhosted.org/packages/c1/8b/5fe2cc11fee489817272089c4203e679c63b570a5aaeb18d852ae3cbba6a/et_xmlfile-2.0.0-py3-none-any.whl",
+    "sha256": "7a91720bc756843502c3b7504c77b8fe44217c85c537d85037f0f536151b2caa",
+    "imports": [
+      "et_xmlfile"
+    ],
+    "depends": []
+  },
+  "pypdf": {
+    "version": "7.4.2",
+    "url": "https://files.pythonhosted.org/packages/22/9e/d1dfa9f3fe72390050fff365c34137aab93f9d46771046fdd33ba0281ada/pypdf-7.4.2-py3-none-any.whl",
+    "sha256": "50c057d2928b337757944aff50d9da4f72666381f9f94f3684f490f1380bd3f7",
+    "imports": [
+      "pypdf"
+    ],
+    "depends": []
+  },
+  "reportlab": {
+    "version": "4.5.1",
+    "url": "https://files.pythonhosted.org/packages/a7/45/ea7fad10122440de6e845568d106bffdc456ca0e8a1d8ae10b46016087e4/reportlab-4.5.1-py3-none-any.whl",
+    "sha256": "06fce8cb56c83307cfa4909cdf4e6a2ddbb44e5d6ef4d2edca896d7e9769f091",
+    "imports": [
+      "reportlab"
+    ],
+    "depends": [
+      "pillow",
+      "charset-normalizer"
+    ]
+  },
+  "python-pptx": {
+    "version": "1.0.2",
+    "url": "https://files.pythonhosted.org/packages/d9/4f/00be2196329ebbff56ce564aa94efb0fbc828d00de250b1980de1a34ab49/python_pptx-1.0.2-py3-none-any.whl",
+    "sha256": "160838e0b8565a8b1f67947675886e9fea18aa5e795db7ae531606d68e785cba",
+    "imports": [
+      "pptx"
+    ],
+    "depends": [
+      "lxml",
+      "pillow",
+      "typing-extensions",
+      "xlsxwriter"
+    ]
+  },
+  "xlsxwriter": {
+    "version": "3.3.8",
+    "url": "https://files.pythonhosted.org/packages/d9/b8/7ae87685d9c3844617878747bff363874b2ab695baebd4ec3cc8c89c8e74/xlsxwriter-3.3.8-py3-none-any.whl",
+    "sha256": "a7c8cf88c9037346e01d669fafed2af75b9def42d562b51cefa58eff39921475",
+    "imports": [
+      "xlsxwriter"
+    ],
+    "depends": []
+  },
+  "fpdf2": {
+    "version": "2.9.1",
+    "url": "https://files.pythonhosted.org/packages/28/69/7bc8915106db553448df1b4c699c97ea9b7e590648c658d69e7a661a414c/fpdf2-2.9.1-py3-none-any.whl",
+    "sha256": "439b5b4cdf6db032832dfb052a3ffaf9de26ea4aaffb920a5a56cafad9ccde57",
+    "imports": [
+      "fpdf"
+    ],
+    "depends": [
+      "defusedxml",
+      "pillow",
+      "fonttools"
+    ]
+  },
+  "defusedxml": {
+    "version": "0.7.1",
+    "url": "https://files.pythonhosted.org/packages/07/6c/aa3f2f849e01cb6a001cd8554a88d4c77c5c1a31c95bdf1cf9301e6d9ef4/defusedxml-0.7.1-py2.py3-none-any.whl",
+    "sha256": "a352e7e428770286cc899e2542b6cdaedb2b4953ff269a210103ec58f6198a61",
+    "imports": [
+      "defusedxml"
+    ],
+    "depends": []
+  },
+  "qrcode": {
+    "version": "8.3.1",
+    "url": "https://files.pythonhosted.org/packages/cb/3b/1d8a6af6db744ba52478a23957c081691a16276bd81543abf99635b64ad1/qrcode-8.3.1-py3-none-any.whl",
+    "sha256": "2676ce398e63997f1b56398940dd7371188de4953c6443f42f4d039f17a0f905",
+    "imports": [
+      "qrcode"
+    ],
+    "depends": [
+      "pillow"
+    ]
+  },
+  "markdown": {
+    "version": "3.11.5",
+    "url": "https://files.pythonhosted.org/packages/90/c6/a60b9c563fac91489ec9c90b325ae2c375716dc84b84702bfad71c35d85a/markdown-3.11.5-py3-none-any.whl",
+    "sha256": "4bf779938bcae68e41a4dafe94d1162e15ceb29ef2812d2507642c82bc608151",
+    "imports": [
+      "markdown"
+    ],
+    "depends": []
+  },
+  "tabulate": {
+    "version": "0.10.0",
+    "url": "https://files.pythonhosted.org/packages/99/55/db07de81b5c630da5cbf5c7df646580ca26dfaefa593667fc6f2fe016d2e/tabulate-0.10.0-py3-none-any.whl",
+    "sha256": "f0b0622e567335c8fabaaa659f1b33bcb6ddfe2e496071b743aa113f8774f2d3",
+    "imports": [
+      "tabulate"
+    ],
+    "depends": []
+  },
+  "seaborn": {
+    "version": "0.13.2",
+    "url": "https://files.pythonhosted.org/packages/83/11/00d3c3dfc25ad54e731d91449895a79e4bf2384dc3ac01809010ba88f6d5/seaborn-0.13.2-py3-none-any.whl",
+    "sha256": "636f8336facf092165e27924f223d3c62ca560b1f2bb5dff7ab7fad265361987",
+    "imports": [
+      "seaborn"
+    ],
+    "depends": [
+      "matplotlib",
+      "numpy",
+      "pandas"
+    ]
+  },
+  "mido": {
+    "version": "1.3.3",
+    "url": "https://files.pythonhosted.org/packages/fd/28/45deb15c11859d2f10702b32e71de9328a9fa494f989626916db39a9617f/mido-1.3.3-py3-none-any.whl",
+    "sha256": "01033c9b10b049e4436fca2762194ca839b09a4334091dd3c34e7f4ae674fd8a",
+    "imports": [
+      "mido"
+    ],
+    "depends": [
+      "packaging"
+    ]
+  }
+}

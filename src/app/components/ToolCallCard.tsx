@@ -166,6 +166,7 @@ const TOOL_META: Record<string, ToolMeta> = {
   move_file: { label: 'Move file', icon: ArrowRightLeft, tone: 'accent' },
   delete_file: { label: 'Delete file', icon: Trash2, tone: 'danger' },
   run_command: { label: 'Run command', icon: Terminal },
+  run_python: { label: 'Run Python', icon: Code2, tone: 'accent' },
   web_search: { label: 'Web search', icon: Search, tone: 'info' },
   fetch_url: { label: 'Read page', icon: Globe, tone: 'info' },
   http_request: { label: 'Fetch', icon: Globe, tone: 'info' },
@@ -517,6 +518,10 @@ export function summarize(tool: ToolCall): string {
     if ('error' in read) return Object.keys(input).length ? JSON.stringify(input) : ''
     const [first, ...more] = read.commands
     return `${tidy(first)}${more.length ? ` +${more.length}` : ''}`
+  }
+  if (tool.name === 'run_python') {
+    const lines = value('code').split('\n').map((line) => line.trim()).filter(Boolean)
+    return tidy(lines.find((line) => !/^(?:#|import |from |"""|''')/.test(line)) ?? lines[0] ?? '')
   }
   if (tool.name === 'json_query') return [value('path'), value('query')].filter(Boolean).join('  ·  ')
   if (tool.name === 'generate_image') return value('prompt')
@@ -1010,11 +1015,11 @@ export function ToolCallCard({
       )
     }
 
-    if (tool.name === 'run_command') {
+    if (tool.name === 'run_command' || tool.name === 'run_python') {
       return (
         <>
-          <div className="mb-1.5 px-0.5 text-[11.5px] text-faint">command</div>
-          <RunCommand tool={tool} />
+          <div className="mb-1.5 px-0.5 text-[11.5px] text-faint">{tool.name === 'run_python' ? 'program' : 'command'}</div>
+          {tool.name === 'run_python' ? <CodeLines lines={linesOf(shownText(text(input.code)))} language="python" /> : <RunCommand tool={tool} />}
           {output && (
             <>
               <div className="mb-1 mt-2 px-0.5 text-[11.5px] text-faint">output</div>

@@ -12,6 +12,7 @@ const YES = [
   'GET /providers', 'POST /providers', 'POST /providers/catalog', 'POST /providers/:id/test', 'DELETE /providers/:id',
   'POST /providers/opencode/start', 'POST /providers/opencode/poll', 'DELETE /providers/opencode',
   'GET /providers/keys', 'DELETE /providers/keys',
+  'POST /phone-jobs/:id/take', 'POST /phone-jobs/:id/alive', 'PUT /phone-jobs/:id/file', 'POST /phone-jobs/:id/done',
 ]
 /** Programs, folders and waits of a computer. */
 const NO = /^\w+ \/(?:shell|schedules|secrets|commands\/|own-tools|voice\/download|checkpoints\/:conversationId\/restore)/

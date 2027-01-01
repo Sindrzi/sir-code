@@ -9,7 +9,8 @@ import { OwnToolsView } from '../components/OwnToolsView'
 import { SkillInstall } from '../components/SkillInstall'
 import { SkillsView } from '../components/SkillsView'
 import { Button, Dialog, Input } from '../components/ui'
-import { isPhone } from '../lib/platform'
+import { byComputer, isPhone } from '../lib/platform'
+import { inCloud } from '../lib/transport'
 import { cx } from '../lib/cx'
 import { desktop } from '../lib/desktop'
 import { CONNECTORS, ITEMS, type Plugin } from '../lib/pluginCatalog'
@@ -22,8 +23,8 @@ const ALL_TABS = [
   { id: 'mcp', label: 'MCP servers' },
   { id: 'own', label: 'Own tools' },
 ] as const
-/** The computer alone decides which programs it starts. */
-const tabs = () => ALL_TABS.filter(({ id }) => id !== 'mcp' || !isPhone())
+/** The computer alone decides which programs it starts; in the cloud there are none. */
+const tabs = () => ALL_TABS.filter(({ id }) => (inCloud() ? id === 'skills' : id !== 'mcp' || !isPhone()))
 
 function PluginMark({ item, large }: { item: Plugin; large?: boolean }) {
   return (
@@ -50,7 +51,7 @@ const showTab = (tab: HTMLElement | null) => tab?.scrollIntoView({ block: 'neare
 
 export function Plugins() {
   const [params] = useSearchParams()
-  const [tab, setTab] = useState<(typeof ALL_TABS)[number]['id']>(() => tabs().find((entry) => entry.id === params.get('tab'))?.id ?? 'all')
+  const [tab, setTab] = useState<(typeof ALL_TABS)[number]['id']>(() => tabs().find((entry) => entry.id === params.get('tab'))?.id ?? tabs()[0]!.id)
   const [installing, setInstalling] = useState<string | null>(null)
   const [searchText, setSearchText] = useState(() => params.get('q') ?? '')
   // The search palette opens this page with ?q=, also while it is already open.
@@ -191,7 +192,7 @@ export function Plugins() {
         footer={
           <>
             <Button onClick={() => setSelected(null)}>Close</Button>
-            {selected?.kind === 'skill' && selected.source && !isPhone() && (
+            {selected?.kind === 'skill' && selected.source && !byComputer() && (
               <Button
                 variant="primary"
                 onClick={() => {

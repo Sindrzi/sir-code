@@ -265,9 +265,29 @@ Plugins → Skills hides it from the agent. The files are read by
 
 ## Your phone
 
-The phone app shows the same Sir Code that runs on your computer: the same
-chats, tools and most settings. Nothing runs on the phone, and it is off until you
-turn it on.
+The phone app works in two ways, and Settings → Cloud or computer changes between
+them.
+
+### Without a computer
+
+With an account, the agent works in the cloud: chats, web search, pictures,
+documents, charts and web pages, but no commands and no folders of code. You add
+the keys of your AI providers on the phone; the service keeps them encrypted, uses
+them, and can read the chats it answers. Replies go on for two minutes after the
+app is closed, and then when it is open again.
+
+Short Python programs run on the phone (`src/app/remote/python.ts`), in a frame
+without an origin and without network that gets only copies of the chat's files.
+Python comes with the app; a package such as pandas or python-docx is downloaded
+once, and used only when its hash is the one the app knows. There are no other
+programs there, so no ffmpeg.
+
+The service is `src/worker/cloud/`, and `cloud/README.md` says how to run it.
+
+### With your computer
+
+The phone shows the same Sir Code that runs on your computer: the same
+chats, tools and most settings. It is off until you turn it on.
 
 1. In the desktop app open Settings → Phone and turn it on.
 2. Choose Connect a phone and scan the code with the phone app. The code works

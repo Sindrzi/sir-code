@@ -20,6 +20,7 @@ import { mcp } from './routes/mcp'
 import { ownTools } from './routes/ownTools'
 import { memory } from './routes/memory'
 import { projectMemory } from './routes/projectMemory'
+import { phoneJobs } from './routes/phoneJobs'
 import { plans } from './routes/plans'
 import { mentions } from './routes/mentions'
 import { projects } from './routes/projects'
@@ -102,6 +103,7 @@ api.route('/tasks', tasks)
 api.route('/shell', shell)
 api.route('/mentions', mentions)
 api.route('/sync', sync)
+api.route('/phone-jobs', phoneJobs)
 app.route('/api', api)
 
 app.onError((error, c) => {

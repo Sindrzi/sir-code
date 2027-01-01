@@ -4,10 +4,13 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 
 import { shortFacts } from '../../shared/fileFacts'
+import { fileKind } from '../../shared/fileKinds'
 import type { MentionPreview } from '../../shared/mentions'
 import { PREVIEW_EVENT, readMention, type PreviewItem, type PreviewRequest } from '../lib/attachmentPreview'
+import { isCloudFile } from '../lib/cloudFiles'
 import { cx } from '../lib/cx'
 import { formatSize } from '../lib/desktop'
+import { PageFrame, SaveLink, ShownAudio, ShownImage, ShownVideo } from './Shown'
 import { Spinner } from './ui'
 
 /**
@@ -121,9 +124,9 @@ function Viewer({ request, onClose }: { request: PreviewRequest; onClose: () => 
           </span>
         )}
         {file?.downloadUrl && (
-          <a href={file.downloadUrl} download={file.name} aria-label={`Download ${item.label}`} title="Download" className={barButton}>
+          <SaveLink href={file.downloadUrl} name={file.name} label={`Download ${item.label}`} className={barButton}>
             <Download />
-          </a>
+          </SaveLink>
         )}
         <button type="button" data-close onClick={onClose} aria-label="Close" title="Close (Esc)" className={barButton}>
           <X />
@@ -158,12 +161,14 @@ const panel = 'h-full w-full max-w-[1100px] overflow-hidden rounded-card shadow-
 
 function Content({ file, label }: { file: MentionPreview; label: string }) {
   const media = file.mediaType ?? ''
-  if (media.startsWith('image/') && file.url) return <img src={file.url} alt={label} className="max-h-full max-w-full rounded-[10px] object-contain shadow-dialog" />
+  if (media.startsWith('image/') && file.url) return <ShownImage src={file.url} alt={label} className="max-h-full max-w-full rounded-[10px] object-contain shadow-dialog" />
   if (media.startsWith('video/') && file.url) {
-    return <video src={file.url} controls autoPlay playsInline className="max-h-full max-w-full rounded-[10px] bg-black shadow-dialog" />
+    return <ShownVideo src={file.url} controls autoPlay playsInline className="max-h-full max-w-full rounded-[10px] bg-black shadow-dialog" />
   }
-  if (media.startsWith('audio/') && file.url) return <audio src={file.url} controls autoPlay className="w-full max-w-[560px]" />
-  if (media === 'application/pdf' && file.url) return <iframe src={file.url} title={label} className={cx(panel, 'border-0 bg-white')} />
+  if (media.startsWith('audio/') && file.url) return <ShownAudio src={file.url} controls autoPlay className="w-full max-w-[560px]" />
+  // A phone's web view has no viewer for it; the file can be saved and opened.
+  if (media === 'application/pdf' && file.url && !isCloudFile(file.url)) return <iframe src={file.url} title={label} className={cx(panel, 'border-0 bg-white')} />
+  if (isCloudFile(file.url) && fileKind(file.name ?? label) === 'page') return <PageFrame src={file.url} title={label} className={cx(panel, 'border-0 bg-white')} />
   if (file.type === 'text' && file.content !== undefined) {
     return (
       <div className={cx(panel, 'bg-code-bg')}>
@@ -180,9 +185,9 @@ function Content({ file, label }: { file: MentionPreview; label: string }) {
   return (
     <Card icon={<FileText />} title={label} text={[file.mediaType, file.bytes === undefined ? '' : formatSize(file.bytes)].filter(Boolean).join(' · ')}>
       {file.downloadUrl && (
-        <a href={file.downloadUrl} download={file.name} className="mt-4 inline-flex h-9 items-center gap-2 rounded-control bg-fg px-4 text-[13px] font-medium text-bg">
+        <SaveLink href={file.downloadUrl} name={file.name} className="mt-4 inline-flex h-9 items-center gap-2 rounded-control bg-fg px-4 text-[13px] font-medium text-bg">
           <Download className="size-4" /> Download
-        </a>
+        </SaveLink>
       )}
     </Card>
   )

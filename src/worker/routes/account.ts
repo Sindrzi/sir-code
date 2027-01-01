@@ -45,8 +45,8 @@ account.get('/me', async (c) => {
     const statements = [
       // Two windows opened at once both get here, so nothing may be written twice.
       db.prepare(`INSERT OR IGNORE INTO users (owner_sub, created_at) VALUES (?, ?)`).bind(user.sub, now()),
-      // The local single-user profile starts with a sample conversation.
-      ...seedStatements(db, user.sub),
+      // The local single-user profile starts with a sample conversation; an account only with its own.
+      ...(c.env.CLOUD ? [] : seedStatements(db, user.sub)),
     ]
     await db.batch(statements)
   }
@@ -230,9 +230,9 @@ account.get('/tool-catalog', (c) =>
       id: category.id,
       name: category.name,
       description: category.description,
-      count: toolsIn(category.id).length,
+      count: toolsIn(category.id).filter((tool) => !c.env.TOOLS || c.env.TOOLS.has(tool)).length,
       parent: category.parent ?? null,
-    })),
+    })).filter((category) => category.count > 0),
   }),
 )
 

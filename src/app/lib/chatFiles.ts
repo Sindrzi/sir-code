@@ -65,7 +65,7 @@ export type Place = (name: string, content: Blob) => Promise<boolean>
 
 const saveOne: Place = (name, content) => {
   // On a phone it goes to the file picker in one piece.
-  if (platform().saveText && content.size > MAX_UPLOAD) throw new Error('This chat is over 25 MB, too large to save on a phone. Export it on your computer.')
+  if (platform().saveFile && content.size > MAX_UPLOAD) throw new Error('This chat is over 25 MB, too large to save on a phone. Export it on your computer.')
   return saveFile(name, content)
 }
 
@@ -74,7 +74,7 @@ type Folder = { getFileHandle(name: string, options: { create: true }): Promise<
 /** Where several files go: one folder asked for once, where the browser can, instead of a question for each. Null when the person gave up. */
 export async function placeFor(count: number): Promise<Place | null> {
   const pick = (window as { showDirectoryPicker?: (options: object) => Promise<Folder> }).showDirectoryPicker
-  if (count < 2 || !pick || platform().saveText) return saveOne
+  if (count < 2 || !pick || platform().saveFile) return saveOne
   try {
     const folder = await pick.call(window, { id: 'sircode-chats', mode: 'readwrite' })
     const taken = new Set<string>()
