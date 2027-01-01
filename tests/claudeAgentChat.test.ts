@@ -9,7 +9,9 @@ import path from 'node:path'
 // @ts-expect-error plain ESM module of the desktop service
 import { startAgentService } from '../electron/agent-service.mjs'
 import type { ChatEvent, Message } from '../src/shared/types'
+import { claudeStatus } from '../src/worker/claudeAgent'
 import { ensureSchema } from '../src/worker/db'
+import { listedModels } from '../src/worker/modelList'
 import { chatFixture, eventsOf } from './chatFixture'
 import { claudeApi, claudeStarter, lastSaid, realClaude, type Block } from './claudeProgram'
 import { TEST_KEY } from './localKeyFixture'
@@ -262,10 +264,24 @@ describe.skipIf(!realClaude)('a chat with Claude Agent', () => {
     expect(JSON.stringify(api.seen.at(-1)!.messages)).toContain('My word is pear')
   }, 60_000)
 
+  test("a command of Claude's own works, and the lists know Claude Agent", async () => {
+    mkdirSync(path.join(dir, 'program', 'config', 'commands'), { recursive: true })
+    writeFileSync(path.join(dir, 'program', 'config', 'commands', 'greet.md'), 'Say hello to $ARGUMENTS.')
+    api.script.push(() => [say('Hello Ann.')])
+    expect(done((await send({ content: '/greet Ann' })).events).content).toBe('Hello Ann.')
+    expect(JSON.stringify(api.seen.at(-1)!.messages)).toContain('Say hello to Ann.')
+
+    await claudeStatus(app.env, true)
+    const list = await listedModels(app.env, app.db, 'me', () => {})
+    expect(list.items.find(({ id }) => id === 'ca:sonnet')).toMatchObject({ provider: 'Claude Agent', available: true })
+    expect(list.claude).toMatchObject({ reading: false })
+    expect(list.claude.commands.length).toBeGreaterThan(3)
+  }, 60_000)
+
   test('a chat stays with its kind of model, and a copy may change it', async () => {
     const first = await send({ content: 'Hello' })
     const chat = chatOf(first.events)
-    expect((await send({ conversationId: chat, content: 'And you?', model: 'glm-5.2' })).refused?.message).toContain('stays with Claude Agent')
+    expect((await send({ conversationId: chat, content: 'And you?', model: 'glm-5.2' })).refused?.message).toContain('in a copy of this chat')
     const copy = await app.request(`/conversations/${chat}/duplicate`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: 'ca:haiku' }) })
     expect(((await copy.json()) as { conversation: { model: string } }).conversation.model).toBe('ca:haiku')
     expect((await send({ content: 'Until it is done', goal: true })).refused?.message).toContain('goals use another model')

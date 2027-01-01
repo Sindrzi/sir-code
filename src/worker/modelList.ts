@@ -2,9 +2,9 @@
 // lists stay new. The picker, the agent's list_models and the settings all read
 // them here.
 
-import { MODELS, NOT_READY, claudeAgentModelId, isEffortLevel, normalizeProviderId, providerModelId } from '../shared/config'
-import type { ChatGptList, ModelInfo } from '../shared/types'
-import { claudeProblem, claudeStatus } from './claudeAgent'
+import { CLAUDE_CLOUD, MODELS, NOT_READY, claudeAgentModelId, isEffortLevel, normalizeProviderId, providerModelId } from '../shared/config'
+import type { ChatGptList, ClaudeList, ModelInfo } from '../shared/types'
+import { CLOUD_NAME, claudeProblem, claudeStatus, type ClaudeStatus } from './claudeAgent'
 import { aiConfigured, askChatgptModels, askModelsAgain, availableModels, builtinTarget, capabilitiesOf, chatgptAtOnce, chatgptTarget, forgetThinking, multiplierAt, ownKind, type Described } from './ai'
 import { claudeDetails, claudeModels } from './claudeModels'
 import { cloudflareModels, isCloudflare } from './cloudflareAi'
@@ -84,7 +84,7 @@ function describe(id: string, fallback: string, known: Capabilities | undefined)
 type Row = { id: string; name: string; models: string; base_url: string; provider: string; account: string; details: string }
 
 /** Every model, and whether the ChatGPT account's own are known: none are made up while they are not. */
-export async function listedModels(env: Env, db: D1Database, owner: string, behind: (work: Promise<unknown>) => void): Promise<{ items: ModelInfo[]; chatgpt: ChatGptList }> {
+export async function listedModels(env: Env, db: D1Database, owner: string, behind: (work: Promise<unknown>) => void): Promise<{ items: ModelInfo[]; chatgpt: ChatGptList; claude: ClaudeList }> {
   // Without a built-in key its catalog is only a list: claiming these models
   // are available sends people into a reply that cannot start.
   const offered = aiConfigured(env) ? await availableModels(env) : null
@@ -125,12 +125,17 @@ export async function listedModels(env: Env, db: D1Database, owner: string, behi
       return [{ ...describe(id, target.model, known), provider, description, ...(notReady ? { available: false, notReady } : {}) }]
     }),
   )
-  const agent = await claudeStatus(env)
+  // Starting Claude Code to ask it takes seconds, which the other models need not wait for.
+  const asking = claudeStatus(env)
+  const agent: ClaudeStatus & { slow?: true } = (await Promise.race([asking, new Promise<null>((resolve) => setTimeout(() => resolve(null), 700))])) ?? { enabled: false, slow: true }
+  if (agent.slow) behind(asking)
   const problem = claudeProblem(agent)
   const claude = (agent.models ?? []).map(({ id, name, description, efforts }): ModelInfo => ({
     id: claudeAgentModelId(id), name, description, provider: 'Claude Agent', images: true, multiplier: 1, efforts: efforts.filter(isEffortLevel), available: !problem, ...(problem ? { notReady: problem } : {}),
   }))
-  return { items: [...own, ...others, ...mine.flat(), ...claude], chatgpt: list }
+  // It needs a Claude account; a key of the API has no cloud.
+  if (!problem && agent.state === 'ready' && !agent.apiKey) claude.push({ id: claudeAgentModelId(CLAUDE_CLOUD), name: CLOUD_NAME, description: 'Starts a session at Claude, on a GitHub branch. You read its answers there', provider: 'Claude Agent', images: false, multiplier: 1, efforts: [], available: true })
+  return { items: [...own, ...others, ...mine.flat(), ...claude], chatgpt: list, claude: { reading: agent.slow === true, commands: agent.commands ?? [], ...(problem && !agent.slow ? { problem } : {}) } }
 }
 
 /**

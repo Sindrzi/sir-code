@@ -4,6 +4,7 @@
 //   GET  /claude-agent            the state, models and commands; ?again=1 looks anew
 //   POST /claude-agent/settings   a path chosen by hand, or the folders it trusts
 //   POST /claude-agent/reply      one reply; answers with lines of JSON as they come
+//   POST /claude-agent/cloud      starts a session in Claude's cloud, or writes to one
 //   POST /claude-agent/<reply>/answer | steer | finish | stop
 
 import path from 'node:path'
@@ -34,7 +35,7 @@ export function createClaudeSettings({ file, read, write, env = process.env }) {
   }
 }
 
-export function createClaudeAgentRoutes({ agent, settings, respond, mask, rootOf, log }) {
+export function createClaudeAgentRoutes({ agent, cloud, settings, respond, mask, rootOf, log }) {
   return async (req, res, address) => {
     if (!settings.enabled()) return respond(res, 200, { enabled: false })
     if (req.method === 'GET') return respond(res, 200, { enabled: true, path: settings.path(), ...(await agent.status(address.searchParams.get('again') === '1')) })
@@ -53,6 +54,16 @@ export function createClaudeAgentRoutes({ agent, settings, respond, mask, rootOf
     if (address.pathname === '/claude-agent/settings') {
       await settings.change(body ?? {})
       return respond(res, 200, { enabled: true, path: settings.path(), ...(await agent.status(true)) })
+    }
+    if (address.pathname === '/claude-agent/cloud') {
+      const cwd = rootOf(body?.root)
+      if (!cwd || typeof body?.message !== 'string' || !body.message.trim()) return respond(res, 200, { error: 'That project folder is not open in the desktop app. Reopen the project first.' })
+      const { state, path: file } = await agent.status()
+      if (state !== 'ready') return respond(res, 200, { error: 'Claude Code is not ready. Look under Settings → AI providers.' })
+      const gone = new AbortController()
+      res.on('close', () => gone.abort())
+      const call = { file, cwd, signal: gone.signal }
+      return respond(res, 200, mask(body.id ? await cloud.send({ ...call, id: String(body.id), message: body.message }) : await cloud.start({ ...call, task: body.message })))
     }
     if (address.pathname === '/claude-agent/reply') {
       const cwd = rootOf(body?.root)

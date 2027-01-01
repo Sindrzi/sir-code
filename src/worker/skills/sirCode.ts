@@ -218,6 +218,7 @@ ${list(MODELS.map((model) => `**${model.name}** (\`${model.id}\`): ${model.descr
 ${list(AI_PROVIDERS.map((provider) => `**${provider.name}**${provider.note ? `: ${provider.note}` : ''}${NOT_READY[provider.id] ? ` ${NOT_READY[provider.id]}` : ''}${provider.helpUrl ? ` Keys: ${provider.helpUrl}` : ''}`))}
 
 - **Sign in with OpenCode** needs no key: the app shows a code and opens opencode.ai in the browser; the person checks that the codes match and approves. The app is signed in a moment later.
+- **Claude Agent** is the person's own Claude Code on this computer as the agent of a chat, with their Claude account. It is in the picker only where it is turned on. Sir Code's questions, rules and modes hold for its tools too. It keeps its own record of a chat, so changing between it and another model goes on in a copy of the chat. "In Claude's cloud" starts a session at Claude on a GitHub branch; its answers are on Claude's page, not in the chat, and Sir Code's questions and rules do not reach it
 - **Sign in with ChatGPT** uses the person's ChatGPT plan, in the desktop app only. Its models are \`cg:<model>\`: those OpenAI lists for that account, and none while the list cannot be read (Try again in the picker or Settings). A chat whose ChatGPT model is gone is never moved to another model; the person chooses one.
 - A provider's key is typed into Settings, never into a chat. It stays on the server side and is never shown again. If somebody pastes a key into the chat, tell them to replace it.
 
@@ -362,6 +363,9 @@ Notes a model provider keeps are governed by that provider; say so rather than p
 | You have reached today's limit | ${DAILY_MESSAGE_LIMIT} replies are used. It starts again at midnight UTC. |
 | OpenCode Go does not cover this key. It belongs to OpenCode pay-as-you-go | In Settings → AI providers, choose OpenCode pay-as-you-go for that key. Its replies are paid from the balance. |
 | Your OpenCode sign-in has ended. Sign in again in Settings → AI providers. | Sign in there again. |
+| Claude Agent only writes replies in its own chats. Choose another model for this. | Scheduled tasks, helpers, goals and chats an agent starts use another model. |
+| Claude Code was not found / is too old / is not signed in | Settings → AI providers → Claude Agent shows what is missing, and has Sign in, Update and Choose the program. |
+| No session started in Claude's cloud / The message did not reach Claude's cloud | The rest of the message is from Claude Code. The folder has to be a repository that is on GitHub, its branch pushed, and Claude signed in with a Claude account. |
 | The ChatGPT sign-in has expired. Sign in again in Settings. | Sign in again under AI providers, in the desktop app. |
 | You have used what your ChatGPT plan allows for now. | See https://chatgpt.com/settings/usage, or choose another model. Do not say when it comes back; OpenAI does not tell. |
 | OpenAI cannot check your ChatGPT plan right now. | Try again in a moment. |

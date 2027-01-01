@@ -27,12 +27,12 @@ import {
   isEffortLevel,
   worksAlone,
 } from '../../shared/config'
-import { CLAUDE_AGENT_MIX, CLAUDE_AGENT_ONLY_CHATS, otherKind, THINK_PROMPT, parseClaudeAgentModelId } from '../../shared/config'
+import { CLAUDE_AGENT_MIX, CLAUDE_AGENT_ONLY_CHATS, CLAUDE_CLOUD, otherKind, THINK_PROMPT, parseClaudeAgentModelId } from '../../shared/config'
 import { parseMentions, plainMentions, type Mention } from '../../shared/mentions'
 import type { ActivityStep, ApprovalRequest, ChatEvent, InputImage, Message, ReplySpeed, TokenUsage, ToolCall } from '../../shared/types'
 import { takesLevel } from '../modelCatalog'
 import { AiError, aiConfigured, capabilitiesOf, complete, costOf, missingChatgptModel, multiplierAt, onOwnNetwork, resolveModel, upkeepModel, type ChatMessage, type ModelCall, type ModelTarget, type Piece } from '../ai'
-import { CLAUDE_GUIDE, chatAsText, claudeAnswers, claudeProblem, claudeStatus, asOwnCall, isHarmless, noteSession, partsOf, runClaude, sessionBefore, toolsForClaude, type GateCall } from '../claudeAgent'
+import { CLAUDE_GUIDE, askClaudeCloud, chatAsText, claudeAnswers, claudeProblem, claudeStatus, asOwnCall, isHarmless, noteSession, partsOf, runClaude, sessionBefore, toolsForClaude, type GateCall } from '../claudeAgent'
 import { callService } from '../service'
 import { isMcpTool } from '../../shared/mcp'
 import { cutAside, endedShort, rejection, toldAgent, unusableCalls } from '../modelStream'
@@ -2005,6 +2005,12 @@ async function reply(c: Context<AppContext>, hold: Hold): Promise<Response> {
 
     /** The whole reply by the person's own Claude Code (claudeAgent.ts). */
     const claudeReply = async () => {
+      if (target.model === CLAUDE_CLOUD) {
+        onSent()
+        const { id: cloudSession, text } = await askClaudeCloud(c.env, db, { owner, before, root: chatFolder, message: content, signal: controller.signal })
+        await noteSession(db, owner, conversation.id, assistantMessageId, cloudSession, '')
+        return addText(text)
+      }
       let asked = false
       let open = false
       const reply = crypto.randomUUID()

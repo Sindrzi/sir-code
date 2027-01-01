@@ -503,6 +503,9 @@ export interface OpenCodeStatus {
 export type ChatGptModel = { id: string; name?: string }
 
 /** What is known of the models of the ChatGPT account: there is none, they are being read, they could not be, or they are listed. */
+/** What the model list says of Claude Agent besides its models: the commands that Claude Code has. */
+export type ClaudeList = { reading: boolean; /** Why it cannot answer now. */ problem?: string; commands: { name: string; description: string; hint: string }[] }
+
 export type ChatGptList = 'off' | 'reading' | 'unread' | 'read'
 
 /** Whether this account signed in with ChatGPT, and which models it may use. None while its list could not be read. */

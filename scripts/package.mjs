@@ -21,7 +21,7 @@ const cpu = platform === 'darwin' ? 'arm64' : 'x64'
 const otherCpu = cpu === 'arm64' ? 'x64' : 'arm64'
 
 /** What the desktop part loads while it runs; the page and the Worker are in dist/ already. */
-const RUNTIME = ['@anthropic-ai/claude-agent-sdk', '@anthropic-ai/sdk', '@huggingface/transformers', '@modelcontextprotocol/sdk', '@napi-rs/keyring', '@noble/ciphers', '@noble/curves', '@noble/hashes', 'electron-updater', 'jszip', 'mammoth', 'miniflare', 'sharp', 'tesseract.js', 'ws', 'zod']
+const RUNTIME = ['@anthropic-ai/claude-agent-sdk', '@anthropic-ai/sdk', '@huggingface/transformers', '@lydell/node-pty', '@modelcontextprotocol/sdk', '@napi-rs/keyring', '@noble/ciphers', '@noble/curves', '@noble/hashes', 'electron-updater', 'jszip', 'mammoth', 'miniflare', 'sharp', 'tesseract.js', 'ws', 'zod']
 
 function run(command, args, options = {}) {
   console.log(`> ${command} ${args.join(' ')}`)
@@ -72,7 +72,7 @@ run(process.execPath, ['install', '--os', platform, '--cpu', cpu, '--linker', 'h
 if (platform !== process.platform) rmSync(path.join(app, 'node_modules', 'workerd', 'bin'), { recursive: true, force: true })
 const foreign = ['darwin', 'linux', 'win32', 'windows'].filter((system) => !platform.replace('win32', 'win32 windows').split(' ').includes(system))
 const modules = path.join(app, 'node_modules')
-for (const folder of ['@img', '@napi-rs', '@cloudflare', path.join('onnxruntime-node', 'bin', 'napi-v6')])
+for (const folder of ['@img', '@lydell', '@napi-rs', '@cloudflare', path.join('onnxruntime-node', 'bin', 'napi-v6')])
   for (const name of existsSync(path.join(modules, folder)) ? readdirSync(path.join(modules, folder)) : [])
     if (foreign.some((system) => name.includes(system))) rmSync(path.join(modules, folder, name), { recursive: true })
 for (const system of ['darwin', 'linux', 'win32']) rmSync(path.join(modules, 'onnxruntime-node', 'bin', 'napi-v6', system, otherCpu), { recursive: true, force: true })

@@ -7,6 +7,7 @@ import type { ChatGptStatus, OpenCodeStatus, ProviderConnection } from '../../sh
 import { api, lookAgain } from '../lib/api'
 import { cx } from '../lib/cx'
 import { desktop } from '../lib/desktop'
+import { ClaudeAgentCard } from './ClaudeAgentCard'
 import { ChatGptNames, ChatGptUnread } from './ChatGptModels'
 import { KeysPlaceLine } from './KeysPlaceLine'
 import { OpenCodeSignIn } from './OpenCodeSignIn'
@@ -268,6 +269,8 @@ export function ProvidersSettings() {
           </div>
         </div>
       </div>
+
+      <ClaudeAgentCard onChange={refresh} />
 
       {/* Connected APIs. */}
       <div className="rounded-card border border-line bg-surface shadow-card">

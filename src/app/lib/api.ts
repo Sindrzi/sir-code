@@ -78,7 +78,7 @@ export const useModels = () =>
     queryKey: ['models'],
     queryFn: () => api<ModelsPage>('/models'),
     staleTime: 60_000,
-    refetchInterval: (query) => lookAgain(query.state.data?.chatgpt),
+    refetchInterval: (query) => (query.state.data?.claude?.reading ? 1_500 : lookAgain(query.state.data?.chatgpt)),
   })
 /** Asks the providers for their lists: `true` for all of them now, `false` for those older than a day. */
 export const useRefreshModels = () => {
@@ -336,7 +336,8 @@ export function useUpdateConversation() {
 export function useDuplicateConversation() {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: (id: string) => api<{ conversation: Conversation }>(`/conversations/${id}/duplicate`, { method: 'POST' }),
+    /** With `model` the copy goes on with that one. */
+    mutationFn: ({ id, model }: { id: string; model?: string }) => api<{ conversation: Conversation }>(`/conversations/${id}/duplicate`, { method: 'POST', json: { model } }),
     onSuccess: ({ conversation }) => {
       void client.invalidateQueries({ queryKey: ['projects'] })
       client.setQueryData<{ items: Conversation[] }>(['conversations'], (old) =>

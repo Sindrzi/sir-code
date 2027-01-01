@@ -26,6 +26,7 @@ import { attachBrowserBridge } from './browser-bridge.mjs'
 import { runBrowserTool, BROWSER_TOOL_NAMES } from './browser-control.mjs'
 import { hostOfChat } from './chatPages.mjs'
 import { createClaudeAgent } from './claude-agent.mjs'
+import { createClaudeCloud } from './claude-cloud.mjs'
 import { createClaudeAgentRoutes, createClaudeSettings } from './claudeAgentRoutes.mjs'
 import { runComputerUse, COMPUTER_USE_TOOL_NAMES } from './computer-use.mjs'
 // Everything that writes comes from here, so a reply's changes can be undone.
@@ -3446,6 +3447,7 @@ export async function startAgentService({ root, port = PORT, log: print = () => 
   }
   const claudeAgentRoutes = createClaudeAgentRoutes({
     agent: claudeAgent,
+    cloud: createClaudeCloud(),
     settings: claudeSettings,
     respond,
     mask: mask.deep,

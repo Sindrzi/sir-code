@@ -176,7 +176,7 @@ function SavedRow({ conversation, state, archived = false, note }: { conversatio
               label: 'Duplicate',
               icon: <CopyPlus />,
               onSelect: () =>
-                duplicate.mutate(conversation.id, {
+                duplicate.mutate({ id: conversation.id }, {
                   onSuccess: ({ conversation: copy }) => {
                     toast('Chat duplicated')
                     navigate(`/c/${copy.id}`)

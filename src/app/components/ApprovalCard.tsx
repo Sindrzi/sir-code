@@ -76,6 +76,8 @@ export function ApprovalCard({
   }
 
   const outside = approval.kind === 'outside'
+  // What the folder brings along for Claude Code, which runs by itself.
+  const setup = approval.tool === 'claude_settings'
   const own = ownNames(approval.tool)
   const { own: proposal } = approval
   // A program or service we do not know: its name, and all of what it is given.
@@ -91,7 +93,7 @@ export function ApprovalCard({
   const { message, content, prompt } = (approval.input ?? {}) as Record<string, unknown>
   // What the app says about the call. The words it carries are among its fields already.
   const words = [content, message, prompt].find((text): text is string => typeof text === 'string' && text.trim() !== '' && Boolean(approval.detail?.endsWith(`\n${text.trim()}`)))
-  const said = !outside && (schedule || further || own) ? (words ? approval.detail!.slice(0, -words.trim().length - 1) : (approval.detail ?? '')) : ''
+  const said = !outside && !setup && (schedule || further || own) ? (words ? approval.detail!.slice(0, -words.trim().length - 1) : (approval.detail ?? '')) : ''
   // A name, a folder, and then when it runs and what it is told: only the folder is no prose. An own tool's is an address.
   const [title, place, ...rest] = said.split('\n')
   const about: CallPart[] = (own ? [{ text: said }] : [{ text: title, prose: true }, { text: place ?? '' }, { text: rest.join('\n'), prose: true }]).filter(({ text }) => text)
@@ -107,6 +109,8 @@ export function ApprovalCard({
               <>
                 {{ create: 'Make', update: 'Change', delete: 'Delete' }[proposal.what]} the tool <span className="break-all font-mono text-[12.5px]">{proposal.name}</span>?
               </>
+            ) : setup ? (
+              'Let Claude use the settings of this folder?'
             ) : outside ? (
               "Work outside this chat's folder?"
             ) : (
@@ -124,7 +128,8 @@ export function ApprovalCard({
           {about.map((part, index) => (
             <CallText key={index} parts={[part]} rows={8} className="mt-0.5 text-[12.5px] text-fg" />
           ))}
-          {!proposal && <CallInput tool={approval.tool} input={approval.input} outside={outside ? (approval.detail ?? '') : undefined} />}
+          {setup && <p className="mt-1 whitespace-pre-line break-all font-mono text-[12px] text-fg">{approval.detail}</p>}
+          {!proposal && !setup && <CallInput tool={approval.tool} input={approval.input} outside={outside ? (approval.detail ?? '') : undefined} />}
           {approval.auto && <p className="mt-1 text-[12.5px] leading-snug text-fg">{approval.auto}</p>}
           <p className="mt-1 text-[12.5px] leading-snug text-muted">
             {approval.keys && (outside ? 'Sir Code keeps keys or settings of its own there. ' : 'This could reach the folder with Sir Code’s own keys and your sealed secrets. ')}
@@ -136,6 +141,8 @@ export function ApprovalCard({
                   : 'Allowing it lets exactly this version run. Each use still asks in Ask mode.'
               : secrets.length > 0 && !outside
               ? secretWords(approval.tool, secrets)
+              : setup
+              ? 'These files can start programs and change what Claude does here. Allow them only when you know who wrote them. It is asked once for this folder; without them Claude works all the same.'
               : approval.keys && !outside
               ? 'Allow it only if you asked for that.'
               : outside

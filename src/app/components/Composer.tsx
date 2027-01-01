@@ -1,7 +1,7 @@
 import { ArrowUp, ArrowUpRight, AtSign, AudioLines, BookOpenText, Bookmark, Brain, ChartNoAxesColumn, CircleGauge, Copy, Download, Eraser, FilePlus2, FileText, FolderOpen, Hand, Layers, ListChecks, MessageSquareQuote, Mic, Minimize2, Pencil, Play, Plus, RotateCcw, ScanSearch, Scissors, ShieldAlert, SlidersHorizontal, Sparkles, Square, SquareSlash, SquareTerminal, Sun, Target, Undo2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react'
 
-import { DEFAULT_EFFORT, effortLabel, effortNamed, MAX_MESSAGE_CHARS, MODELS, nextApprovalMode, type ApprovalMode } from '../../shared/config'
+import { DEFAULT_EFFORT, effortLabel, effortNamed, MAX_MESSAGE_CHARS, MODELS, nextApprovalMode, parseClaudeAgentModelId, type ApprovalMode } from '../../shared/config'
 import { compactMentions, shownOffset } from '../../shared/mentions'
 import { commandMatches, modeCommand, parseSlashCommand, SLASH_COMMANDS } from '../../shared/commands'
 import { goalCommand } from '../../shared/goal'
@@ -33,8 +33,8 @@ import { SpokenText } from './SpokenText'
 import { Popover, useToast } from './ui'
 
 /** A row of the "/" list: a command of the app, one kept in a file, or a skill. */
-type MenuEntry = { name: string; usage: string; description: string; skill?: boolean; custom?: CustomCommand }
-const groupOf = (entry: MenuEntry) => (entry.skill ? 'Skills' : entry.custom ? 'Your commands' : 'Slash commands')
+type MenuEntry = { name: string; usage: string; description: string; skill?: boolean; custom?: CustomCommand; /** One of Claude Code's own. */ claude?: boolean }
+const groupOf = (entry: MenuEntry) => (entry.claude ? 'Claude' : entry.skill ? 'Skills' : entry.custom ? 'Your commands' : 'Slash commands')
 
 const MODE_TOAST: Record<ApprovalMode, string> = {
   ask: 'Ask mode: risky tools wait for your OK.',
@@ -335,6 +335,7 @@ export function Composer({
   const { data: skillList } = useSkills(target, typingCommand)
   const commandFiles = useCommands(target, value.startsWith('/'))
   const custom = commandFiles.data?.commands ?? []
+  const claudes = parseClaudeAgentModelId(model) ? (modelData?.claude?.commands ?? []) : []
   const commandMenu: MenuEntry[] =
     typingCommand && !menuClosed
       ? [
@@ -343,6 +344,9 @@ export function Composer({
             .filter((command) => command.name.startsWith(value.slice(1).toLowerCase()) || (value.length > 2 && command.name.includes(`:${value.slice(1).toLowerCase()}`)))
             .map((command) => ({ name: command.name, usage: `/${command.name}${command.argumentHint ? ` ${command.argumentHint}` : ''}`, description: command.description, custom: command })),
           ...skillsForMenu(skillList?.skills ?? [], value.slice(1)).filter((skill) => !findCustomCommand(`/${skill.call}`, custom)).map((skill) => ({ name: skill.call, usage: `/${skill.call}`, description: skill.description, skill: true })),
+          ...claudes
+            .filter(({ name }) => name.toLowerCase().startsWith(value.slice(1).toLowerCase()) && !findCustomCommand(`/${name}`, custom) && !SLASH_COMMANDS.some((command) => command.name === name))
+            .map(({ name, description, hint }) => ({ name, usage: `/${name}${hint ? ` ${hint}` : ''}`, description, claude: true })),
         ]
       : []
   // With more commands than fit, keep the arrow-key selection visible.
@@ -462,7 +466,7 @@ export function Composer({
 
   const pick = (command: MenuEntry) => {
     if (command.custom && !takesArguments(command.custom)) return fill(command.custom, '')
-    if (command.skill || command.custom) {
+    if (command.skill || command.custom || command.claude) {
       onChange(`/${command.name} `)
       setMenuClosed(true)
       return
@@ -623,7 +627,7 @@ export function Composer({
           <ul ref={commandList} role="listbox" aria-label="Slash commands" className="scrollbar-thin max-h-[min(60vh,26rem)] overflow-y-auto overscroll-contain">
             {commandMenu.map((command, index) => {
               const heading = index > 0 && groupOf(command) !== groupOf(commandMenu[index - 1])
-              const Icon = command.skill ? Layers : command.custom ? FileText : slashIcons[command.name as keyof typeof slashIcons]
+              const Icon = command.claude ? SquareTerminal : command.skill ? Layers : command.custom ? FileText : slashIcons[command.name as keyof typeof slashIcons]
               return (
                 <li key={command.usage} role="presentation">
                   {heading && <div className="px-2.5 pb-1 pt-2.5 text-[11px] font-medium uppercase tracking-[0.05em] text-faint">{groupOf(command)}</div>}
@@ -834,7 +838,8 @@ export function Composer({
           )}
         </div>
         <div className="flex min-w-0 items-center gap-0.5">
-          <ContextMeter
+          {/* Claude Agent keeps its own context, which this meter knows nothing of. */}
+          {!parseClaudeAgentModelId(model) && <ContextMeter
             conversationId={chatId}
             projectId={projectId}
             folder={workdir}
@@ -843,7 +848,7 @@ export function Composer({
             open={contextOpen}
             onOpenChange={setContextOpen}
             onCompact={onCompact}
-          />
+          />}
           <EffortPicker
             model={model}
             value={effort}

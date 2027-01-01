@@ -5,7 +5,7 @@ import { ArrowDown, ArrowUpRight, Folder, FolderOpen, KeyRound, RefreshCw, X } f
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 
-import { BRAND, compactLabel, DEFAULT_COMPACT_TOKENS, DEFAULT_EFFORT, DEFAULT_MODEL, MAX_COMPACT_TOKENS, MAX_MESSAGE_CHARS, MIN_COMPACT_TOKENS, parseCompactSize, SUGGESTIONS, type ApprovalMode } from '../../shared/config'
+import { BRAND, compactLabel, DEFAULT_COMPACT_TOKENS, DEFAULT_EFFORT, DEFAULT_MODEL, MAX_COMPACT_TOKENS, MAX_MESSAGE_CHARS, MIN_COMPACT_TOKENS, otherKind, parseCompactSize, SUGGESTIONS, type ApprovalMode } from '../../shared/config'
 import { initPrompt } from '../../shared/initPrompt'
 import { joinPrompt, settingsFor, splitPrompt } from '../../shared/queuedPrompt'
 import type { Conversation, InputImage, Message, Project } from '../../shared/types'
@@ -32,7 +32,7 @@ import { ChangedElsewhere, FileChanges, UndoDialog } from '../components/UndoCha
 import { UsageDialog } from '../components/UsageDialog'
 
 import { Popover, Spinner, useToast } from '../components/ui'
-import { ApiError, api, useConversation, useConversations, useMe, useModels, useProject, useRenameConversation, useSaveSettings, useSetConversationModel, useSettings, type ConversationPage } from '../lib/api'
+import { ApiError, api, useConversation, useConversations, useDuplicateConversation, useMe, useModels, useProject, useRenameConversation, useSaveSettings, useSetConversationModel, useSettings, type ConversationPage } from '../lib/api'
 import { readApprovalMode, writeApprovalMode } from '../lib/approvals'
 import { dropHeldMode, heldMode, holdMode, pickMode } from '../lib/chatMode'
 import { ReplyMode, replyModeToSay } from '../components/ApprovalPicker'
@@ -118,6 +118,7 @@ export function Chat() {
   const page = useConversation(id)
   const turns = useTurns()
   const setConversationModel = useSetConversationModel()
+  const duplicate = useDuplicateConversation()
   const renameConversation = useRenameConversation()
 
   const phone = usePhone()
@@ -767,7 +768,20 @@ export function Chat() {
     // The level goes along when the new model takes it.
     const level = modelList ? carryEffort(effort, infoOf(next)) : undefined
     if (level !== undefined) keepEffort(next, level)
-    if (conversation) setConversationModel.mutate({ id: conversation.id, model: next, effort: level })
+    if (conversation && otherKind(next, model) && saved.some((message) => message.role === 'assistant')) {
+      // Claude Agent keeps its own record of a chat, so the other kind goes on in a copy.
+      if (busy) return toast('Wait until the reply is over, then choose the model again.')
+      duplicate.mutate(
+        { id: conversation.id, model: next },
+        {
+          onSuccess: ({ conversation: copy }) => {
+            toast(`This is a copy of the chat, which goes on with ${infoOf(next)?.name ?? next}.`)
+            void navigate(`/c/${copy.id}`)
+          },
+          onError: (error) => toast(error instanceof Error ? error.message : 'Could not copy this chat', 'danger'),
+        },
+      )
+    } else if (conversation) setConversationModel.mutate({ id: conversation.id, model: next, effort: level })
     else {
       chooseIn(chat, { model: next })
       setSavedModel(next)

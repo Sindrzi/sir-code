@@ -8,6 +8,8 @@ main. GitHub Actions builds the installers and publishes them.
 
 ## Next
 
+- Claude Agent: your own Claude Code on this computer writes the replies of a chat, with your Claude account. Its steps show on the usual cards, and Sir Code asks before its tools and keeps to your rules, also where Claude Code's own settings would allow them. It is off in this build while Anthropic's permission is open.
+- From the same place you can start a session in Claude's cloud and write to it from the chat. Its answers are on Claude's page for now; "Open in Claude" leads there.
 - Compacting is done by the chat's own model, at the end of the conversation it is in: it knows best what it did, and most of that request is already in the provider's cache. It gets thorough instructions on what to keep.
 - It happens before the model's window is full, also in the middle of a long reply and in helpers, so no work is cut off. A line above the answer says so. A request the model still refuses as too long is compacted and sent again.
 - `/compact` takes a note: `/compact keep the file layout and the architecture`.

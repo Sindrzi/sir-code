@@ -132,6 +132,8 @@ export const ROUTES = {
   'POST /providers/opencode/poll': 'no',
   'DELETE /providers/opencode': 'no',
   'GET /providers/chatgpt': 'no',
+  'GET /providers/claude': 'no',
+  'PUT /providers/claude': 'no',
   'PUT /providers/chatgpt': 'no',
   'DELETE /providers/chatgpt': 'no',
   'POST /providers/:id/test': 'no',

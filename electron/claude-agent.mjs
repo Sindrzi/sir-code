@@ -186,8 +186,15 @@ export function createClaudeAgent({ begin, mask = (value) => value, log = () => 
   /** What the program said of itself, by path and version. */
   const described = new Map()
 
-  async function status(again = false) {
-    if (!again && known && Date.now() - known.at < 60_000) return known.value
+  /** Several ask at once when the app starts; the program is started once for them. */
+  let looking = null
+  function status(again = false) {
+    if (!again && known && Date.now() - known.at < 60_000) return Promise.resolve(known.value)
+    if (looking && !again) return looking
+    const one = look().finally(() => looking === one && (looking = null))
+    return (looking = one)
+  }
+  async function look() {
     const value = await findClaude({ chosen: chosenPath(), env: env() })
     if (value.state === 'ready') Object.assign(value, await describe(value))
     known = { at: Date.now(), value }

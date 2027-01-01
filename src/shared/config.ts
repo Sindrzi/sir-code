@@ -482,9 +482,16 @@ export const parseClaudeAgentModelId = (value: unknown): string | null =>
   typeof value === 'string' && value.startsWith(CLAUDE_AGENT_PREFIX) ? value.slice(CLAUDE_AGENT_PREFIX.length) || null : null
 /** Why a place that runs without the person, or for another model, does not take Claude Agent. */
 export const CLAUDE_AGENT_ONLY_CHATS = 'Claude Agent only works in chats that the person writes in: scheduled tasks, helpers and goals use another model.'
-export const CLAUDE_AGENT_MIX = 'A chat stays with Claude Agent or with the other models. Choose the model in the picker to go on in a copy of this chat.'
-/** Whether only one of two models is Claude Agent's. */
-export const otherKind = (one: unknown, other: unknown) => (parseClaudeAgentModelId(one) === null) !== (parseClaudeAgentModelId(other) === null)
+/** Claude Agent in Claude's own cloud, by the name it has among its models. */
+export const CLAUDE_CLOUD = 'cloud'
+export const CLAUDE_AGENT_MIX = 'A chat stays with the models of the app, with Claude Agent on this computer, or with the one in Claude’s cloud. Choose the model in the picker to go on in a copy of this chat.'
+/** Who keeps the record of a chat: the app, Claude Code on this computer, or Claude's cloud. */
+const keeperOf = (model: unknown) => {
+  const claude = parseClaudeAgentModelId(model)
+  return claude === null ? 'app' : claude === CLAUDE_CLOUD ? 'cloud' : 'claude'
+}
+/** Whether a chat cannot go on from one of two models to the other. */
+export const otherKind = (one: unknown, other: unknown) => keeperOf(one) !== keeperOf(other)
 export const isAnyModelId = (value: unknown): value is string =>
   (typeof value === 'string' && MODELS.some((model) => model.id === value)) ||
   parseProviderModelId(value) !== null ||

@@ -1,9 +1,10 @@
 import { ArrowDown, ArrowUp, Brain, Check, Clock3, GripVertical, Pause, Pencil, Play, X } from 'lucide-react'
 import { useState } from 'react'
 
-import { DEFAULT_EFFORT, effortLabel, parseChatgptModelId, parseProviderModelId, type ApprovalMode } from '../../shared/config'
+import { DEFAULT_EFFORT, effortLabel, parseProviderModelId, type ApprovalMode } from '../../shared/config'
 import { splitPrompt, type PromptSettings } from '../../shared/queuedPrompt'
 import { useModels } from '../lib/api'
+import { bareModelName } from '../lib/modelGroups'
 import { cx } from '../lib/cx'
 import { plainMentions } from '../../shared/mentions'
 import type { QueuedMessage } from '../lib/queuedMessages'
@@ -21,7 +22,7 @@ function PromptChips({ model, effort, mode }: PromptSettings) {
     <div className="mb-1 flex flex-wrap items-center gap-1" aria-label="Sent with">
       {model && (
         <span title={model} className={cx(CHIP, 'text-fg')}>
-          <span className="truncate">{info?.name ?? parseProviderModelId(model)?.model ?? parseChatgptModelId(model) ?? model}</span>
+          <span className="truncate">{info?.name ?? parseProviderModelId(model)?.model ?? bareModelName(model) ?? model}</span>
         </span>
       )}
       {thinks && (

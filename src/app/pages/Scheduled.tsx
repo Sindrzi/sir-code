@@ -3,7 +3,7 @@ import { worksAlone } from '../../shared/config'
 import { useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
 
-import { DEFAULT_EFFORT, DEFAULT_MODEL, MAX_MESSAGE_CHARS, effortLabel, parseChatgptModelId, type ApprovalMode } from '../../shared/config'
+import { DEFAULT_EFFORT, DEFAULT_MODEL, MAX_MESSAGE_CHARS, effortLabel, parseClaudeAgentModelId, type ApprovalMode } from '../../shared/config'
 import { describeCron, isTimeZone } from '../../shared/cron'
 import { describeWhen, repeatError, runTime, type Schedule, type ScheduleStatus } from '../../shared/schedules'
 import { MissingModel } from '../components/ChatGptModels'
@@ -11,7 +11,7 @@ import { Badge, Button, ConfirmDialog, Dialog, Input, Menu, Spinner, inputClass,
 import { useModels, useProjects } from '../lib/api'
 import { cx } from '../lib/cx'
 import { desktop } from '../lib/desktop'
-import { carryEffort, effortStops, listedName, modelProviders } from '../lib/modelGroups'
+import { bareModelName, carryEffort, effortStops, listedName, modelProviders } from '../lib/modelGroups'
 import { isPhone, mayUseMode } from '../lib/platform'
 import { useNeverAuto } from '../remote/session'
 import { changedOnly, FOLDER, placeOf, preview, REPEATS, revived, scheduleOf, timingOf, WHOLE, whenOf, whereOf, useDeleteSchedule, useRunSchedule, useSaveSchedule, useSchedules, type Timing } from '../lib/schedules'
@@ -324,7 +324,7 @@ function ScheduleForm({ schedule, onClose }: { schedule: Schedule | null; onClos
               className={inputClass}
             >
               <option value="">Default</option>
-              {modelProviders(models).map((group) => (
+              {modelProviders(models.filter((entry) => !parseClaudeAgentModelId(entry.id))).map((group) => (
                 <optgroup key={group.id} label={group.name}>
                   {group.models.map((entry) => (
                     <option key={entry.id} value={entry.id} disabled={!entry.available}>
@@ -333,7 +333,7 @@ function ScheduleForm({ schedule, onClose }: { schedule: Schedule | null; onClos
                   ))}
                 </optgroup>
               ))}
-              {model && !models.some((entry) => entry.id === model) && <option value={model}>{parseChatgptModelId(model) ?? model}</option>}
+              {model && !models.some((entry) => entry.id === model) && <option value={model}>{bareModelName(model) ?? model}</option>}
             </select>
             <MissingModel model={model} next="Choose another one for this task." className="mt-1.5" />
           </Field>

@@ -450,7 +450,8 @@ export async function startTurn(
           if (index >= 0) steps[index] = step
           else steps.push(step)
           const rest = turn.tools.filter((tool) => tool.id !== event.tool.id)
-          const approval = turn.approval?.id === event.tool.id ? null : turn.approval
+          // The question about a folder's settings has no call of its own, and comes before every call.
+          const approval = turn.approval?.id === event.tool.id || turn.approval?.tool === 'claude_settings' ? null : turn.approval
           // The answer arrived (or the tool failed), so the popup is done.
           const questions = turn.questions?.id === event.tool.id && event.tool.status !== 'running' && event.tool.status !== 'pending' ? null : turn.questions
           const secret = turn.secret?.id === event.tool.id && event.tool.status !== 'running' && event.tool.status !== 'pending' ? null : turn.secret

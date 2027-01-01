@@ -246,6 +246,11 @@ const TOOL_META: Record<string, ToolMeta> = {
   save_note: { label: 'Save note', icon: Pencil, tone: 'accent' },
   append_note: { label: 'Append to note', icon: Pencil, tone: 'accent' },
   delete_note: { label: 'Delete note', icon: Trash2, tone: 'danger' },
+  // Claude Code's own, in a chat with Claude Agent.
+  ToolSearch: { label: 'Look for tools', icon: Search },
+  Skill: { label: 'Use a skill', icon: Sparkles },
+  TaskOutput: { label: 'Task output', icon: ScrollText },
+  TaskStop: { label: 'Stop task', icon: X, tone: 'danger' },
   spawn_subagent: { label: 'Start helper', icon: Bot, tone: 'accent' },
   spawn_history_researcher: { label: 'Start history helper', icon: Search, tone: 'accent' },
   list_subagents: { label: 'List helpers', icon: Users, hint: 'This chat' },

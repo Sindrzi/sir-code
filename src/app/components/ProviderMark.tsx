@@ -1,9 +1,9 @@
-import { Link2, MessageSquare, Server } from 'lucide-react'
+import { Link2, MessageSquare, Server, SquareTerminal } from 'lucide-react'
 
 import { cx } from '../lib/cx'
 import type { ModelProviderKind } from '../lib/modelGroups'
 
-const ICONS = { builtin: Server, chatgpt: MessageSquare, connection: Link2 } as const
+const ICONS = { builtin: Server, chatgpt: MessageSquare, claude: SquareTerminal, connection: Link2 } as const
 
 export function ProviderMark({ kind, large, className }: { kind: ModelProviderKind; large?: boolean; className?: string }) {
   const Icon = ICONS[kind]

@@ -3,7 +3,7 @@
 // chat shows, and each of its tools is asked about like one of the app's own:
 // the chat route judges the call, and only then the service lets it run.
 
-import { isEffortLevel, parseClaudeAgentModelId, type EffortLevel } from '../shared/config'
+import { CLAUDE_CLOUD, isEffortLevel, parseClaudeAgentModelId, type EffortLevel } from '../shared/config'
 import { parsePlan } from '../shared/plan'
 import type { Message, Question, QuestionAnswer, TokenUsage } from '../shared/types'
 import { AiError, type ChatMessage, type ModelTarget } from './ai'
@@ -48,12 +48,16 @@ export function claudeProblem(status: ClaudeStatus): string | null {
   return status.problem ?? null
 }
 
+export const CLOUD_NAME = "In Claude's cloud"
 /** The target of a `ca:` model, or null for another id. */
 export async function claudeTarget(env: ServiceEnv, id: unknown): Promise<ModelTarget | null> {
   const model = parseClaudeAgentModelId(id)
   if (!model) return null
   const status = await claudeStatus(env)
   if (!status.enabled) return null
+  if (model === CLAUDE_CLOUD) {
+    return { id: id as string, baseUrl: '', apiKey: '', model, name: CLOUD_NAME, kind: 'agent', known: { name: CLOUD_NAME, streaming: true, thinking: { off: null, efforts: [] }, images: false, tools: true, cost: { input: 0, cached: 0, output: 0 }, context: 0, multipliers: [] } }
+  }
   const known = status.models?.find((entry) => entry.id === model)
   // Claude Code says at the start of the reply what is wrong, when its list is not there.
   if (!known && status.models?.length) return null
@@ -218,6 +222,25 @@ export const noteSession = (db: D1Database, owner: string, conversationId: strin
     .prepare(`INSERT INTO claude_turns (message_id, owner_sub, conversation_id, session_id, uuid, created_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(message_id) DO UPDATE SET session_id = excluded.session_id, uuid = excluded.uuid`)
     .bind(messageId, owner, conversationId, session, uuid, Date.now())
     .run()
+
+// ---------------------------------------------------------------------------
+// Claude's cloud
+
+/** Starts a session in Claude's cloud, or writes to the one this chat has there. What it answers is on Claude's page. */
+export async function askClaudeCloud(env: Env, db: D1Database, at: { owner: string; before: Message[]; root: string | null; message: string; signal: AbortSignal }): Promise<{ id: string; text: string }> {
+  const rows = (await db.prepare(`SELECT message_id, session_id FROM claude_turns WHERE owner_sub = ? AND conversation_id = ?`).bind(at.owner, at.before.at(-1)?.conversationId ?? '').all<{ message_id: string; session_id: string }>()).results
+  const last = at.before.findLast((message) => rows.some((row) => row.message_id === message.id))
+  const session = last && rows.find((row) => row.message_id === last.id)?.session_id
+  const response = await callService(env, '/claude-agent/cloud', { json: { root: at.root ?? undefined, message: at.message, ...(session ? { id: session } : {}) }, signal: at.signal }).catch(() => {
+    throw new AiError('unavailable', 'The Sir Code desktop app does not answer. Open it and try again.', 503)
+  })
+  const { id, url, error } = (await response.json()) as { id?: string; url?: string; error?: string }
+  if (!id || !url) throw new AiError('unavailable', `${session ? "The message did not reach Claude's cloud" : "No session started in Claude's cloud"}. Claude Code said: ${error ?? 'nothing'}`, 502)
+  const text = session
+    ? `Sent to the session in Claude's cloud. Its answer comes there.\n\n[Open in Claude](${url})`
+    : `A session started in Claude's cloud. It works on the branch that is on GitHub, also with this computer off, and its answers are on its page, not here.\n\n[Open in Claude](${url})\n\nWrite here to send it another message. To go on with a copy of it on this computer, run this in the folder of the project:\n\n\`\`\`bash\nclaude --teleport ${id}\n\`\`\``
+  return { id, text }
+}
 
 // ---------------------------------------------------------------------------
 // One reply

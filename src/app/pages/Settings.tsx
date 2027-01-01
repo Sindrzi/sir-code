@@ -653,7 +653,7 @@ export function Settings() {
                   {own ? 'The chat’s model' : 'Another model'}
                 </button>
               ))}
-              {settings?.goalModel && <ModelPicker value={settings.goalModel} onChange={changeGoalModel} disabled={saveSettings.isPending} />}
+              {settings?.goalModel && <ModelPicker noAgent value={settings.goalModel} onChange={changeGoalModel} disabled={saveSettings.isPending} />}
             </div>
           </div>
         </section>
