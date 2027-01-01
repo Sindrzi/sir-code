@@ -26,7 +26,7 @@ const WAYS = [
   { id: 'email', label: 'Continue with e-mail', Icon: () => <Mail className="size-[18px]" aria-hidden /> },
 ] as const
 
-export const CLOSED = 'Accounts are not open yet. Everything else works without one, and you can make one later in Settings.'
+export const CLOSED = 'Accounts are not open yet. Everything else works without one.'
 
 /** Which ways in there are; undefined while that is not known. */
 export function useSignInOptions(): SignInOptions | undefined {
@@ -146,7 +146,7 @@ export function SignIn({ options, onDone }: { options: SignInOptions; onDone?: (
         </p>
       )}
       <p className="mt-4 text-[12px] leading-relaxed text-faint">
-        Your chats are then kept in the cloud and are the same on all your devices. They are encrypted, but our service has the key and could read them. API keys, files and secrets stay on this computer.
+        Chats in the cloud are encrypted, but our service has the key and could read them. API keys, files and secrets stay on this computer.
       </p>
     </div>
   )

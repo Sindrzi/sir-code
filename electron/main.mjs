@@ -1647,8 +1647,8 @@ async function chooseOldChats(window) {
 async function stopServer() {
   const running = server
   server = null
-  // A round must not meet half a server.
-  await sync?.then((made) => made.close()).catch(() => {})
+  // A round must not meet half a server, but a slow cloud must not hold the quitting either.
+  await Promise.race([sync?.then((made) => made.close()).catch(() => {}), new Promise((done) => setTimeout(done, 3_000))])
   await running?.close().catch(() => {})
 }
 
