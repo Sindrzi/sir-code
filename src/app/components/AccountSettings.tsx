@@ -7,7 +7,9 @@ import { dayGroup } from '../lib/format'
 import { isPhone } from '../lib/platform'
 import { reason, useSync } from '../lib/sync'
 import { inPhone } from '../lib/transport'
-import { forgetEverything, startOver } from '../remote/session'
+import { BringChats } from '../remote/BringChats'
+import { chatsIn } from '../remote/bring'
+import { forgetEverything, startOver, useRemote } from '../remote/session'
 import { writePlace } from '../remote/store'
 import { SettingsIntro } from './SettingsIntro'
 import { SignIn, useSignInOptions } from './SignIn'
@@ -24,6 +26,7 @@ export function AccountSettings() {
   const toast = useToast()
   const status = useSync()
   const options = useSignInOptions()
+  const remote = useRemote()
   const [page, setPage] = useState<AccountPage | null>(null)
   const [asking, setAsking] = useState<'out' | 'delete' | null>(null)
   const [busy, setBusy] = useState(false)
@@ -54,6 +57,10 @@ export function AccountSettings() {
     writePlace('cloud')
     startOver()
   }
+  /** A guest with chats stays, and is asked about them first. */
+  const signedIn = async () => {
+    if (!inPhone() || !(await chatsIn(remote!.transport).catch(() => 0))) inTheCloud()
+  }
   /** A phone has nothing to show without its account. */
   const left = () => {
     if (isPhone()) void forgetEverything('cloud').then(startOver)
@@ -64,10 +71,10 @@ export function AccountSettings() {
       <section>
         <SettingsIntro title="Account" description={
             isPhone()
-              ? 'You use Sir Code as a guest: your chats are on this phone only. With an account the agent works in the cloud, and its chats are the same on every device you sign in on. The chats you have here stay here, and you can change between the two.'
+              ? 'You use Sir Code as a guest: your chats are on this phone only. With an account the agent works in the cloud, and its chats are the same on every device you sign in on. The chats you have here can come along, and you can change between the two at any time.'
               : 'You use Sir Code as a guest: your chats are on this computer only. With an account they are also in the cloud, and the same on every device you sign in on. All chats you have here come along.'
           } />
-        <div className="mt-4 rounded-card bg-surface p-5 shadow-card">{options ? <SignIn options={options} onDone={({ account: made }) => (isPhone() ? inTheCloud() : toast(`Signed in${made?.email ? ` as ${made.email}` : ''}`))} /> : <p className="text-[13px] text-faint">Looking…</p>}</div>
+        <div className="mt-4 rounded-card bg-surface p-5 shadow-card">{options ? <SignIn options={options} onDone={({ account: made }) => (isPhone() ? void signedIn() : toast(`Signed in${made?.email ? ` as ${made.email}` : ''}`))} /> : <p className="text-[13px] text-faint">Looking…</p>}</div>
         {!isPhone() && <p className="mt-3 text-[12.5px] leading-relaxed text-faint">Without an account you can still have the same chats on your computers: over Wi-Fi or in a cloud of your own, in Settings → Sync.</p>}
       </section>
     )
@@ -75,6 +82,7 @@ export function AccountSettings() {
   return (
     <section>
       <SettingsIntro title="Account" description={inPhone() ? 'You are signed in, and use Sir Code as a guest on this phone now. The chats of the account are in the cloud: change to it in Settings → Where it works.' : isPhone() ? 'Your chats are in the cloud and the same on every device you sign in on. What you add in AI providers here is for the agent in the cloud; your computers have their own.' : 'Your chats are in the cloud and the same on every device you sign in on. API keys, files and secrets stay on each computer.'} />
+      <BringChats onCloud={inTheCloud} />
       <div className="mt-4 divide-y divide-line rounded-card bg-surface shadow-card">
         <div className="flex flex-wrap items-center gap-3 px-4 py-3">
           <div className="min-w-0 flex-1">

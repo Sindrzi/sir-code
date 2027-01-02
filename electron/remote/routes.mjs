@@ -40,6 +40,7 @@ export const ROUTES = {
   'GET /sync/chats/:id': 'no',
   'PUT /sync/chats/:id': 'no',
   'POST /sync/chats/:id/copy': 'no',
+  'POST /sync/chats/:id/bring': 'no',
   'DELETE /sync/chats/:id': 'no',
   'GET /sync/state/:place': 'no',
   'PUT /sync/state/:place': 'no',

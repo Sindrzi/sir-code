@@ -20,15 +20,19 @@ Nothing is deployed by itself. The code is in `src/worker/cloud/`.
    | E-mail | A Resend account and a domain of your own, confirmed there. Free up to 100 mails a day | `MAIL_KEY`, `MAIL_FROM` such as `Sir Code <hello@example.com>` |
    | Apple | The Apple Developer Program, 99 $ a year: a Services ID with the return address `<address>/v1/auth/apple/finish`, and a key for Sign in with Apple | `APPLE_SERVICES_ID`, `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY` |
 
-   Each secret: `bunx wrangler secret put <NAME> --config cloud/wrangler.jsonc`.
+   Each secret: `bunx wrangler secret put <NAME> --config cloud/wrangler.jsonc`, or in
+   Cloudflare's dashboard: the worker, Settings, Variables and Secrets.
 3. Give it a secret of its own, which seals the keys that people add for the agent:
    `openssl rand -base64 32 | bunx wrangler secret put KEYS_SECRET --config cloud/wrangler.jsonc`.
    Without it a phone cannot work without a computer. If it is lost or changed,
    everyone has to add their keys again.
-4. Say who may make an account: `INVITED` in `wrangler.jsonc`, mail addresses with
-   spaces between, or `*` for everyone. Empty means nobody. Deploy again.
+4. Say who may make an account, in one more secret, `INVITED`: mail addresses with
+   spaces between, or `*` for everyone. Without it nobody can. It is a secret so that
+   the addresses are in no file of the repository.
 5. Put the address in `service` in `package.json` and build the app. To try it
-   first, start the app with `SIRCODE_SERVICE=<address>`.
+   first, start the app with `SIRCODE_SERVICE=<address>`. An address at `workers.dev`
+   has the name of your Cloudflare account in it, and `service` is public with the
+   repository.
 
 An account holds 100 MB of chats, 25 MB at most in one, and 20 devices. Each device
 asks once a minute, about 1,440 requests a day, so the free plan with its 100,000

@@ -13,9 +13,8 @@
     ]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Brain", "Desk", "Account"] }],
-  // Nobody can make an account until this says who: mail addresses with spaces
-  // between, or * for everyone. The secrets are in README.md.
-  "vars": { "INVITED": "" },
+  // Nobody can make an account until the secret INVITED says who. It is a secret,
+  // and not here, because it holds people's addresses. See README.md.
   // Logs would keep what people do.
   "observability": { "enabled": false }
 }

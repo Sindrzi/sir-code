@@ -8,6 +8,8 @@
 
 import { createHash } from 'node:crypto'
 
+import { fuller, partsOf } from './fuller.mjs'
+
 /** Two computers wrote at the same moment: the next round sees what is there now. */
 export class Changed extends Error {}
 /** A chat this place does not take. */
@@ -15,25 +17,6 @@ export class TooLarge extends Error {}
 
 const digestOf = (text) => createHash('sha256').update(text).digest('hex')
 const GONE = '{"gone":'
-
-/** A chat as it travels, in its parts: a line about it, then its file. */
-function partsOf(bytes) {
-  const text = Buffer.from(bytes).toString('utf8')
-  const end = text.indexOf('\n')
-  return { more: JSON.parse(text.slice(0, end)), file: JSON.parse(text.slice(end + 1)) }
-}
-const wordsOf = (message) => `${message.role}\n${String(message.content).replace(/\]\(attachment:[^)]*\)/g, ']')}\n${message.activity?.length ?? 0}`
-
-/** Which of two versions holds all that the other has: 'here', 'there', 'same' or null. */
-export function fuller(here, there) {
-  const [a, b] = [partsOf(here).file, partsOf(there).file]
-  const has = (all) => new Map(all.messages.map((message) => [message.id, wordsOf(message)]))
-  const [ours, theirs] = [has(a), has(b)]
-  const holds = (big, small) => [...small].every(([id, words]) => big.get(id) === words)
-  const [weHold, theyHold] = [holds(ours, theirs), holds(theirs, ours)]
-  if (weHold && theyHold) return a.chat.updatedAt >= b.chat.updatedAt ? 'here' : 'there'
-  return weHold ? 'here' : theyHold ? 'there' : null
-}
 
 /** `{ sent, taken, removed, copied, waiting, problems }`, in chats. Throws only when the place itself does not answer. */
 export async function syncRound({ chats, store, seal, place, device = 'another device', signal }) {

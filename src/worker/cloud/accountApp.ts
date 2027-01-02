@@ -3,7 +3,9 @@
 // computer's own; only its database, files, keys and tools come from here.
 //
 // /api/...                 the app, as far as door.ts lets a phone in
-// /files/<root>/<path>     a file of a chat or project
+// /files/<root>/<path>     a file of a chat or project; PUT keeps one that comes from a guest, with
+//                          ?beside next to another of its name
+// /files/<root>            all of them: [{path, bytes, changedAt}]
 // /find?chat=&path=        what a path in a chat is, or {error}
 
 import { keyRef } from '../../shared/keyStore'
@@ -121,6 +123,16 @@ export function createAccountApp({ storage, secret, id, send, own = [], before, 
     return bytes ? new Response(bytes as Uint8Array<ArrayBuffer>, { headers: { 'content-type': mimeFor(path.at(-1) ?? '') } }) : none(404, 'not_found', 'This file is not here any more.')
   }
 
+  /** The files of a chat or project as a whole, and one more of them. */
+  const all = (kind: string, owner: string) => service(`/files/list?${new URLSearchParams({ kind, owner })}`, {})
+  async function keep([kind = '', owner = '', ...path]: string[], beside: boolean, body: RequestInit['body']): Promise<Response> {
+    // A folder without its chat would take room that nobody can give back.
+    const known = await DB.prepare(`SELECT 1 FROM ${kind === 'project' ? 'projects' : 'conversations'} WHERE id = ?`).bind(owner).first()
+    if (!known) return none(404, 'not_found', 'It is not here any more.')
+    const said = (await (await service(`/files/keep?${new URLSearchParams({ kind, owner, path: path.join('/'), ...(beside ? { beside: '1' } : {}) })}`, { body: body ?? undefined })).json()) as { error?: string }
+    return said.error ? none(400, 'file', said.error) : Response.json({ ok: true })
+  }
+
   /** One request of the person's phone. */
   async function serve(path: string, init: RequestInit = {}): Promise<Response> {
     const { pathname, search: query, searchParams } = new URL(path, ORIGIN)
@@ -134,7 +146,11 @@ export function createAccountApp({ storage, secret, id, send, own = [], before, 
       for (const name of ['content-type', 'accept', 'if-none-match']) if (given.has(name)) headers.set(name, given.get(name)!)
       return ask(`/api${to}${query}`, { method, headers, signal: init.signal, ...(method === 'GET' ? {} : { body: init.body, duplex: 'half' } as RequestInit) })
     }
-    if (method === 'GET' && what === 'files') return file(rest.map(decodeURIComponent))
+    if (what === 'files') {
+      const [kind = '', owner = '', ...path] = rest.map(decodeURIComponent)
+      if (method === 'GET') return path.length ? file([kind, owner, ...path]) : all(kind, owner)
+      if (method === 'PUT' && path.length) return keep([kind, owner, ...path], searchParams.has('beside'), init.body)
+    }
     if (method === 'GET' && what === 'find') return service('/attach', { json: { chat: searchParams.get('chat'), path: searchParams.get('path') } })
     return none(404, 'not_found', 'There is nothing here.')
   }

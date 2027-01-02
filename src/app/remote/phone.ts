@@ -133,7 +133,7 @@ export function connectPhone(secret: string, agent: PhoneAgent = platform().agen
   return {
     transport: {
       kind: 'phone',
-      file: (path) => send(path),
+      file: send,
       send: (path, init) => send(`/api${path}`, init),
       ready: (signal) =>
         new Promise((resolve) => {

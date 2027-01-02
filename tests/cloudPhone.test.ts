@@ -91,7 +91,7 @@ test('a phone talks to its own account and to nobody else’s, also in a browser
 
 test('what needs a computer, and what only the service asks, is refused', async () => {
   const ann = phone((await enter(ANN)).token)
-  for (const [method, path] of [['POST', '/shell'], ['GET', '/mcp'], ['POST', '/schedules'], ['GET', '/sync/chats'], ['PUT', '/providers/chatgpt'], ['GET', '/secrets'], ['GET', '/nothing']] as const) {
+  for (const [method, path] of [['POST', '/shell'], ['GET', '/mcp'], ['POST', '/schedules'], ['GET', '/sync/state/account'], ['PUT', '/sync/chats/none'], ['PUT', '/providers/chatgpt'], ['GET', '/secrets'], ['GET', '/nothing']] as const) {
     const answer = await ann.send(`/api${path}`, { method, ...(method === 'GET' ? {} : { body: '{}' }) })
     expect([path, answer.status, ((await answer.json()) as any).error]).toEqual([path, 403, 'needs-computer'])
   }

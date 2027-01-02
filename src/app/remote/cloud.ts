@@ -4,6 +4,7 @@
 import { setAccountDoor, type AccountDoor } from '../lib/accountDoor'
 import type { AccountPage, SignInOptions, SyncStatus } from '../lib/desktop'
 import { platform } from '../lib/platform'
+import type { TransportRequest } from '../../shared/transport'
 import { toBase64url } from './bytes'
 import type { RemoteConnection, RemoteState } from './connection'
 import { phoneName } from './phoneName'
@@ -165,6 +166,8 @@ export function phoneAccount() {
 
 // ------------------------------------------------------------------ the way to the agent
 
+const only = ({ method, headers, body, signal }: TransportRequest): RequestInit => ({ method, headers, body, signal })
+
 /** Says what is wrong with an answer that did not come from the agent. */
 const isOut = async (response: Response) => response.status === 401 && ((await response.clone().json().catch(() => null)) as { error?: string } | null)?.error === 'signed-out'
 
@@ -224,8 +227,8 @@ export function connectCloud({ service, token }: CloudSaved, { request = (url: s
   return {
     transport: {
       kind: 'cloud',
-      file: (path) => send(path),
-      send: (path, init) => send(`/api${path}`, init && { method: init.method, headers: init.headers, body: init.body, signal: init.signal }),
+      file: (path, init) => send(path, init && only(init)),
+      send: (path, init) => send(`/api${path}`, init && only(init)),
       ready: (signal) =>
         new Promise((resolve) => {
           const now = () => {

@@ -13,6 +13,8 @@ const YES = [
   'POST /providers/opencode/start', 'POST /providers/opencode/poll', 'DELETE /providers/opencode',
   'GET /providers/keys', 'DELETE /providers/keys',
   'GET /search-apis', 'PUT /search-apis', 'POST /search-apis/:id/test',
+  // A guest's chats on their way into an account (src/app/remote/bring.ts).
+  'GET /sync/chats', 'GET /sync/chats/:id', 'POST /sync/chats/:id/bring',
   'POST /phone-jobs/:id/take', 'POST /phone-jobs/:id/alive', 'PUT /phone-jobs/:id/file', 'POST /phone-jobs/:id/done',
 ]
 /** Programs, folders and waits of a computer. */

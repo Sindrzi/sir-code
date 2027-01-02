@@ -374,7 +374,7 @@ describe('the engine', () => {
   test('only what a phone may ask is answered', async () => {
     const app = page()
     expect((await app.ask('GET', '/api/conversations')).status).toBe(200)
-    expect((await app.ask('GET', '/api/sync/chats')).status).toBe(403)
+    expect((await app.ask('GET', '/api/sync/state/account')).status).toBe(403)
     expect((await app.ask('GET', '/else')).status).toBe(404)
   })
 

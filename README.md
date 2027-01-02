@@ -282,7 +282,10 @@ web to Exa, or to the search API you add in Settings → Search.
 - The keys are encrypted, and what opens them is in the Android Keystore.
 - Android puts an app to sleep soon after you leave it. A reply then pauses and goes
   on when you open the app.
-- The chats of a guest do not move into an account yet.
+- Who signs in later can bring the chats along (`src/app/remote/bring.ts`): a copy
+  goes into the account, with pictures, files and projects. Keys, memory and settings
+  stay with the guest. It can be done again at any time. Nothing in the account is
+  lost: a chat that went on in both is kept twice.
 
 It is the same code as in the cloud and on the computer (`src/worker/`), in a worker
 of the page with SQLite in the page's own storage: `mobile/src/engine.ts` and
@@ -365,7 +368,7 @@ The same chats on several computers, one place at a time (Settings → Sync):
   in it after that.
 - Nobody can bring the password back. The chats on your computers stay.
 
-`electron/sync/` has all of it: `engine.mjs` compares and decides, `stores.mjs`,
+`electron/sync/` has all of it: `engine.mjs` and `fuller.mjs` compare and decide, `stores.mjs`,
 `lan.mjs` and `account.mjs` are the places, `seal.mjs` encrypts. The service behind
 the accounts is `src/worker/cloud/`; `cloud/README.md` says how to run your own.
 A build knows its address from `service` in package.json. While that is empty, the

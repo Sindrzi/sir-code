@@ -1,5 +1,6 @@
 import { Cloud, Laptop, Smartphone, type LucideIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { useNavigate } from 'react-router'
 
 import { SettingsIntro } from '../components/SettingsIntro'
 import { Badge, Button, ConfirmDialog, useToast } from '../components/ui'
@@ -15,6 +16,7 @@ const CLOUD = 'Without a computer. Chats, searching the web, pictures, documents
 export function PlaceSettings() {
   const remote = useRemote()
   const toast = useToast()
+  const navigate = useNavigate()
   const [kept, setKept] = useState<{ phone: string | null; cloud: string | null; computer: string | null }>()
   const [asking, setAsking] = useState(false)
   const [leaving, setLeaving] = useState(false)
@@ -37,7 +39,8 @@ export function PlaceSettings() {
       {here === place ? (
         <Badge tone={online ? 'success' : 'neutral'}>{online ? 'In use' : remote.state === 'connecting' ? 'Connecting' : place === 'cloud' ? 'Not reached' : place === 'phone' ? 'Stopped' : 'Away'}</Badge>
       ) : (
-        <Button onClick={() => go(place)}>{kept[place] ? 'Use' : connect}</Button>
+        // A guest signs in where the chats can be brought along.
+        <Button onClick={() => (place === 'cloud' && here === 'phone' && !kept.cloud ? void navigate('/settings?tab=account') : go(place))}>{kept[place] ? 'Use' : connect}</Button>
       )}
     </li>
   )

@@ -43,9 +43,11 @@ To ten sam serwer czatów co w chmurze, uruchomiony w telefonie na jego własnej
 bazie (SQLite w pamięci strony, z drugą kopią w plikach aplikacji). Żądania idą
 przez część natywną, bo dostawcy AI nie odpowiadają stronom w przeglądarce.
 
-Czego jeszcze nie ma: przenoszenia czatów gościa do konta (razem z punktem 2) i
-synchronizacji gościa z telefonu przez Wi‑Fi albo własną chmurę. Zgubiony telefon
-to zgubione czaty; można je eksportować.
+Gość, który się zaloguje, może zabrać czaty: do konta idzie kopia z obrazami,
+plikami i projektami. Klucze, pamięć i ustawienia zostają u gościa.
+
+Czego jeszcze nie ma: synchronizacji gościa z telefonu przez Wi‑Fi albo własną
+chmurę. Bez konta zgubiony telefon to zgubione czaty; można je eksportować.
 
 ### Własny serwer
 
@@ -224,8 +226,8 @@ Każdy punkt to osobny kawałek pracy i działa sam.
 
 1. ~~**Guest na telefonie** na własnym kluczu.~~ Zrobione. Nie potrzebuje usługi,
    płatności ani zgód.
-2. Uruchomienie kont, najpierw tylko dla właściciela (kod jest gotowy), i
-   przenoszenie czatów gościa do konta.
+2. ~~Przenoszenie czatów gościa do konta.~~ Zrobione. Uruchomienie kont, najpierw
+   tylko dla właściciela: kod jest gotowy, czeka na jego zgodę i sposób logowania.
 3. Licznik i trzy okna w `Account`, z testami na rezerwacje i dwa urządzenia naraz.
 4. Modele i obrazy od nas przez tę usługę, tylko dla właściciela, z twardym limitem.
 5. Ekrany: pakiet, paski, karta przy limicie.

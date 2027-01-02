@@ -395,6 +395,24 @@ export function cloudService({ files, outbound, search, projectOf, fileUrl }: Op
     return { output: `Saved ${display(root, target)} (${size(bytes.length)})` }
   }
 
+  /** All of one folder on its way into another account, and a file that came from there. `kind` is chat or project. */
+  const rootFrom = (address: URL) => {
+    const [kind, owner] = [address.searchParams.get('kind'), address.searchParams.get('owner')]
+    if (!isChatId(owner) || (kind !== 'chat' && kind !== 'project')) throw new ToolError('Only a chat or a project has files here.')
+    return kind === 'chat' ? chatRoot(owner) : projectRoot(owner)
+  }
+  /** With `beside`, another file of that name stays, and this one gets a name next to it. */
+  const keep = async (address: URL, body: BodyInit | undefined) => {
+    const [root, path] = [rootFrom(address), cleanPath(address.searchParams.get('path'))]
+    const bytes = new Uint8Array(await new Response(body).arrayBuffer())
+    const there = address.searchParams.has('beside') ? files.read(root, path) : null
+    if (there && there.length === bytes.length && there.every((byte, at) => byte === bytes[at])) return { ok: true }
+    const dot = path.lastIndexOf('.')
+    const cut = dot > path.lastIndexOf('/') + 1 ? dot : path.length
+    write(`${root}\0${there ? `${path.slice(0, cut)} (from the phone)${path.slice(cut)}` : path}`, bytes)
+    return { ok: true }
+  }
+
   /** What is wrong with an entry is for the person to read. */
   const searchSettings = (work: () => Promise<object>) => work().catch((error: Error) => ({ error: error.message }))
 
@@ -420,6 +438,8 @@ export function cloudService({ files, outbound, search, projectOf, fileUrl }: Op
         case '/mentions/upload': return Response.json(await upload(address, request.body))
         case '/job/files': return Response.json(await jobFiles(input))
         case '/job/save': return Response.json(await jobSave(address, request.body))
+        case '/files/list': return Response.json({ items: files.list(rootFrom(address)).filter((entry) => !entry.folder) })
+        case '/files/keep': return Response.json(await keep(address, request.body))
         case '/chats/forget': return Response.json(chats('forget', input))
         case '/chats/copy': return Response.json(chats('copy', input))
         case '/search-apis': return Response.json(await searchSettings(search.list))

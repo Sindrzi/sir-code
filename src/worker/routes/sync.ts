@@ -4,19 +4,21 @@
 // GET    /api/sync/chats/:id        one chat as it travels: a line about it, then its file
 // PUT    /api/sync/chats/:id        the same from another device, in its place here
 // POST   /api/sync/chats/:id/copy   keeps what is here as a chat of its own
+// POST   /api/sync/chats/:id/bring  a guest's chat comes into the account; nothing here is lost for it
 // DELETE /api/sync/chats/:id        it was deleted on another device
 // GET    /api/sync/state/:place     what a place had of each chat when both were last the same
 // PUT    /api/sync/state/:place     the same, changed: {set: [...], drop: [names]}
 // DELETE /api/sync/state/:place
 
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 
+import { fuller } from '../../../electron/sync/fuller.mjs'
 import { ChatFileError, readChatFile } from '../../shared/chatFile'
 import { privateJson } from '../auth'
 import { exportChat, mostChatFile, takeChat } from '../chatFiles'
 import { deleteConversation, duplicateConversation } from '../conversationOps'
 import { id, now } from '../db'
-import type { AppContext } from '../env'
+import type { AppContext, Env } from '../env'
 import { replies } from '../replyRegistry'
 import { WELCOME_CONVERSATION_ID } from '../seed'
 import { bodyText } from './chatFiles'
@@ -62,27 +64,32 @@ async function stamps(db: D1Database, owner: string, only: string | null = null)
 
 sync.get('/chats', async (c) => privateJson(c, { items: await stamps(c.get('db'), c.get('user').sub) }))
 
-sync.get('/chats/:id', async (c) => {
-  const db = c.get('db')
-  const owner = c.get('user').sub
+/** The chat as it travels, or null when it is not here. */
+async function travelling(env: Env, db: D1Database, owner: string, chat: string, later: (work: Promise<unknown>) => void): Promise<ReadableStream<Uint8Array> | null> {
   const row = await db
     .prepare(`SELECT c.pinned, c.archived, c.imported_at, c.imported_from, p.name AS project FROM conversations c LEFT JOIN projects p ON p.id = c.project_id AND p.owner_sub = c.owner_sub WHERE c.owner_sub = ? AND c.id = ?`)
-    .bind(owner, c.req.param('id'))
+    .bind(owner, chat)
     .first<Row>()
+  const found = row && (await exportChat(env, db, owner, chat, undefined, 0))
+  if (!found) return null
+  const more = { pinned: Boolean(row.pinned), archived: Boolean(row.archived), project: row.project ?? null, importedAt: Number(row.imported_at ?? 0), importedFrom: String(row.imported_from ?? '') }
+  const head = new TextEncoder().encode(`${JSON.stringify(more)}\n`)
+  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>()
+  const write = async () => {
+    const writer = writable.getWriter()
+    await writer.write(head)
+    writer.releaseLock()
+    await found.file.pipeTo(writable)
+  }
+  later(write().catch(() => {}))
+  return readable
+}
+
+sync.get('/chats/:id', async (c) => {
   try {
-    const found = row && (await exportChat(c.env, db, owner, c.req.param('id'), undefined, 0))
-    if (!found) return c.json({ error: 'not_found', message: 'This chat no longer exists.' }, 404)
-    const more = { pinned: Boolean(row.pinned), archived: Boolean(row.archived), project: row.project ?? null, importedAt: Number(row.imported_at ?? 0), importedFrom: String(row.imported_from ?? '') }
-    const head = new TextEncoder().encode(`${JSON.stringify(more)}\n`)
-    const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>()
-    const write = async () => {
-      const writer = writable.getWriter()
-      await writer.write(head)
-      writer.releaseLock()
-      await found.file.pipeTo(writable)
-    }
-    c.executionCtx.waitUntil(write().catch(() => {}))
-    return c.body(readable, 200, { 'content-type': 'application/octet-stream', 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' })
+    const chat = await travelling(c.env, c.get('db'), c.get('user').sub, c.req.param('id'), (work) => c.executionCtx.waitUntil(work))
+    if (!chat) return c.json({ error: 'not_found', message: 'This chat no longer exists.' }, 404)
+    return c.body(chat, 200, { 'content-type': 'application/octet-stream', 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' })
   } catch (error) {
     if (error instanceof ChatFileError) return c.json({ error: 'too_large', message: error.message }, 413)
     throw error
@@ -102,10 +109,10 @@ async function projectNamed(db: D1Database, owner: string, name: unknown): Promi
 
 const busy = { error: 'busy', message: 'This chat is working now.' } as const
 
-sync.put('/chats/:id', async (c) => {
+/** `before` sees the text once it is known to be this chat, and may keep it from being taken with an answer of its own. */
+async function take(c: Context<AppContext>, chat: string, before?: (text: string) => Promise<Response | null>): Promise<Response> {
   const db = c.get('db')
   const owner = c.get('user').sub
-  const chat = c.req.param('id')
   const text = await bodyText(c.req.raw, mostChatFile(c.env))
   const end = text?.indexOf('\n') ?? -1
   if (!text || end < 0) return c.json({ error: 'file', message: 'This chat could not be read.' }, 400)
@@ -115,6 +122,8 @@ sync.put('/chats/:id', async (c) => {
     const names = [chat, ...file.messages.map((message) => message.id), ...file.helpers.map((helper) => helper.id)]
     if (file.chat.id !== chat || names.some((name) => !ID.test(name))) return c.json({ error: 'file', message: 'This chat could not be read.' }, 400)
     if (await works(db, owner, chat)) return c.json(busy, 409)
+    const said = await before?.(text)
+    if (said) return said
     const here = await db.prepare(`SELECT p.id, p.name FROM conversations c JOIN projects p ON p.id = c.project_id WHERE c.owner_sub = ? AND c.id = ?`).bind(owner, chat).first<{ id: string; name: string }>()
     const projectId = here && here.name === more.project ? here.id : await projectNamed(db, owner, more.project)
     await takeChat(c.env, db, owner, file, {
@@ -129,16 +138,40 @@ sync.put('/chats/:id', async (c) => {
     if (error instanceof ChatFileError || error instanceof SyntaxError) return c.json({ error: 'file', message: error instanceof ChatFileError ? error.message : 'This chat could not be read.' }, 400)
     throw error
   }
-})
+}
+
+sync.put('/chats/:id', (c) => take(c, c.req.param('id')))
+
+/** Keeps what is here as a chat of its own, and gives its id. */
+async function copy(env: Env, db: D1Database, owner: string, chat: string, title: unknown): Promise<string | null> {
+  const made = await duplicateConversation(env, db, owner, chat)
+  if (made && typeof title === 'string' && title.trim()) await db.prepare(`UPDATE conversations SET title = ? WHERE owner_sub = ? AND id = ?`).bind(title.trim().slice(0, 80), owner, made.id).run()
+  return made?.id ?? null
+}
 
 sync.post('/chats/:id/copy', async (c) => {
   const { title } = ((await c.req.json<unknown>().catch(() => null)) ?? {}) as { title?: unknown }
-  const db = c.get('db')
-  const owner = c.get('user').sub
-  const made = await duplicateConversation(c.env, db, owner, c.req.param('id'))
-  if (!made) return c.json({ error: 'not_found', message: 'This chat no longer exists.' }, 404)
-  if (typeof title === 'string' && title.trim()) await db.prepare(`UPDATE conversations SET title = ? WHERE owner_sub = ? AND id = ?`).bind(title.trim().slice(0, 80), owner, made.id).run()
-  return privateJson(c, { id: made.id })
+  const made = await copy(c.env, c.get('db'), c.get('user').sub, c.req.param('id'), title)
+  return made ? privateJson(c, { id: made }) : c.json({ error: 'not_found', message: 'This chat no longer exists.' }, 404)
+})
+
+// It may have come before and gone on here since. What holds more stays, and
+// when both went on, what is here is kept as a copy.
+sync.post('/chats/:id/bring', (c) => {
+  const chat = c.req.param('id')
+  return take(c, chat, async (given) => {
+    const [db, owner] = [c.get('db'), c.get('user').sub]
+    const found = await travelling(c.env, db, owner, chat, (work) => c.executionCtx.waitUntil(work))
+    if (!found) return null
+    const here = await new Response(found).text()
+    const holds = fuller(here, given)
+    if (holds === 'here') return privateJson(c, { stamp: (await stamps(db, owner, chat))[0]?.stamp ?? '', kept: true })
+    if (holds === null) {
+      const row = await db.prepare(`SELECT title FROM conversations WHERE owner_sub = ? AND id = ?`).bind(owner, chat).first<{ title: string }>()
+      await copy(c.env, db, owner, chat, `${(row?.title ?? '').slice(0, 50)} (from the cloud)`)
+    }
+    return null
+  })
 })
 
 sync.delete('/chats/:id', async (c) => {
