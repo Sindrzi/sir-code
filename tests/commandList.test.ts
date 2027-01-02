@@ -246,10 +246,16 @@ test('whatever reads a command of a call reads all of them', () => {
     'src/worker/planMode.ts',
     'src/worker/rules.ts',
     'src/worker/secrets.ts',
+    'src/worker/waitCall.ts',
+    'src/worker/waiting.ts',
   ])
   // A field `command` taken from an input by hand.
   expect(reads(/\b(input|record|args|given|unknown>\))\??\.command\b|\[['"]command['"]\]|\{[^{}\n]*\bcommand\b[^{}\n]*\}\)? *(=>|= *\(?(input|record|args)\b)/)).toEqual([
+    // Claude Code's own terminal tool, which takes one line and no list.
+    'electron/agent-service.mjs',
+    'electron/claude-agent.mjs',
     'src/shared/commandList.ts',
+    'src/worker/claudeAgent.ts',
     // What the person typed after "!": one line, and typing it was the approval.
     'src/worker/routes/shell.ts',
   ])

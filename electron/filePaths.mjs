@@ -7,7 +7,7 @@ import { readdir, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
-import { chatOfFile } from '../src/shared/chatPlace.ts'
+import { chatOfFile, isChatPlace } from '../src/shared/chatPlace.ts'
 import { trimmed } from '../src/shared/pathText.ts'
 
 const SKIPPED = new Set(['node_modules', '.git', '.venv', 'venv', '__pycache__', '.cache'])
@@ -99,10 +99,10 @@ export function createPathFinder({ root, home = os.homedir(), platform = process
     }
     return []
   }
-  const foldersFor = (base) => [...new Set([...(typeof base === 'string' && base.trim() ? [path.resolve(base.trim())] : []), root])]
+  const foldersFor = (base) => [...new Set([...(typeof base === 'string' && base.trim() ? [isChatPlace(base.trim()) ? path.join(root, base.trim()) : path.resolve(base.trim())] : []), root])]
 
-  /** What a path names: one match, several when only a name was given, or none. */
-  const resolve = async (text, base, chat = '') => {
+  /** What a path names: one match, several when only a name was given, or none. `exact`: only the very place, no file of that name elsewhere. */
+  const resolve = async (text, base, chat = '', exact = false) => {
     const folders = foldersFor(base)
     const forms = readings(text)
     for (const { text: form, line } of forms) {
@@ -111,7 +111,7 @@ export function createPathFinder({ root, home = os.homedir(), platform = process
         if (found) return { matches: [found], line }
       }
     }
-    for (const { text: form, line } of forms) {
+    for (const { text: form, line } of exact ? [] : forms) {
       const matches = await below(form, folders, chat)
       if (matches.length) return { matches, line }
     }

@@ -2,7 +2,7 @@
 // sent to the model: /compact, /cut and /clear change what the next reply can
 // see, /retry, /copy, /export and /continue act on the thread, /new, /stop and
 // /rename control the chat, /usage explains what was spent, /remember saves a fact, /theme changes appearance,
-// while /model and /effort change how the reply is produced and /mode what it
+// while /model, /effort, /fast and /persistent change how the reply is produced and /mode what it
 // may do.
 
 import type { ApprovalMode } from './config'
@@ -18,7 +18,7 @@ export type SlashCommand = {
 export const SLASH_COMMANDS: SlashCommand[] = [
   { name: 'context', usage: '/context', description: 'Show what is filling the context window' },
   { name: 'usage', aliases: ['explain-usage'], usage: '/usage', description: 'See your usage, your plan’s limits and what uses the most' },
-  { name: 'compact', usage: '/compact', description: 'Fold older messages into the summary now' },
+  { name: 'compact', usage: '/compact [what to keep]', description: 'Sum up the chat now and go on from the summary' },
   { name: 'autocompact', usage: '/autocompact <size>', description: 'Compact at this size instead of a full context, e.g. 100k, 400k, 1m or off' },
   { name: 'cut', usage: '/cut <n>', description: 'Keep only the last n messages in the context' },
   { name: 'clear', usage: '/clear', description: 'Start the context fresh; read_history still sees everything' },
@@ -44,6 +44,8 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { name: 'ask', usage: '/ask [message]', description: 'Ask mode: writes, deletes and commands wait for your OK' },
   { name: 'model', usage: '/model [id]', description: 'Change the model, or open the picker' },
   { name: 'effort', usage: '/effort [level]', description: 'Set thinking effort, or open the picker' },
+  { name: 'fast', usage: '/fast [on|off]', description: 'Answer faster for more money, with models that can' },
+  { name: 'persistent', usage: '/persistent [off]', description: 'Work on one task for up to 24 hours, with models that can' },
 ]
 
 /** Whether a command goes by this name; with `start`, whether one of its names begins with it. */

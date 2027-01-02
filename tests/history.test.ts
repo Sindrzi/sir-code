@@ -45,8 +45,8 @@ const row = async () => (await all<{ summary: string; summary_up_to: number }>(`
 const heldSummary = () => {
   let finish = () => {}
   const until = new Promise<void>((resolve) => (finish = resolve))
-  app.names.answer = async () => (await until, 'RECAP')
-  return { finish, asked: async () => { while (!app.names.asked.length) await Bun.sleep(5) } }
+  app.summaries.answer = async () => (await until, 'RECAP')
+  return { finish, asked: async () => { while (!app.summaries.asked.length) await Bun.sleep(5) } }
 }
 
 test('/cut counts only what is still in the context', async () => {
@@ -99,6 +99,7 @@ test('a summary that a reply makes on its way does not undo a /clear either', as
   await chat()
   for (let n = 0; n < 12; n++) await run(`INSERT INTO messages (id, owner_sub, conversation_id, role, content, created_at) VALUES (?, 'me', 'c', ?, ?, ?)`, `m${n}`, n % 2 ? 'assistant' : 'user', `story${n} ${'long '.repeat(8_000)}`, 10 + n)
   await run(`UPDATE conversations SET titled = 1`)
+  await run(`INSERT INTO user_settings (owner_sub, compact_at, updated_at) VALUES ('me', 64000, 1)`)
   const summary = heldSummary()
   const reply = say({ conversationId: 'c', content: 'go on' })
   await summary.asked()
@@ -114,10 +115,10 @@ test('/compact keeps asides from the model that sums up', async () => {
   await message(0, 1)
   await message(1, 1)
   await stories(2, 9)
-  app.names.answer = async () => 'RECAP'
-  expect(await (await context({ action: 'compact' })).json()).toMatchObject({ summarized: 1, kept: 6 })
-  expect(app.names.asked.join()).toContain('story2')
-  expect(app.names.asked.join()).not.toMatch(/story[01]\b/)
+  expect(await (await context({ action: 'compact' })).json()).toMatchObject({ summarized: 7, kept: 0 })
+  const asked = JSON.stringify(app.summaries.asked)
+  expect(asked).toContain('story2')
+  expect(asked).not.toMatch(/story[01]\b/)
 })
 
 test('a regenerated reply counts again, and copies, imports and deletions change nothing', async () => {

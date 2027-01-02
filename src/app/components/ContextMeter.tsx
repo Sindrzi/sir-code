@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import type { ContextBreakdown, ContextItem, ContextPart, ContextPartId } from '../../shared/contextTypes'
 import { JOINED_NOTE } from '../../shared/projectMemory'
+import type { ChatKind } from '../../shared/types'
 import { api } from '../lib/api'
 import { cx } from '../lib/cx'
 import { isPhone } from '../lib/platform'
@@ -49,6 +50,7 @@ export function ContextMeter({
   conversationId,
   projectId,
   folder,
+  kind,
   model,
   busy,
   open,
@@ -61,6 +63,8 @@ export function ContextMeter({
   projectId?: string | null
   /** The folder a new chat will work in, when it is not the project's. */
   folder?: string | null
+  /** Of a chat that has not begun yet. */
+  kind?: ChatKind
   model: string
   busy: boolean
   open: boolean
@@ -72,10 +76,10 @@ export function ContextMeter({
   // Once the chat exists, the server knows its folder.
   const draft = (!conversationId && folder) || null
   const query = useQuery({
-    queryKey: ['conversation', id, 'context', model, projectId ?? null, draft],
+    queryKey: ['conversation', id, 'context', model, projectId ?? null, draft, conversationId ? null : (kind ?? null)],
     queryFn: () =>
       api<ContextBreakdown>(
-        `/conversations/${id}/context?${new URLSearchParams({ model, ...(projectId ? { project: projectId } : {}), ...(draft ? { folder: draft } : {}) }).toString()}`,
+        `/conversations/${id}/context?${new URLSearchParams({ model, ...(projectId ? { project: projectId } : {}), ...(draft ? { folder: draft } : {}), ...(!conversationId && kind === 'chat' ? { kind } : {}) }).toString()}`,
       ),
     // Changing the model keeps the last figures on screen; another chat does not.
     placeholderData: (previous, from) => (from?.queryKey[1] === id ? previous : undefined),
@@ -207,7 +211,7 @@ export function ContextMeter({
                 type="button"
                 onClick={() => void compactNow()}
                 disabled={busy || compacting || !conversationId}
-                title={busy ? 'Wait for the current reply to finish' : 'Fold older messages into the summary (/compact)'}
+                title={busy ? 'Wait for the current reply to finish' : 'Sum up the chat and go on from there (/compact)'}
                 className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-[9px] border border-line px-2.5 text-[12px] font-medium text-fg transition-colors hover:border-line-strong hover:bg-surface-2 disabled:opacity-45"
               >
                 <Minimize2 className="size-3.5" />

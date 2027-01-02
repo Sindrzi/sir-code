@@ -8,7 +8,7 @@ const phone = (yes = true) => {
   const kept = new Map<string, string>()
   const asked: string[] = []
   const device = {
-    ...({ scanCode: null, saveText: null } as unknown as Platform),
+    ...({ scanCode: null, saveFile: null } as unknown as Platform),
     phone: true,
     keys: { get: async (name: string) => kept.get(name) ?? null, set: async (name: string, value: string) => void kept.set(name, value), remove: async (name: string) => void kept.delete(name) },
     confirmPerson: async (reason: string) => (asked.push(reason), yes),

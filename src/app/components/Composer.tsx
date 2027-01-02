@@ -1,11 +1,11 @@
-import { ArrowUp, ArrowUpRight, AtSign, AudioLines, BookOpenText, Bookmark, Brain, ChartNoAxesColumn, CircleGauge, Copy, Download, Eraser, FilePlus2, FileText, FolderOpen, Hand, Layers, ListChecks, MessageSquareQuote, Mic, Minimize2, Pencil, Play, Plus, RotateCcw, ScanSearch, Scissors, ShieldAlert, SlidersHorizontal, Sparkles, Square, SquareSlash, SquareTerminal, Sun, Target, Undo2 } from 'lucide-react'
+import { ArrowUp, ArrowUpRight, AtSign, AudioLines, BookOpenText, Bookmark, Brain, ChartNoAxesColumn, CircleGauge, Copy, Download, Eraser, FilePlus2, FileText, FolderOpen, Hand, Infinity as Endless, Layers, ListChecks, MessageSquareQuote, Mic, Minimize2, Pencil, Play, Plus, RotateCcw, ScanSearch, Scissors, ShieldAlert, SlidersHorizontal, Sparkles, Square, SquareSlash, SquareTerminal, Sun, Target, Undo2, Zap } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react'
 
-import { DEFAULT_EFFORT, effortLabel, effortNamed, MAX_MESSAGE_CHARS, MODELS, nextApprovalMode, type ApprovalMode } from '../../shared/config'
+import { DEFAULT_EFFORT, effortLabel, effortNamed, MAX_MESSAGE_CHARS, MODELS, nextApprovalMode, parseClaudeAgentModelId, type ApprovalMode, type ModelMode } from '../../shared/config'
 import { compactMentions, shownOffset } from '../../shared/mentions'
 import { commandMatches, modeCommand, parseSlashCommand, SLASH_COMMANDS } from '../../shared/commands'
 import { goalCommand } from '../../shared/goal'
-import type { InputImage } from '../../shared/types'
+import type { ChatKind, InputImage } from '../../shared/types'
 import { useModels } from '../lib/api'
 import { fillCommand, findCustomCommand, takesArguments, usableCommands, type CustomCommand } from '../../shared/customCommands'
 import { boxButtons, composerMode, factFromPrompt } from '../lib/composerKeys'
@@ -18,6 +18,7 @@ import { onOfferedFiles } from '../lib/phone'
 import { isTouch, usePhone } from '../lib/phoneLayout'
 import { skillsForMenu, useSkills } from '../lib/skills'
 import { wordsFor } from '../lib/returnedWords'
+import { noComputer } from '../lib/transport'
 import { rememberTyped, useComposerKeys } from '../lib/useComposerKeys'
 import { useComposerMentions } from '../lib/useComposerMentions'
 import { checkAgain, dictate, dropNote, openBox, sendWaits, sentFrom, useDictations } from '../lib/dictations'
@@ -33,8 +34,8 @@ import { SpokenText } from './SpokenText'
 import { Popover, useToast } from './ui'
 
 /** A row of the "/" list: a command of the app, one kept in a file, or a skill. */
-type MenuEntry = { name: string; usage: string; description: string; skill?: boolean; custom?: CustomCommand }
-const groupOf = (entry: MenuEntry) => (entry.skill ? 'Skills' : entry.custom ? 'Your commands' : 'Slash commands')
+type MenuEntry = { name: string; usage: string; description: string; skill?: boolean; custom?: CustomCommand; /** One of Claude Code's own. */ claude?: boolean }
+const groupOf = (entry: MenuEntry) => (entry.claude ? 'Claude' : entry.skill ? 'Skills' : entry.custom ? 'Your commands' : 'Slash commands')
 
 const MODE_TOAST: Record<ApprovalMode, string> = {
   ask: 'Ask mode: risky tools wait for your OK.',
@@ -48,6 +49,7 @@ export function Composer({
   onChange: setFull,
   conversationId,
   workdir,
+  kind,
   projectId,
   onSend,
   onQueue,
@@ -64,6 +66,9 @@ export function Composer({
   onModelChange,
   effort,
   onEffortChange,
+  modelMode,
+  costLimit,
+  onModelModeChange,
   approvals,
   onApprovalsChange,
   onCommand,
@@ -85,6 +90,8 @@ export function Composer({
   /** Where @ looks for files: the saved chat, or what a new one will use. */
   conversationId?: string
   workdir?: string | null
+  /** Of a chat that has not begun yet. */
+  kind?: ChatKind
   projectId?: string | null
   onSend: (content?: string, images?: InputImage[]) => void
   /** A message typed while a reply is running waits for its turn. */
@@ -106,6 +113,10 @@ export function Composer({
   onModelChange: (id: string) => void
   effort: string
   onEffortChange: (id: string) => void
+  /** Fast or persistent, and the most a persistent reply may cost. */
+  modelMode: ModelMode | ''
+  costLimit: number
+  onModelModeChange: (mode: ModelMode | '', costLimit?: number) => void
   /** Whether dangerous tools wait for the person's OK. */
   approvals: ApprovalMode
   /** False when the change was not allowed. */
@@ -164,6 +175,8 @@ export function Composer({
     ask: Hand,
     model: Sparkles,
     effort: Brain,
+    fast: Zap,
+    persistent: Endless,
   } as const
   const ref = useRef<HTMLTextAreaElement>(null)
   const commandList = useRef<HTMLUListElement>(null)
@@ -173,12 +186,13 @@ export function Composer({
   const [menuClosed, setMenuClosed] = useState(false)
   const [modelOpen, setModelOpen] = useState(false)
   const [effortOpen, setEffortOpen] = useState(false)
+  const [askingPersistent, setAskingPersistent] = useState(false)
   const [contextOpen, setContextOpen] = useState(false)
   const wide = useWide()
   const phone = usePhone()
   const [error, setError] = useState<string | null>(null)
   const [attaching, setAttaching] = useState(false)
-  const place = useMemo(() => ({ conversationId, workdir, projectId }), [conversationId, workdir, projectId])
+  const place = useMemo(() => ({ conversationId, workdir, projectId, kind, chat: draftOf }), [conversationId, workdir, projectId, kind, draftOf])
   // `value` is the text as shown, with @[names]; `full` is what gets sent.
   const mentions = useComposerMentions({ chat: draftOf, full, setFull, input: ref, place, disabled, onError: setError })
   const { value, onChange, files, addAttachments } = mentions
@@ -335,14 +349,18 @@ export function Composer({
   const { data: skillList } = useSkills(target, typingCommand)
   const commandFiles = useCommands(target, value.startsWith('/'))
   const custom = commandFiles.data?.commands ?? []
+  const claudes = parseClaudeAgentModelId(model) ? (modelData?.claude?.commands ?? []) : []
   const commandMenu: MenuEntry[] =
     typingCommand && !menuClosed
       ? [
-          ...SLASH_COMMANDS.filter((command) => commandMatches(command, value.slice(1).toLowerCase(), true)),
+          ...SLASH_COMMANDS.filter((command) => commandMatches(command, value.slice(1).toLowerCase(), true) && !(noComputer() && ['memory', 'init'].includes(command.name))),
           ...usableCommands(custom)
             .filter((command) => command.name.startsWith(value.slice(1).toLowerCase()) || (value.length > 2 && command.name.includes(`:${value.slice(1).toLowerCase()}`)))
             .map((command) => ({ name: command.name, usage: `/${command.name}${command.argumentHint ? ` ${command.argumentHint}` : ''}`, description: command.description, custom: command })),
           ...skillsForMenu(skillList?.skills ?? [], value.slice(1)).filter((skill) => !findCustomCommand(`/${skill.call}`, custom)).map((skill) => ({ name: skill.call, usage: `/${skill.call}`, description: skill.description, skill: true })),
+          ...claudes
+            .filter(({ name }) => name.toLowerCase().startsWith(value.slice(1).toLowerCase()) && !findCustomCommand(`/${name}`, custom) && !SLASH_COMMANDS.some((command) => command.name === name))
+            .map(({ name, description, hint }) => ({ name, usage: `/${name}${hint ? ` ${hint}` : ''}`, description, claude: true })),
         ]
       : []
   // With more commands than fit, keep the arrow-key selection visible.
@@ -418,6 +436,28 @@ export function Composer({
       setError(null)
       return true
     }
+    if (command.name === 'fast' || command.name === 'persistent') {
+      const word = arg.toLowerCase()
+      const name = modelInfo?.name ?? model
+      if (word && word !== 'on' && word !== 'off') setError(`Usage: /${command.name} [on|off]`)
+      else if (word === 'off') {
+        if (modelMode === command.name) onModelModeChange('')
+        onChange('')
+        setError(null)
+      } else if (command.name === 'fast' ? !modelInfo?.fast : !modelInfo?.persistent) {
+        setError(command.name === 'persistent' && modelInfo?.persistentByKey ? 'Persistent mode needs an OpenAI API key. Signing in with ChatGPT does not have it.' : `${name} has no ${command.name === 'fast' ? 'Fast' : 'persistent'} mode.`)
+      } else {
+        if (command.name === 'fast') onModelModeChange(!word && modelMode === 'fast' ? '' : 'fast')
+        // The same question as with the button.
+        else {
+          setEffortOpen(true)
+          setAskingPersistent(true)
+        }
+        onChange('')
+        setError(null)
+      }
+      return true
+    }
     if (command.name === 'goal') {
       const wanted = goalCommand(arg)
       if ('error' in wanted) {
@@ -462,7 +502,7 @@ export function Composer({
 
   const pick = (command: MenuEntry) => {
     if (command.custom && !takesArguments(command.custom)) return fill(command.custom, '')
-    if (command.skill || command.custom) {
+    if (command.skill || command.custom || command.claude) {
       onChange(`/${command.name} `)
       setMenuClosed(true)
       return
@@ -623,7 +663,7 @@ export function Composer({
           <ul ref={commandList} role="listbox" aria-label="Slash commands" className="scrollbar-thin max-h-[min(60vh,26rem)] overflow-y-auto overscroll-contain">
             {commandMenu.map((command, index) => {
               const heading = index > 0 && groupOf(command) !== groupOf(commandMenu[index - 1])
-              const Icon = command.skill ? Layers : command.custom ? FileText : slashIcons[command.name as keyof typeof slashIcons]
+              const Icon = command.claude ? SquareTerminal : command.skill ? Layers : command.custom ? FileText : slashIcons[command.name as keyof typeof slashIcons]
               return (
                 <li key={command.usage} role="presentation">
                   {heading && <div className="px-2.5 pb-1 pt-2.5 text-[11px] font-medium uppercase tracking-[0.05em] text-faint">{groupOf(command)}</div>}
@@ -670,7 +710,7 @@ export function Composer({
           rows={1}
           value={value}
           disabled={disabled}
-          placeholder={`${placeholder ?? 'Message'}${wide && !disabled ? '   / commands · ! shell · # memory · ↑ history' : ''}`}
+          placeholder={`${placeholder ?? 'Message'}${wide && !disabled ? `   / commands · ${kind === 'chat' ? '' : '! shell · '}# memory · ↑ history` : ''}`}
           aria-label="Message"
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={onKeyDown}
@@ -809,11 +849,11 @@ export function Composer({
                   Commands and skills…
                 </button>
                 <hr className="my-1" />
-                {Boolean(modelInfo?.efforts.length) && (
+                {Boolean(modelInfo?.efforts.length || modelInfo?.fast || modelInfo?.persistent) && (
                   <button type="button" onClick={() => openFromMenu(setEffortOpen)} className={menuRow}>
                     <Brain className="size-4 text-faint" />
-                    Thinking effort
-                    <span className="ml-auto text-faint">{effort === DEFAULT_EFFORT ? 'Default' : effortLabel(effort)}</span>
+                    {modelInfo?.efforts.length ? 'Thinking effort' : 'Speed'}
+                    <span className="ml-auto text-faint">{modelMode === 'persistent' ? 'Persistent' : modelMode === 'fast' ? 'Fast' : effort === DEFAULT_EFFORT ? 'Default' : effortLabel(effort)}</span>
                   </button>
                 )}
                 <button type="button" onClick={() => openFromMenu(setContextOpen)} className={menuRow}>
@@ -834,20 +874,27 @@ export function Composer({
           )}
         </div>
         <div className="flex min-w-0 items-center gap-0.5">
-          <ContextMeter
+          {/* Claude Agent keeps its own context, which this meter knows nothing of. */}
+          {!parseClaudeAgentModelId(model) && <ContextMeter
             conversationId={chatId}
             projectId={projectId}
             folder={workdir}
+            kind={kind}
             model={model}
             busy={busy}
             open={contextOpen}
             onOpenChange={setContextOpen}
             onCompact={onCompact}
-          />
+          />}
           <EffortPicker
             model={model}
             value={effort}
             onChange={onEffortChange}
+            mode={modelMode}
+            costLimit={costLimit}
+            onModeChange={onModelModeChange}
+            asking={askingPersistent}
+            onAsk={setAskingPersistent}
             disabled={disabled}
             open={effortOpen}
             onOpenChange={setEffortOpen}

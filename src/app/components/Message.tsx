@@ -16,6 +16,7 @@ import { ReplySpeed } from './ReplySpeed'
 import { MentionedMedia, mentionsToLinks } from './MentionChip'
 import { Mark } from './Shell'
 import { SecretNotices } from './SecretNotices'
+import { SaveLink, ShownAudio, ShownImage, ShownVideo } from './Shown'
 import { Sources } from './Sources'
 import { MoveBatchButton, MoveToBackgroundButton } from './MoveToBackground'
 import { groupSteps, type BatchStep } from '../lib/batch'
@@ -199,13 +200,13 @@ function Attachments({ items: all }: { items: MessageAttachment[] }) {
         <div key={`${item.url}-${index}`} className="max-w-[540px] overflow-hidden rounded-tile border border-line bg-surface">
           {item.kind === 'image' ? (
             <button type="button" onClick={() => openAttachmentPreview(previews, index)} title={`Enlarge ${item.name}`} className="block w-full cursor-zoom-in bg-surface-2">
-              <img src={item.url} alt={item.name} loading="lazy" className="max-h-[380px] w-full object-contain" />
+              <ShownImage src={item.url} alt={item.name} loading="lazy" className="max-h-[380px] w-full object-contain" />
             </button>
           ) : item.kind === 'video' ? (
-            <video src={item.url} controls preload="metadata" className="max-h-[380px] w-full bg-black" />
+            <ShownVideo src={item.url} controls preload="metadata" className="max-h-[380px] w-full bg-black" />
           ) : item.kind === 'audio' ? (
             <div className="px-3 pt-3">
-              <audio src={item.url} controls className="w-full" />
+              <ShownAudio src={item.url} controls className="w-full" />
             </div>
           ) : (
             <button type="button" onClick={() => openAttachmentPreview(previews, index)} title={`Open ${item.name}`} className="flex w-full items-center gap-2.5 px-3 py-3 text-left transition-colors hover:bg-surface-2">
@@ -222,13 +223,13 @@ function Attachments({ items: all }: { items: MessageAttachment[] }) {
           )}
           <div className="flex items-center gap-2 border-t border-line px-3 py-2">
             <p className="min-w-0 flex-1 truncate text-[12px] text-muted">{item.caption ?? item.name}</p>
-            <a
+            <SaveLink
               href={item.downloadUrl}
-              download={item.name}
+              name={item.name}
               className="inline-flex h-7 shrink-0 items-center gap-1 rounded-[8px] border border-line px-2 text-[12px] font-medium text-fg transition-colors hover:bg-surface-2"
             >
               <Download className="size-3.5" /> Download
-            </a>
+            </SaveLink>
           </div>
         </div>
       ))}
@@ -267,6 +268,7 @@ export function AssistantMessage({
   onContinue,
   error,
   onRetry,
+  onGoOn,
   dim,
   fileChanges,
 }: {
@@ -299,6 +301,8 @@ export function AssistantMessage({
   onContinue?: () => void
   error?: string | null
   onRetry?: () => void
+  /** Takes the place of trying again where the reply only came to its limit. */
+  onGoOn?: () => void
   /** An aside (/btw): shown, but not part of what the model remembers. */
   dim?: boolean
   /** The line about files this reply changed. */
@@ -386,7 +390,12 @@ export function AssistantMessage({
         {error && (
           <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-danger">
             <span className="min-w-0 break-words">{withLinks(error)}</span>
-            {onRetry && (
+            {onGoOn && (
+              <button type="button" onClick={onGoOn} className="font-medium underline underline-offset-2 hover:text-fg">
+                Go on
+              </button>
+            )}
+            {onRetry && !onGoOn && (
               <button type="button" onClick={onRetry} className="font-medium underline underline-offset-2 hover:text-fg">
                 Try again
               </button>

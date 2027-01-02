@@ -7,7 +7,7 @@ import { ChatGptUnread, MissingModel } from '../components/ChatGptModels'
 import { ProviderMark } from '../components/ProviderMark'
 import { Button, Input, Spinner, useToast } from '../components/ui'
 import { useModels } from '../lib/api'
-import { isPhone } from '../lib/platform'
+import { byComputer } from '../lib/platform'
 import { cx } from '../lib/cx'
 import { MODEL_STORAGE_KEY, modelCountLabel, modelProviders, pickModel, whyNot } from '../lib/modelGroups'
 
@@ -98,7 +98,7 @@ export function Models() {
               className="h-10 pl-9 text-[13px]"
             />
           </div>
-          {!isPhone() && (
+          {!byComputer() && (
             <Button className="shrink-0" onClick={() => navigate('/settings?tab=providers')}>
               <Plus /> Add provider
             </Button>
@@ -120,7 +120,7 @@ export function Models() {
             </span>
             <p className="mt-3 text-[13.5px] font-medium">No models yet</p>
             <p className="mt-1 text-[12.5px] text-faint">Connect an API key to add its models to this list.</p>
-            {!isPhone() && (
+            {!byComputer() && (
               <Button className="mt-4" size="sm" onClick={() => navigate('/settings?tab=providers')}>
                 <Plus /> Connect a provider
               </Button>
@@ -168,7 +168,7 @@ export function Models() {
                   )
                 })}
               </div>
-              {!isPhone() && <Link
+              {!byComputer() && <Link
                 to="/settings?tab=providers"
                 className="mt-2 hidden items-center gap-1 px-1 text-[11.5px] font-medium text-muted underline-offset-2 hover:text-fg hover:underline md:inline-flex"
               >

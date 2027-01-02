@@ -13,6 +13,7 @@ import { isOwnTool } from '../shared/ownTools'
 import { inputRecord } from '../shared/plan'
 import type { PlanDecision } from '../shared/types'
 import type { ToolDef } from './tools'
+import { waitedCall } from './waitCall'
 
 export { parsePlan } from '../shared/plan'
 
@@ -210,6 +211,8 @@ const SOMETIMES: Record<string, Check> = {
   computer_use_windows: oneOf('action', ['list', 'apps']),
   computer_use_ocr: without('click'),
   computer_use_ui: oneOf('action', ['tree', 'find']),
+  // Judged by the call it repeats, see planAllows. One that cannot start says why itself.
+  wait_for: (input) => waitedCall('wait_for', input) === null,
 }
 
 /** Every tool plan mode can use, with the check its input must pass. */
@@ -221,6 +224,8 @@ export const PLAN_TOOLS: ReadonlyMap<string, Check | null> = new Map<string, Che
  */
 export function planAllows(name: string, input: unknown, readers?: ReadonlySet<string>): boolean {
   if (savesElsewhere(input)) return false
+  const waited = waitedCall(name, input)
+  if (waited) return planAllows(waited.name, waited.input, readers)
   if (isMcpTool(name) || isOwnTool(name)) return readers?.has(name) ?? false
   const check = PLAN_TOOLS.get(name)
   if (check === undefined) return false
@@ -240,6 +245,7 @@ const HINTS: Record<string, string> = {
     'In plan mode run_command takes plain read-only commands inside the chat’s folder (ls, cat, rg, find, git status, git log, git diff…), one or a list, each with no pipes, redirection, variables, secrets or options that write. Use read_file, grep and find_files for the rest.',
   git: 'In plan mode git only shows things: no options that write a file or run a program, and no arguments that create, move or delete a branch, tag, remote or stash.',
   http_request: 'In plan mode only GET and HEAD requests are allowed.',
+  wait_for: 'In plan mode wait_for repeats only calls that plan mode allows by themselves.',
   request_secret: 'Say in the plan which key or password the work needs; ask for it once the plan is approved.',
 }
 

@@ -1,10 +1,9 @@
-import { AudioLines, Bell, Brain, Check, ChevronRight, Database, Download, Folder, Gauge, Globe, Keyboard, KeyRound, Laptop, Link2, MapPin, Monitor, Moon, Plus, Search, Server, ShieldCheck, SlidersHorizontal, Smartphone, Sparkles, Sun, Trash2, UserRound, Users } from 'lucide-react'
+import { AudioLines, Bell, Brain, Check, ChevronRight, CircleUser, Database, Download, Folder, Gauge, Globe, Keyboard, KeyRound, Laptop, Link2, MapPin, Monitor, Moon, Plus, RefreshCw, Search, Server, ShieldCheck, SlidersHorizontal, Smartphone, Sparkles, Sun, Trash2, UserRound, Users } from 'lucide-react'
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 
 import {
   COMPACT_STOPS,
-  DAILY_MESSAGE_LIMIT,
   DEFAULT_COMPACT_TOKENS,
   DEFAULT_MODEL,
   DEFAULT_SUBAGENT_DEPTH,
@@ -20,17 +19,22 @@ import type { ApprovalMode } from '../../shared/config'
 import { AlwaysOnTools } from '../components/AlwaysOnTools'
 import { useApprovalOptions } from '../components/ApprovalPicker'
 import { BackgroundSettings } from '../components/BackgroundSettings'
+import { ShotShortcut } from '../components/ShotShortcut'
+import { UninstallSettings } from '../components/UninstallSettings'
 import { MemorySettings } from '../components/MemorySettings'
 import { ModelPicker } from '../components/ModelPicker'
 import { NotificationSettings } from '../components/NotificationSettings'
+import { AccountSettings } from '../components/AccountSettings'
 import { PhoneSettings } from '../components/PhoneSettings'
+import { SyncSettings } from '../components/SyncSettings'
 import { useProjectDialogs } from '../components/ProjectDialogs'
 import { ProfileSettings } from '../components/ProfileSettings'
 import { ProvidersSettings } from '../components/ProvidersSettings'
 import { SearchSettings } from '../components/SearchSettings'
 import { PermissionRules } from '../components/PermissionRules'
 import { SecretsView } from '../components/SecretsView'
-import { ComputerSettings } from '../remote/ComputerSettings'
+import { inPhone, noComputer } from '../lib/transport'
+import { PlaceSettings } from '../remote/PlaceSettings'
 import { SettingsIntro } from '../components/SettingsIntro'
 import { UpdateSettings } from '../components/UpdateParts'
 import { VoiceSettings } from '../components/VoiceSettings'
@@ -38,13 +42,13 @@ import { Badge, Button, ConfirmDialog, Spinner, useToast } from '../components/u
 import { Switch } from '../components/McpView'
 import { useConversations, useDeleteAllConversations, useMe, useModels, useProjects, useSaveSettings, useSettings } from '../lib/api'
 import { readApprovalMode, writeApprovalMode } from '../lib/approvals'
-import { mayUseMode } from '../lib/platform'
-import { SHORTCUT_GROUPS } from '../../shared/shortcuts'
-import { isPhone } from '../lib/platform'
+import { byComputer, isPhone, mayUseMode } from '../lib/platform'
+import { SHORTCUT_GROUPS, SHOT_LABEL } from '../../shared/shortcuts'
 import { projectsByActivity } from '../lib/projects'
 import { cx } from '../lib/cx'
 import { desktop } from '../lib/desktop'
 import { untilLabel } from '../lib/format'
+import { useSync } from '../lib/sync'
 import { readTheme, writeTheme, type Theme } from '../lib/theme'
 import { readWebSettings, subscribeWebSettings, writeWebSettings, type WebSettings } from '../lib/webSettings'
 
@@ -52,12 +56,14 @@ import { readWebSettings, subscribeWebSettings, writeWebSettings, type WebSettin
 const THEMES: { id: Theme; label: string; description: string; Icon: typeof Sun }[] = [
   { id: 'light', label: 'Light', description: 'Warm paper and soft shadows.', Icon: Sun },
   { id: 'dark', label: 'Dark', description: 'Warm graphite, easier at night.', Icon: Moon },
-  { id: 'system', label: 'System', description: 'Follow the computer setting.', Icon: Monitor },
+  { id: 'system', label: 'System', description: 'Follow the setting of this device.', Icon: Monitor },
 ]
 
 export const SETTINGS_SECTIONS = [
-  { id: 'computer', label: 'Computer', Icon: Laptop },
+  { id: 'computer', label: 'Where it works', Icon: Laptop },
   { id: 'profile', label: 'Profile', Icon: UserRound },
+  { id: 'account', label: 'Account', Icon: CircleUser },
+  { id: 'sync', label: 'Sync', Icon: RefreshCw },
   { id: 'personalization', label: 'Personalization', Icon: Sparkles },
   { id: 'security', label: 'Security', Icon: ShieldCheck },
   { id: 'secrets', label: 'Secrets', Icon: KeyRound },
@@ -74,10 +80,11 @@ export const SETTINGS_SECTIONS = [
   { id: 'data', label: 'Data', Icon: Database },
 ] as const
 
-/** The pages that work here. A phone shows its computer, and only what the computer lets
- * it change; only the desktop app can connect a phone. */
+/** The pages that work here. A phone that shows a computer has only what the computer lets
+ * it change, and one without a computer what there is without it; only the desktop app can connect a phone or keep chats in another place. */
 const ON_PHONE = ['computer', 'profile', 'security', 'secrets', 'memory', 'voice', 'general']
-export const settingsPages = () => SETTINGS_SECTIONS.filter(({ id }) => (isPhone() ? ON_PHONE.includes(id) : id !== 'computer' && (id !== 'phone' || desktop()?.phone) && (id !== 'updates' || desktop()?.updates)))
+const ALONE = ['computer', 'profile', 'account', 'personalization', 'security', 'memory', 'search', 'providers', 'voice', 'general', 'data']
+export const settingsPages = () => SETTINGS_SECTIONS.filter(({ id }) => (isPhone() ? (byComputer() ? ON_PHONE : ALONE).includes(id) : id !== 'computer' && (id !== 'phone' || desktop()?.phone) && ((id !== 'account' && id !== 'sync') || desktop()?.sync) && (id !== 'updates' || desktop()?.updates)))
 
 type TabId = (typeof SETTINGS_SECTIONS)[number]['id']
 
@@ -86,6 +93,8 @@ export function Settings() {
   const toast = useToast()
   const navigate = useNavigate()
   const [confirm, setConfirm] = useState(false)
+  const sync = useSync()
+  const synced = Boolean(sync?.place || (isPhone() && !inPhone() && sync?.account))
   const [params, setParams] = useSearchParams()
   // The open tab lives in the URL, so a refresh or the back button lands on the
   // same page and a link to Settings can point at one section.
@@ -240,7 +249,8 @@ export function Settings() {
       </div>
     )
   }
-  const usedPercent = Math.min(100, Math.round((me.usage.used / DAILY_MESSAGE_LIMIT) * 100))
+  const { used, limit: daily } = me.usage
+  const usedPercent = daily === null ? 0 : Math.min(100, Math.round((used / daily) * 100))
   const connections: { label: string; ok: boolean; detail: string; action?: React.ReactNode }[] = [
     {
       label: 'Built-in API',
@@ -299,7 +309,7 @@ export function Settings() {
             aria-labelledby={`settings-tab-${tab}`}
             className="mt-6 flex min-w-0 flex-col gap-8 md:mt-0"
           >
-        {tab === 'computer' && <ComputerSettings />}
+        {tab === 'computer' && <PlaceSettings />}
         {tab === 'profile' && <ProfileSettings />}
         {tab === 'updates' && <UpdateSettings />}
         {tab === 'secrets' && <SecretsView />}
@@ -309,7 +319,7 @@ export function Settings() {
           <SettingsIntro
             Icon={Sun}
             title="Appearance"
-            description="Warm paper by day, warm graphite at night. System follows your computer while Sir Code is open."
+            description="Warm paper by day, warm graphite at night. System follows your device while Sir Code is open."
           />
           <div role="radiogroup" aria-label="Theme" className="mt-3 grid gap-2 sm:grid-cols-3">
             {THEMES.map(({ id, label, description, Icon }) => {
@@ -348,25 +358,29 @@ export function Settings() {
         </section>
 
         <section className={cx(tab !== 'general' && 'hidden')}>
-          <SettingsIntro Icon={Gauge} title="Usage" description="Replies used today, and when the allowance starts again." />
+          <SettingsIntro Icon={Gauge} title="Usage" description={daily === null ? 'Sir Code sets no limit here. Your AI provider has its own limits and prices.' : 'Replies used today, and when the allowance starts again.'} />
           <div className="mt-3 rounded-card border border-line/70 bg-surface p-5 shadow-card">
             <div className="flex items-end justify-between gap-4">
               <div>
                 <p className="text-[28px] font-semibold leading-none tracking-[-0.025em] tabular-nums">
-                  {me.usage.used}
-                  <span className="ml-1.5 text-[15px] font-normal tracking-normal text-faint">/ {DAILY_MESSAGE_LIMIT}</span>
+                  {used}
+                  {daily !== null && <span className="ml-1.5 text-[15px] font-normal tracking-normal text-faint">/ {daily}</span>}
                 </p>
                 <p className="mt-1.5 text-[12.5px] text-muted">replies today</p>
               </div>
-              <p className="pb-0.5 text-right text-[12px] text-faint">Resets {untilLabel(me.usage.resetsAt)}</p>
+              {daily !== null && <p className="pb-0.5 text-right text-[12px] text-faint">Resets {untilLabel(me.usage.resetsAt)}</p>}
             </div>
-            <div className="mt-5 h-2 overflow-hidden rounded-full bg-surface-2">
-              <div className="h-full rounded-full bg-fg transition-[width] duration-500" style={{ width: `${usedPercent}%` }} />
-            </div>
-            <div className="mt-2.5 flex items-center justify-between gap-3 text-[11.5px] tabular-nums text-faint">
-              <span>{usedPercent}% used</span>
-              <span>{Math.max(0, DAILY_MESSAGE_LIMIT - me.usage.used)} left today</span>
-            </div>
+            {daily !== null && (
+              <>
+                <div className="mt-5 h-2 overflow-hidden rounded-full bg-surface-2">
+                  <div className="h-full rounded-full bg-fg transition-[width] duration-500" style={{ width: `${usedPercent}%` }} />
+                </div>
+                <div className="mt-2.5 flex items-center justify-between gap-3 text-[11.5px] tabular-nums text-faint">
+                  <span>{usedPercent}% used</span>
+                  <span>{Math.max(0, daily - used)} left today</span>
+                </div>
+              </>
+            )}
           </div>
         </section>
 
@@ -408,7 +422,7 @@ export function Settings() {
           <SettingsIntro
             Icon={SlidersHorizontal}
             title="Context"
-            description="When a chat grows past this many tokens, older messages are folded into a summary. That happens between turns, never in the middle of a reply. If the chat's model has a smaller context window, Sir Code compacts a little below it so the answer still fits. /autocompact 400k in a chat sets any size."
+            description="When a chat grows past this many tokens, its own model sums it up and goes on from the summary, also in the middle of long work. If the model has a smaller context window, Sir Code compacts before that is full. /compact does it now, and takes a note on what to keep. /autocompact 400k in a chat sets any size."
           />
           <div className="mt-3 rounded-card bg-surface p-4 shadow-card">
             <div className="flex items-baseline justify-between gap-3">
@@ -430,7 +444,7 @@ export function Settings() {
               <span>1M</span>
             </div>
             <div className="mt-2 flex flex-wrap gap-1.5">
-              {[COMPACT_STOPS[0], 64_000, COMPACT_STOPS[COMPACT_STOPS.length - 1]].map((value) => (
+              {[COMPACT_STOPS[0], DEFAULT_COMPACT_TOKENS, COMPACT_STOPS[COMPACT_STOPS.length - 1]].map((value) => (
                 <button
                   key={value}
                   type="button"
@@ -446,7 +460,7 @@ export function Settings() {
               ))}
             </div>
             <div className="mt-3 flex items-center justify-between gap-3">
-              <span className="text-[11.5px] text-faint">Default is 64k.</span>
+              <span className="text-[11.5px] text-faint">Default is {compactLabel(DEFAULT_COMPACT_TOKENS)}.</span>
               <Button
                 onClick={() =>
                   saveSettings.mutate(
@@ -520,6 +534,10 @@ export function Settings() {
           <NotificationSettings />
         </div>
 
+        {/* Made when opened: what they typed, and a code, should not wait behind another page. */}
+        {tab === 'account' && <AccountSettings />}
+        {tab === 'sync' && <SyncSettings />}
+
         <div className={cx(tab !== 'phone' && 'hidden')}>
           <PhoneSettings />
         </div>
@@ -532,7 +550,7 @@ export function Settings() {
           <SearchSettings />
         </div>
 
-        {!isPhone() && (
+        {!byComputer() && (
           <div className={cx(tab !== 'providers' && 'hidden')}>
             <ProvidersSettings />
           </div>
@@ -548,24 +566,28 @@ export function Settings() {
             <div key={group.name} className="mt-4">
               <h3 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-faint">{group.name}</h3>
               <ul className="mt-2 divide-y divide-line rounded-card bg-surface shadow-card">
-                {group.items.map((item) => (
-                  <li key={item.label} className="flex items-center gap-4 px-4 py-3">
-                    <div className="min-w-0 flex-1">
-                      <p className="text-[13.5px] font-medium">{item.label}</p>
-                      {item.description && <p className="mt-0.5 text-[12px] leading-relaxed text-faint">{item.description}</p>}
-                    </div>
-                    <kbd className="shrink-0 rounded-[6px] border border-line bg-surface-2 px-2 py-1 font-mono text-[11.5px] text-muted">
-                      {item.keys.join(' + ')}
-                    </kbd>
-                  </li>
-                ))}
+                {group.items.map((item) =>
+                  item.label === SHOT_LABEL && desktop()?.shot ? (
+                    <ShotShortcut key={item.label} />
+                  ) : (
+                    <li key={item.label} className="flex items-center gap-4 px-4 py-3">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[13.5px] font-medium">{item.label}</p>
+                        {item.description && <p className="mt-0.5 text-[12px] leading-relaxed text-faint">{item.description}</p>}
+                      </div>
+                      <kbd className="shrink-0 rounded-[6px] border border-line bg-surface-2 px-2 py-1 font-mono text-[11.5px] text-muted">
+                        {item.keys.join(' + ')}
+                      </kbd>
+                    </li>
+                  ),
+                )}
               </ul>
             </div>
           ))}
         </section>
         {tab === 'voice' && <VoiceSettings />}
 
-        <section className={cx((tab !== 'general' || isPhone()) && 'hidden')}>
+        <section className={cx((tab !== 'general' || byComputer()) && 'hidden')}>
           <SettingsIntro
             Icon={Users}
             title="Subagents"
@@ -627,7 +649,7 @@ export function Settings() {
           </div>
         </section>
 
-        <section className={cx((tab !== 'general' || isPhone()) && 'hidden')}>
+        <section className={cx((tab !== 'general' || byComputer()) && 'hidden')}>
           <SettingsIntro title="Goals" description="After each reply to a /goal, a model checks whether the goal is met. A cheaper one saves tokens; a stronger one judges better." />
           <div className="mt-3 rounded-card bg-surface p-4 shadow-card">
             <div role="radiogroup" aria-label="Model that checks goals" className="flex flex-wrap items-center gap-2">
@@ -647,12 +669,12 @@ export function Settings() {
                   {own ? 'The chat’s model' : 'Another model'}
                 </button>
               ))}
-              {settings?.goalModel && <ModelPicker value={settings.goalModel} onChange={changeGoalModel} disabled={saveSettings.isPending} />}
+              {settings?.goalModel && <ModelPicker noAgent value={settings.goalModel} onChange={changeGoalModel} disabled={saveSettings.isPending} />}
             </div>
           </div>
         </section>
 
-        <div className={cx((tab !== 'general' || isPhone()) && 'hidden')}>
+        <div className={cx((tab !== 'general' || byComputer()) && 'hidden')}>
           <AlwaysOnTools />
         </div>
 
@@ -681,7 +703,7 @@ export function Settings() {
         </section>
 
         <section className={cx(tab !== 'data' && 'hidden')}>
-          <SettingsIntro Icon={Database} title="Data" description="Chats and messages stored by this window. Removing them cannot be undone." />
+          <SettingsIntro Icon={Database} title="Data" description={inPhone() ? 'Your chats on this phone. There is no other copy, so removing them cannot be undone.' : noComputer() ? 'Your chats in the cloud, the same on every device you sign in on. Removing them cannot be undone.' : 'Chats and messages stored by this window. Removing them cannot be undone.'} />
           <div className="mt-3 flex items-center justify-between gap-4 rounded-card border border-danger/25 bg-danger-soft/35 p-4 shadow-card">
             <div className="flex min-w-0 items-start gap-3">
               <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-[8px] bg-danger-soft text-danger">
@@ -689,13 +711,14 @@ export function Settings() {
               </span>
               <div className="min-w-0">
                 <p className="text-[13.5px] font-medium">Delete all chats</p>
-                <p className="mt-0.5 text-[12.5px] leading-relaxed text-faint">Removes every conversation and message for good.</p>
+                <p className="mt-0.5 text-[12.5px] leading-relaxed text-faint">Removes every conversation and message for good{noComputer() && !inPhone() && ', also from your other devices'}.</p>
               </div>
             </div>
             <Button variant="danger" onClick={() => setConfirm(true)}>
               Delete
             </Button>
           </div>
+          {tab === 'data' && <UninstallSettings />}
         </section>
           </div>
         </div>
@@ -704,7 +727,7 @@ export function Settings() {
         open={confirm}
         onClose={() => setConfirm(false)}
         title="Delete all chats?"
-        description="Every conversation is removed for good."
+        description={synced ? 'Every conversation is removed for good, here and in the place where your chats are synced, so from your other computers too.' : 'Every conversation is removed for good.'}
         confirmLabel="Delete everything"
         loading={clear.isPending}
         onConfirm={() =>

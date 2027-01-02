@@ -42,8 +42,8 @@ export const realOf = (target) => {
   }
 }
 
-/** The desktop app's sign-ins, keys and paired phones. */
-const PRIVATE_DATA = /^(?:(?:chatgpt-auth|search-apis)\.json|preview-token|phone)(?:$|[\\/.: ])/i
+/** The desktop app's sign-ins, keys, paired phones and the place of the chats. */
+const PRIVATE_DATA = /^(?:(?:chatgpt-auth|search-apis)\.json|preview-token|phone|sync)(?:$|[\\/.: ])/i
 /** Folders looked through for a `.sircode` before a project is moved or deleted. */
 const MOST_FOLDERS = 5_000
 const SKIPPED = new Set(['node_modules', '.git'])

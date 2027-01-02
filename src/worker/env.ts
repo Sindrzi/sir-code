@@ -25,6 +25,21 @@ export interface Env {
   // The cloud's own file and tool service, in place of the computer's. It must
   // heed the request's signal like fetch. Absent on the computer.
   SERVICE?: (path: string, request: ServiceRequest) => Promise<Response>
+  /** The tools there are, when not all: in the cloud, and for a chat in Chat mode (chatTools.ts). */
+  TOOLS?: ReadonlySet<string>
+  /** Files only in the folder of this chat (shared/chatPlace.ts). */
+  OWN_FILES?: string
+  // What is different without a computer. Absent on one.
+  CLOUD?: {
+    /** The app runs in the person's phone itself, not at the service. */
+    phone?: true
+    /** Why an address may not be a provider's, or null. */
+    refuse(address: string): string | null
+    /** Whether its work was let go on purpose, because no phone was there, and not cut off. */
+    paused(): boolean
+    /** How often a running reply is written down, in ms. Every row written counts against the day's. */
+    draftEvery: number
+  }
 }
 
 /** The single local identity that owns chats, memory and settings. */

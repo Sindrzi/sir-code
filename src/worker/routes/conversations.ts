@@ -1,22 +1,21 @@
 import { Hono } from 'hono'
 
-import { CONTEXT_SUMMARY_CHARS, DEFAULT_EFFORT, effortNamed, isApprovalMode, isEffortLevel } from '../../shared/config'
-import { AiError, capabilitiesOf, missingChatgptModel, resolveModel, upkeepModel } from '../ai'
+import { CLAUDE_AGENT_MIX, DEFAULT_COMPACT_TOKENS, DEFAULT_EFFORT, effortNamed, isApprovalMode, isCostLimit, isEffortLevel, isModelMode, otherKind } from '../../shared/config'
+import { AiError, capabilitiesOf, missingChatgptModel, resolveModel } from '../ai'
 import { privateJson } from '../auth'
 import { saveMode } from '../chatMode'
-import { messageForModel, summaryLine } from '../context'
+import { compactPoint, fromMessages, lastRequest, longestSummary, reserveOf, withLastWords, writeSummary } from '../compact'
+import { messageForModel } from '../context'
 import { deleteConversation, duplicateConversation } from '../conversationOps'
 import { id, mapConversation, mapMessage, now } from '../db'
 import type { AppContext } from '../env'
 import { clearGoal, pauseGoal } from '../goals'
 import { replies } from '../replyRegistry'
 import { sideMeter } from '../sideUsage'
-import { summarize } from '../summary'
 import { tellName } from '../title'
 import { conversationUsage } from '../usage'
 
 /** `/compact` keeps this many newest messages word for word. */
-const COMPACT_KEEP = 6
 
 /** Roughly the prompt size in tokens, for the line a command leaves behind. */
 const sizeOf = (texts: string[]) => Math.ceil(texts.reduce((total, text) => total + text.length, 0) / 4)
@@ -124,8 +123,17 @@ conversations.get('/:id/usage', async (c) => {
 })
 
 conversations.post('/:id/duplicate', async (c) => {
-  const conversation = await duplicateConversation(c.env, c.get('db'), c.get('user').sub, c.req.param('id'))
+  const [db, owner] = [c.get('db'), c.get('user').sub]
+  // The copy may go on with a model of the other kind: Claude Agent, or one of this app's own.
+  const input = await c.req.json<{ model?: unknown }>().catch(() => ({ model: undefined }))
+  const target = input.model === undefined ? null : await resolveModel(c.env, owner, input.model)
+  if (input.model !== undefined && !target) return c.json({ error: 'model', message: 'Unknown model.' }, 400)
+  const conversation = await duplicateConversation(c.env, db, owner, c.req.param('id'))
   if (!conversation) return c.json({ error: 'Not found.' }, 404)
+  if (target) {
+    conversation.model = target.id
+    await db.prepare(`UPDATE conversations SET model = ?, effort = '' WHERE owner_sub = ? AND id = ?`).bind(target.id, owner, conversation.id).run()
+  }
   return privateJson(c, { conversation })
 })
 
@@ -133,10 +141,12 @@ conversations.patch('/:id', async (c) => {
   const db = c.get('db')
   const owner = c.get('user').sub
   const conversationId = c.req.param('id')
-  const input = await c.req.json<{ title?: unknown; model?: unknown; effort?: unknown; pinned?: unknown; projectId?: unknown; archived?: unknown; workdir?: unknown }>().catch(() => ({}) as {
+  const input = await c.req.json<{ title?: unknown; model?: unknown; effort?: unknown; modelMode?: unknown; costLimit?: unknown; pinned?: unknown; projectId?: unknown; archived?: unknown; workdir?: unknown }>().catch(() => ({}) as {
     title?: unknown
     model?: unknown
     effort?: unknown
+    modelMode?: unknown
+    costLimit?: unknown
     pinned?: unknown
     projectId?: unknown
     archived?: unknown
@@ -155,6 +165,7 @@ conversations.patch('/:id', async (c) => {
   if (input.model !== undefined) {
     const known = await resolveModel(c.env, owner, input.model)
     if (!known) return c.json({ error: 'Unknown model.' }, 400)
+    if (otherKind(known.id, model) && (await db.prepare(`SELECT 1 FROM messages WHERE owner_sub = ? AND conversation_id = ? AND role = 'assistant' LIMIT 1`).bind(owner, existing.id).first())) return c.json({ error: 'model', message: CLAUDE_AGENT_MIX }, 400)
     model = known.id
   }
   // Chosen while a reply runs, it counts from the next one on.
@@ -163,6 +174,24 @@ conversations.patch('/:id', async (c) => {
     const level = typeof input.effort === 'string' ? effortNamed(input.effort) : ''
     if (level !== DEFAULT_EFFORT && !isEffortLevel(level)) return c.json({ error: 'effort', message: 'Unknown thinking effort.' }, 400)
     effort = level === DEFAULT_EFFORT ? '' : level
+  }
+  // Another model goes on with Fast where it has that, and never by itself with persistent.
+  let modelMode = isModelMode(existing.model_mode) ? existing.model_mode : ''
+  let costLimit = Number(existing.cost_limit ?? 0)
+  if (input.modelMode !== undefined) {
+    if (input.modelMode !== '' && !isModelMode(input.modelMode)) return c.json({ error: 'mode', message: 'Unknown way to work.' }, 400)
+    if (input.costLimit !== undefined && input.costLimit !== 0 && !isCostLimit(input.costLimit)) return c.json({ error: 'limit', message: 'Give the limit in dollars, above 0.' }, 400)
+    modelMode = input.modelMode
+    costLimit = modelMode === 'persistent' && isCostLimit(input.costLimit) ? input.costLimit : 0
+  }
+  const setsMode = input.modelMode !== undefined || (Boolean(modelMode) && model !== existing.model)
+  if (setsMode && modelMode) {
+    const target = await resolveModel(c.env, owner, model)
+    const can = target && (await capabilitiesOf(c.env, target))
+    if (!(modelMode === 'fast' ? can?.fast : input.modelMode === 'persistent' && can?.persistent)) {
+      if (input.modelMode) return c.json({ error: 'mode', message: `${can?.name ?? target?.name ?? model} does not have this.` }, 400)
+      modelMode = ''
+    }
   }
   const chosenAt = input.model !== undefined || input.effort !== undefined ? now() : Number(existing.model_at ?? 0)
   // Null leaves these too: another request may be changing them.
@@ -197,8 +226,8 @@ conversations.patch('/:id', async (c) => {
     } else return c.json({ error: 'workdir', message: 'Invalid folder.' }, 400)
   }
   await db
-    .prepare(`UPDATE conversations SET title = COALESCE(?, title), titled = MAX(titled, ?), model = CASE WHEN ? THEN ? ELSE model END, effort = CASE WHEN ? THEN ? ELSE effort END, model_at = MAX(model_at, ?), pinned = COALESCE(?, pinned), project_id = CASE WHEN ? THEN ? ELSE project_id END, archived = COALESCE(?, archived), workdir = CASE WHEN ? THEN ? ELSE workdir END WHERE owner_sub = ? AND id = ?`)
-    .bind(title, title === null ? 0 : 1, input.model === undefined ? 0 : 1, model, input.effort === undefined ? 0 : 1, effort, chosenAt, pinned === null ? null : Number(pinned), input.projectId === undefined ? 0 : 1, projectId, archived === null ? null : Number(archived), input.workdir === undefined ? 0 : 1, workdir, owner, conversationId)
+    .prepare(`UPDATE conversations SET title = COALESCE(?, title), titled = MAX(titled, ?), model = CASE WHEN ? THEN ? ELSE model END, effort = CASE WHEN ? THEN ? ELSE effort END, model_mode = CASE WHEN ? THEN ? ELSE model_mode END, cost_limit = CASE WHEN ? THEN ? ELSE cost_limit END, model_at = MAX(model_at, ?), pinned = COALESCE(?, pinned), project_id = CASE WHEN ? THEN ? ELSE project_id END, archived = COALESCE(?, archived), workdir = CASE WHEN ? THEN ? ELSE workdir END WHERE owner_sub = ? AND id = ?`)
+    .bind(title, title === null ? 0 : 1, input.model === undefined ? 0 : 1, model, input.effort === undefined ? 0 : 1, effort, setsMode ? 1 : 0, modelMode, setsMode ? 1 : 0, modelMode === 'persistent' ? costLimit : 0, chosenAt, pinned === null ? null : Number(pinned), input.projectId === undefined ? 0 : 1, projectId, archived === null ? null : Number(archived), input.workdir === undefined ? 0 : 1, workdir, owner, conversationId)
     .run()
   if (title !== null) tellName(conversationId, title)
   // Put away with its goal: the reply that works on it stops too.
@@ -215,7 +244,7 @@ conversations.post('/:id/context', async (c) => {
   const conversationId = c.req.param('id')
   const row = await db.prepare(`SELECT * FROM conversations WHERE owner_sub = ? AND id = ?`).bind(owner, conversationId).first<Record<string, unknown>>()
   if (!row) return c.json({ error: 'Not found.' }, 404)
-  const input = await c.req.json<{ action?: unknown; keep?: unknown }>().catch(() => ({}) as { action?: unknown; keep?: unknown })
+  const input = await c.req.json<{ action?: unknown; keep?: unknown; focus?: unknown }>().catch(() => ({}) as { action?: unknown; keep?: unknown; focus?: unknown })
   const action = input.action
   if (action !== 'compact' && action !== 'cut' && action !== 'clear') return c.json({ error: 'Unknown context action.' }, 400)
 
@@ -277,35 +306,27 @@ conversations.post('/:id/context', async (c) => {
     return privateJson(c, { conversation: mapConversation(updated!), cut: active.length - keep, kept: keep })
   }
 
-  // compact: fold everything older than the newest few messages into the summary.
-  const older = active.slice(0, Math.max(0, active.length - COMPACT_KEEP))
-  if (!older.length) {
-    return privateJson(c, { conversation: mapConversation(row), summarized: 0, kept: active.length })
-  }
-  const own = await resolveModel(c.env, owner, row.model)
-  if (!own) return c.json({ error: 'summary', message: (await missingChatgptModel(c.env, owner, row.model)) ?? 'This chat\'s model is no longer connected. Choose another model, then compact.' }, 400)
-  const writer = upkeepModel(c.env, own)
-  let previous = summaryText
-  let covered = summaryUpTo
-  let summarized = 0
-  let batch: string[] = []
-  let size = 0
-  const flush = async () => {
-    if (!batch.length) return
-    previous = await summarize(c.env, writer, conversationId, previous, batch.join('\n'), sideMeter(c.env, db, owner, { conversationId, kind: 'summary', model: writer.id }))
-    summarized += batch.length
-    batch = []
-    size = 0
-  }
+  // compact: the chat's own model sums everything up, and the next reply goes on from there.
+  if (active.length < 2) return privateJson(c, { conversation: mapConversation(row), summarized: 0, kept: active.length })
+  const model = await resolveModel(c.env, owner, row.model)
+  if (!model) return c.json({ error: 'summary', message: (await missingChatgptModel(c.env, owner, row.model)) ?? 'This chat\'s model is no longer connected. Choose another model, then compact.' }, 400)
+  if (model.kind === 'agent') return c.json({ error: 'summary', message: 'Claude keeps its own record of this chat and compacts it by itself when it gets long.' }, 400)
+  const window = (await capabilitiesOf(c.env, model))?.context ?? 0
+  const settings = await db.prepare(`SELECT compact_at FROM user_settings WHERE owner_sub = ?`).bind(owner).first<{ compact_at: number }>()
+  const covered = active.at(-1)!.createdAt
+  // Its last request, with the results of its tools and in the provider's cache; out of the database after a restart.
+  const last = lastRequest(conversationId, model.id, summaryUpTo, active)
+  let written: string
   try {
-    for (const message of older) {
-      const line = summaryLine(message)
-      if (batch.length && size + line.length > CONTEXT_SUMMARY_CHARS) await flush()
-      batch.push(line)
-      size += line.length
-      covered = message.createdAt
-    }
-    await flush()
+    const text = await writeSummary(c.env, {
+      model, messages: last?.messages ?? fromMessages(active, summaryText), tools: last?.tools, session: conversationId,
+      effort: last ? last.effort : isEffortLevel(row.effort) ? row.effort : undefined,
+      focus: typeof input.focus === 'string' ? input.focus : '',
+      room: window && window - Math.min(20_000, Math.round(reserveOf(window) * 0.6)),
+      longest: longestSummary(compactPoint(Number(settings?.compact_at) || DEFAULT_COMPACT_TOKENS, window)),
+      spent: sideMeter(c.env, db, owner, { conversationId, kind: 'summary', model: model.id }),
+    })
+    written = withLastWords(text, active)
   } catch (error) {
     if (!(error instanceof AiError)) throw error
     return c.json({ error: 'summary', message: `The chat was not compacted. ${error.message}` }, 502)
@@ -316,18 +337,18 @@ conversations.post('/:id/context', async (c) => {
     (
       await db
         .prepare(`SELECT id, content FROM messages WHERE owner_sub = ? AND id IN (SELECT value FROM json_each(?))`)
-        .bind(owner, JSON.stringify(older.map((message) => message.id)))
+        .bind(owner, JSON.stringify(active.map((message) => message.id)))
         .all<{ id: string; content: string }>()
     ).results.map((message) => [message.id, message.content]),
   )
-  const written =
-    older.every((message) => still.get(message.id) === message.content) &&
-    (await db.prepare(`UPDATE conversations SET summary = ?, summary_up_to = ? WHERE owner_sub = ? AND id = ? AND summary = ? AND summary_up_to = ?`).bind(previous, covered, owner, conversationId, summaryText, summaryUpTo).run()).meta.changes
-  if (!written) return c.json({ error: 'changed', message: 'The chat was not compacted. Its context changed while the summary was being written, and that change stands.' }, 409)
-  const after = sizeOf([previous, ...active.slice(summarized).map((message) => messageForModel(message))])
+  const saved =
+    active.every((message) => still.get(message.id) === message.content) &&
+    (await db.prepare(`UPDATE conversations SET summary = ?, summary_up_to = ? WHERE owner_sub = ? AND id = ? AND summary = ? AND summary_up_to = ?`).bind(written, covered, owner, conversationId, summaryText, summaryUpTo).run()).meta.changes
+  if (!saved) return c.json({ error: 'changed', message: 'The chat was not compacted. Its context changed while the summary was being written, and that change stands.' }, 409)
+  const after = sizeOf([written])
   await mark('compact', `${short(before)} in → ${short(after)} out`)
   const updated = await db.prepare(`SELECT * FROM conversations WHERE owner_sub = ? AND id = ?`).bind(owner, conversationId).first<Record<string, unknown>>()
-  return privateJson(c, { conversation: mapConversation(updated!), summarized, kept: active.length - summarized })
+  return privateJson(c, { conversation: mapConversation(updated!), summarized: active.length, kept: 0 })
 })
 
 conversations.delete('/:id', async (c) => {

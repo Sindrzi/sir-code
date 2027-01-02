@@ -10,7 +10,8 @@ import type { Project } from '../../shared/types'
 import { useConversations, useCreateProject, useDeleteProject, useProjectConversations, useSecretCount, useUpdateProject } from '../lib/api'
 import { cx } from '../lib/cx'
 import { desktop } from '../lib/desktop'
-import { isPhone } from '../lib/platform'
+import { byComputer } from '../lib/platform'
+import { noComputer } from '../lib/transport'
 import { changedFields, deletedText, deletionText, keepInstructions, projectChats } from '../lib/projects'
 import { leaveFreely } from './LeaveGuard'
 import { Button, ConfirmDialog, Dialog, Input, useToast } from './ui'
@@ -64,7 +65,7 @@ function ProjectForm({ open, project, options, onClose }: { open: boolean; proje
   const [name, setName] = useState(project?.name ?? '')
   const [folder, setFolder] = useState(project?.path ?? '')
   const [instructions, setInstructions] = useState(project?.instructions ?? '')
-  const phone = isPhone()
+  const phone = byComputer()
   const bridge = desktop()
   const saving = create.isPending || update.isPending
 
@@ -93,7 +94,7 @@ function ProjectForm({ open, project, options, onClose }: { open: boolean; proje
       open={open}
       onClose={onClose}
       title={project ? (phone ? 'Rename project' : 'Edit project') : 'New project'}
-      description={project ? undefined : 'Its chats share a folder, instructions, memory and secrets.'}
+      description={project ? undefined : noComputer() ? 'Its chats share instructions, files and memory.' : 'Its chats share a folder, instructions, memory and secrets.'}
       width={520}
       footer={
         <>
@@ -113,7 +114,7 @@ function ProjectForm({ open, project, options, onClose }: { open: boolean; proje
           <p className="text-[12px] text-faint">Its folder and instructions can only be set on your computer.</p>
         ) : (
           <>
-            <div>
+            {!noComputer() && <div>
               <span className="mb-1 block text-[12.5px] font-medium">Folder</span>
               <span className="flex gap-2">
                 <Input
@@ -139,7 +140,7 @@ function ProjectForm({ open, project, options, onClose }: { open: boolean; proje
                 )}
               </span>
               <span className="mt-1 block text-[11.5px] text-faint">Its chats work inside this folder. Without one, they may use the whole computer.</span>
-            </div>
+            </div>}
             <div>
               <span className="mb-1 block text-[12.5px] font-medium">Instructions</span>
               <InstructionsField value={instructions} onChange={setInstructions} rows={6} />

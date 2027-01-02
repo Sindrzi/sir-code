@@ -1,10 +1,10 @@
-import type { ChatGptList, ModelInfo } from '../../shared/types'
-import { DEFAULT_EFFORT, DEFAULT_MODEL, parseChatgptModelId } from '../../shared/config'
+import type { ChatGptList, ClaudeList, ModelInfo } from '../../shared/types'
+import { DEFAULT_EFFORT, DEFAULT_MODEL, parseChatgptModelId, parseClaudeAgentModelId } from '../../shared/config'
 
 /** The model a new chat starts with, shared by the composer and the Models page. */
 export const MODEL_STORAGE_KEY = 'model'
 
-export type ModelProviderKind = 'builtin' | 'chatgpt' | 'connection'
+export type ModelProviderKind = 'builtin' | 'chatgpt' | 'claude' | 'connection'
 
 export type ModelProvider = {
   id: string
@@ -17,12 +17,14 @@ export type ModelProvider = {
 const DEFAULT_NAMES: Record<ModelProviderKind, string> = {
   builtin: 'Built-in',
   chatgpt: 'ChatGPT',
+  claude: 'Claude Agent',
   connection: 'Connected API',
 }
 
 const DESCRIPTIONS: Record<ModelProviderKind, string> = {
   builtin: 'The API that ships with Sir Code',
   chatgpt: 'Your ChatGPT plan, signed in from this app',
+  claude: 'Claude Code on this computer, with your Claude account',
   connection: 'An API you connected',
 }
 
@@ -32,6 +34,7 @@ const DESCRIPTIONS: Record<ModelProviderKind, string> = {
  */
 export function providerKindOf(model: ModelInfo): { id: string; kind: ModelProviderKind } {
   if (model.id.startsWith('cg:')) return { id: 'chatgpt', kind: 'chatgpt' }
+  if (model.id.startsWith('ca:')) return { id: 'claude', kind: 'claude' }
   if (model.id.startsWith('p:')) {
     const rest = model.id.slice(2)
     const slash = rest.indexOf('/')
@@ -75,17 +78,21 @@ export function modelCountLabel(count: number) {
   return `${count} ${count === 1 ? 'model' : 'models'}`
 }
 
+const staysChosen = (id: string) => Boolean(parseChatgptModelId(id) ?? parseClaudeAgentModelId(id))
+/** What a model without an entry in the list is called. */
+export const bareModelName = (id: string) => parseChatgptModelId(id) ?? (parseClaudeAgentModelId(id) ? `Claude Agent (${parseClaudeAgentModelId(id)})` : null)
+
 /**
  * The model a new chat should use: the saved one while the API offers it, else
  * the default, else the first available model. Before the list arrives (empty)
- * nothing changes, so a slow /models never resets the choice. A ChatGPT model
- * stays chosen when it is gone (see missingModel).
+ * nothing changes, so a slow /models never resets the choice. A ChatGPT or Claude
+ * Agent model stays chosen when it is gone (see missingModel).
  */
 export function pickModel(saved: string | null, models: Pick<ModelInfo, 'id' | 'available'>[]): string {
   const fallback = saved && saved.trim() ? saved : DEFAULT_MODEL
   if (!models.length) return fallback
   const ready = (id: string) => models.some((m) => m.id === id && m.available)
-  if (saved && (ready(saved) || parseChatgptModelId(saved))) return saved
+  if (saved && (ready(saved) || staysChosen(saved))) return saved
   if (ready(DEFAULT_MODEL)) return DEFAULT_MODEL
   return models.find((m) => m.available)?.id ?? fallback
 }
@@ -102,21 +109,26 @@ export function resolveSavedModel(saved: string | null, models: Pick<ModelInfo, 
   return { use, persist: use !== saved && models.length > 0 && !listed }
 }
 
-/** The model an existing chat runs on: its own while the API still lists it, else the composer's. A ChatGPT model stays, see missingModel. */
+/** The model an existing chat runs on: its own while the API still lists it, else the composer's. A ChatGPT or Claude Agent model stays, see missingModel. */
 export function chatModel(conversationModel: string | null | undefined, fallback: string, models: Pick<ModelInfo, 'id'>[]): string {
   if (!conversationModel) return fallback
-  if (!models.length || models.some((m) => m.id === conversationModel) || parseChatgptModelId(conversationModel)) return conversationModel
+  if (!models.length || models.some((m) => m.id === conversationModel) || staysChosen(conversationModel)) return conversationModel
   return fallback
 }
 
 /** What GET /models answers. */
-export type ModelsPage = { items: ModelInfo[]; chatgpt?: ChatGptList }
+export type ModelsPage = { items: ModelInfo[]; chatgpt?: ChatGptList; claude?: ClaudeList }
 
 /**
- * What to say when a chosen ChatGPT model is not there, or null. It is never
+ * What to say when a chosen model of a signed-in account is not there, or null. It is never
  * swapped by itself: another model may be paid for in another way.
  */
 export function missingModel(id: string, page: ModelsPage | undefined): string | null {
+  if (parseClaudeAgentModelId(id) && page && !page.claude?.reading) {
+    const entry = page.items.find((model) => model.id === id)
+    if (entry?.available) return null
+    return page.claude?.problem ?? 'Claude Agent does not offer this model now. Look under Settings → AI providers, or choose another model.'
+  }
   const model = parseChatgptModelId(id)
   if (!model || !page || page.items.some((entry) => entry.id === id)) return null
   if (page.chatgpt === 'off') return `${model} needs your ChatGPT account, and you are not signed in to it.`

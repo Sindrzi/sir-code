@@ -13,8 +13,8 @@
 import { spawn } from 'node:child_process'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash, createHmac, randomBytes } from 'node:crypto'
-import { createReadStream, existsSync, realpathSync } from 'node:fs'
-import { chmod, lstat, readFile, readdir, realpath, stat, statfs } from 'node:fs/promises'
+import { createReadStream, existsSync, readFileSync, realpathSync } from 'node:fs'
+import { chmod, lstat, open, readFile, readdir, realpath, stat, statfs } from 'node:fs/promises'
 import { connect } from 'node:net'
 import { createServer } from 'node:http'
 import os from 'node:os'
@@ -25,9 +25,12 @@ import { migrateLegacyDir } from './legacy.mjs'
 import { attachBrowserBridge } from './browser-bridge.mjs'
 import { runBrowserTool, BROWSER_TOOL_NAMES } from './browser-control.mjs'
 import { hostOfChat } from './chatPages.mjs'
+import { createClaudeAgent } from './claude-agent.mjs'
+import { createClaudeCloud } from './claude-cloud.mjs'
+import { createClaudeAgentRoutes, createClaudeSettings } from './claudeAgentRoutes.mjs'
 import { runComputerUse, COMPUTER_USE_TOOL_NAMES } from './computer-use.mjs'
 // Everything that writes comes from here, so a reply's changes can be undone.
-import { commandWatch, cp, createCheckpointRoutes, createCheckpoints, mkdir, recording, rename, replace, rm, rmdir, saveStream, withoutContent, writeFile } from './checkpoints.mjs'
+import { changing, commandWatch, cp, createCheckpointRoutes, createCheckpoints, mkdir, recording, rename, replace, rm, rmdir, saveStream, withoutContent, writeFile } from './checkpoints.mjs'
 import { createRanker, EMBEDDING_VERSION, modelEmbed, vectorFile } from './embeddings.mjs'
 import { isKey, KEY_HEADER, sameKey } from './local-key.mjs'
 import { createSpeech } from './speech.mjs'
@@ -51,22 +54,23 @@ import { fullPath, resolvePaths, shownPath, whichHome } from './resolvePaths.mjs
 import { pageAddress } from './webAddress.mjs'
 import { createSkillFiles } from './skillFiles.mjs'
 import { createSkillPackages } from './skillPackages.mjs'
+import { fileFacts } from './fileFacts.mjs'
 import { commandEnds, commandText, readCommands } from '../src/shared/commandList.ts'
+import { FILE_TOOLS, PICTURE_TOOLS } from '../src/shared/chatToolNames.ts'
 import { chatPlace, isChatPlace, isOthers } from '../src/shared/chatPlace.ts'
+import { durationText } from '../src/shared/fileFacts.ts'
 import { belowKeys, judgeKeys } from '../src/shared/keysFolder.ts'
-import { diffLines, editLines, lineRange, numbered, replaceOnce } from '../src/shared/tools/edits.mjs'
-import { formatFetchedPage, htmlToText } from '../src/shared/tools/pages.mjs'
-import { globToRegExp, matchLines, searchPattern } from '../src/shared/tools/search.mjs'
+import { ARTIFACT_DIR, ARTIFACT_MANIFEST, artifactContent, artifactKindOf, artifactPage, artifactSlug, humanArtifactTitle } from '../src/shared/tools/artifactPages.mjs'
+import { IGNORED, MAX_WHOLE_READ, fileTools, size, textFacts } from '../src/shared/tools/fileTools.mjs'
+import { mimeFor } from '../src/shared/tools/mime.mjs'
 import { ToolError } from '../src/shared/tools/toolError.mjs'
+import { MAX_DOWNLOAD, bodyOf, bodyText, webTools, webUrl } from '../src/shared/tools/webTools.mjs'
 
 export const HOST = '127.0.0.1'
 export const PORT = Number(process.env.SIRCODE_FILES_PORT || 4319)
 
-/** Largest file the agent may write, and largest answer it may read back. */
-const MAX_WRITE = 5_000_000
+/** Largest answer the agent may read back. */
 const MAX_ANSWER = 400_000
-/** Above this a file is only readable in line ranges. */
-const MAX_WHOLE_READ = 20_000_000
 /** A command's output is cut here, and it never runs longer than this. */
 const MAX_OUTPUT = 24_000
 /** The same for a result that goes to a file instead of the model. */
@@ -75,7 +79,6 @@ const MAX_TIMEOUT = 600_000
 /** The deadline of a command in the background. */
 const MAX_BACKGROUND = 7_200_000
 /** Directories never worth walking: noise, and enormous. */
-const IGNORED = new Set(['node_modules', '.git', '.cache', 'dist', '.next', '__pycache__', '.wrangler'])
 
 /**
  * What the keys in preview links are made from, kept across app restarts so
@@ -116,49 +119,6 @@ const VISION_SCRIPT = fileURLToPath(new URL('./image_vision.py', import.meta.url
 const IMAGE_FORMATS = { '.png': 'png', '.jpg': 'jpeg', '.jpeg': 'jpeg', '.webp': 'webp' }
 const IMAGE_MIME = { png: 'image/png', jpeg: 'image/jpeg', webp: 'image/webp' }
 
-const MIME = {
-  '.html': 'text/html; charset=utf-8',
-  '.htm': 'text/html; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.gif': 'image/gif',
-  '.webp': 'image/webp',
-  '.avif': 'image/avif',
-  '.bmp': 'image/bmp',
-  '.ico': 'image/x-icon',
-  '.mp4': 'video/mp4',
-  '.m4v': 'video/mp4',
-  '.webm': 'video/webm',
-  '.ogv': 'video/ogg',
-  '.mov': 'video/quicktime',
-  '.mp3': 'audio/mpeg',
-  '.m4a': 'audio/mp4',
-  '.wav': 'audio/wav',
-  '.ogg': 'audio/ogg',
-  '.oga': 'audio/ogg',
-  '.flac': 'audio/flac',
-  '.aac': 'audio/aac',
-  '.opus': 'audio/ogg',
-  '.mkv': 'video/x-matroska',
-  '.jfif': 'image/jpeg',
-  '.xhtml': 'application/xhtml+xml',
-  '.pdf': 'application/pdf',
-  '.txt': 'text/plain; charset=utf-8',
-  '.md': 'text/plain; charset=utf-8',
-  '.csv': 'text/plain; charset=utf-8',
-  '.log': 'text/plain; charset=utf-8',
-  '.woff': 'font/woff',
-  '.woff2': 'font/woff2',
-}
-
-const mimeFor = (file) => MIME[path.extname(file).toLowerCase()] ?? 'application/octet-stream'
-
 /** The person's keys and passwords; the service sets it up when it starts. */
 let secrets = null
 /** Takes their values out of a text. Goes before every cut, which could leave half a value. */
@@ -196,6 +156,9 @@ const namesSecrets = (given) => {
   return folder >= 0 && /\bown-tools\.json/i.test(text.slice(folder + '.sircod'.length))
 }
 
+/** All that runs here for a chat in Chat mode, whatever is asked. */
+const IN_CHAT_MODE = new Set([...FILE_TOOLS, ...PICTURE_TOOLS])
+
 const escapes = (root, target) => !within(root, target)
 
 /** The app's workspace, where the folder of each chat is; the service sets it when it starts. */
@@ -226,6 +189,8 @@ function inside(root, relative, { folder = false, writes = false } = {}) {
   if (unclear) throw new ToolError(unclear)
   const target = sharedRoot && isChatPlace(raw) ? path.resolve(sharedRoot, raw) : fullPath(root, raw, homeFolder)
   if (isOwnPlace(target)) return target
+  // All of them passed above, also where a link leads.
+  if (pathPolicy.getStore()?.own) return mayUse(relative, target, false)
   const kind = places.judge(root, target)
   if (kind === 'refused') throw new ToolError(PRIVATE)
   const steers = writes && places.steers(target)
@@ -235,7 +200,9 @@ function inside(root, relative, { folder = false, writes = false } = {}) {
 
 /** The target when the call may use it, else the question for the person; `keys` where Sir Code keeps its own things. */
 function mayUse(given, target, keys) {
-  const { allowOutside } = pathPolicy.getStore() ?? {}
+  const { allowOutside, own } = pathPolicy.getStore() ?? {}
+  // Nobody is asked there: what a chat may reach was chosen when it started.
+  if (own) throw new ToolError(`"${given}" is not among this chat's files. In Chat mode only those are open; a new chat in Code mode can work in other folders.`)
   if (allowOutside === true || (allowOutside === 'auto' && (!keys || secretUse().keys))) return target
   const error = new ToolError(keys ? `"${given}" is where Sir Code keeps its own things (${target}).` : `"${given}" is outside this chat's folder (${target}).`)
   error.outside = target
@@ -261,8 +228,6 @@ const nameIn = (root, { rel, absolute }) => {
   const whole = display(root, absolute)
   return whole.split('/').includes('~') ? whole : rel
 }
-
-const size = (bytes) => (bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`)
 
 /** The limit of an answer, or far more when the call saves it to a file. */
 const roomFor = (limit) => (pathPolicy.getStore()?.full ? MAX_SAVED : limit)
@@ -352,212 +317,24 @@ function readOutput(stream, take) {
 
 const where = (root) => `Workspace folder: ${root}`
 
-/** A file's text, or a refusal for binary and oversized files. */
-async function readText(file, root) {
-  const info = await stat(file)
-  if (info.isDirectory()) throw new ToolError(`${display(root, file)} is a folder; use list_files.`)
-  if (info.size > MAX_WHOLE_READ) throw new ToolError(`${display(root, file)} is ${size(info.size)}; read it in line ranges with start_line/end_line.`)
-  const buffer = await readFile(file)
-  if (buffer.subarray(0, 8000).includes(0)) throw new ToolError(`${display(root, file)} is a binary file, not text.`)
-  return buffer.toString('utf8')
-}
-
-const OTHERS = 'Folders with the attachments and pictures of other chats are left out.'
-
-async function listFiles(root, input) {
-  const start = inside(root, input.path ?? '.', { folder: true })
-  const info = await stat(start).catch(() => null)
-  if (!info) throw new ToolError(`There is no folder at ${display(root, start)}.`)
-  if (!info.isDirectory()) throw new ToolError(`${display(root, start)} is a file; use read_file.`)
-  const depth = Number.isInteger(input.depth) ? Math.min(5, Math.max(1, input.depth)) : 1
-  const limit = Number.isInteger(input.limit) ? Math.min(1000, Math.max(1, input.limit)) : 200
-  const matches = typeof input.pattern === 'string' && input.pattern ? globToRegExp(input.pattern) : null
-  const { entries, truncated, others } = await walk(root, start, { depth, limit: matches ? limit * 10 : limit })
-  const shown = matches ? entries.filter((entry) => matches.test(entry.rel)) : entries
-  const cutList = shown.slice(0, limit)
-  const isEmpty = !shown.length
-  const header = matches
-    ? `${display(root, start)} — ${cutList.length} ${cutList.length === 1 ? 'match' : 'matches'} for "${input.pattern}"`
-    : `${display(root, start)} — ${cutList.length} ${cutList.length === 1 ? 'entry' : 'entries'}${depth > 1 ? `, ${depth} levels deep` : ''}`
-  const lines = cutList.map((entry) => (entry.dir ? `${nameIn(root, entry)}/` : `${nameIn(root, entry)}  (${size(entry.bytes)})`))
-  const notes = []
-  if (truncated || shown.length > cutList.length) notes.push(`Showing ${cutList.length} of more; narrow the path or pass a pattern.`)
-  if (depth < 5 && cutList.some((entry) => entry.dir)) notes.push('Folders are listed one level deep; pass depth to go deeper.')
-  if (others) notes.push(OTHERS)
-  if (isEmpty) return `${where(root)}\n\n${header}\n(empty)${others ? `\n\n${OTHERS}` : ''}`
-  return [where(root), '', header, ...lines, ...(notes.length ? ['', ...notes] : [])].join('\n')
-}
-
-async function findFiles(root, input) {
-  const pattern = typeof input.pattern === 'string' ? input.pattern.trim() : ''
-  if (!pattern) throw new ToolError('A file name pattern is required, e.g. "**/*.test.ts" or "*config*".')
-  const start = inside(root, input.path ?? '.', { folder: true })
-  const info = await stat(start).catch(() => null)
-  if (!info) throw new ToolError(`There is no folder at ${display(root, start)}.`)
-  if (!info.isDirectory()) throw new ToolError(`${display(root, start)} is a file; use read_file.`)
-  const limit = Number.isInteger(input.limit) ? Math.min(500, Math.max(1, input.limit)) : 100
-  const matches = globToRegExp(pattern)
-  // Search the whole workspace, not only the first `limit` entries: a name
-  // search that stops before src/ because public/ is large is useless.
-  const { entries, truncated, others } = await walk(root, start, { depth: 12, limit: 12_000 })
-  const found = entries.filter((entry) => !entry.dir && matches.test(entry.rel))
-  const shown = found.slice(0, limit)
-  const header = `${display(root, start)} — ${shown.length} ${shown.length === 1 ? 'file' : 'files'} matching "${pattern}"`
-  const lines = shown.map((entry) => `${nameIn(root, entry)}  (${size(entry.bytes)})`)
-  const notes = []
-  if (found.length > shown.length) notes.push(`Showing ${shown.length} of at least ${found.length}; narrow the folder or pattern.`)
-  if (truncated) notes.push('The search stopped after 12,000 entries; narrow the folder or pattern.')
-  if (others) notes.push(OTHERS)
-  return [where(root), '', header, ...(lines.length ? lines : ['(none)']), ...(notes.length ? ['', ...notes] : [])].join('\n')
-}
-
-async function readFileTool(root, input) {
-  const file = inside(root, input.path)
-  const exists = await stat(file).catch(() => null)
-  if (!exists) throw new ToolError(`There is no file at ${display(root, file)}. Create it with write_file first.`)
-  const content = await readText(file, root)
-  const lines = content.split('\n')
-  const total = lines.length
-  const hasRange = input.start_line !== undefined || input.end_line !== undefined || input.lines !== undefined
-  if (!hasRange && input.numbered !== true) return `File: ${display(root, file)} (${total} lines)\n\n${cut(content)}`
-  const count = Number.isInteger(input.lines) ? Math.max(1, Math.min(400, input.lines)) : input.numbered === true ? 120 : 400
-  const range = lineRange(total, { start: input.start_line, end: input.end_line, count })
-  const body = input.numbered === true ? numbered(content, range).text : lines.slice(range.start - 1, range.end).join('\n')
-  return `File: ${display(root, file)} (lines ${range.start}-${range.end} of ${total})\n\n${cut(body)}`
-}
-
-async function writeFileTool(root, input) {
-  const file = inside(root, input.path, { writes: true })
-  if (typeof input.content !== 'string') throw new ToolError('content must be a string.')
-  if (input.content.length > MAX_WRITE) throw new ToolError(`That is ${size(input.content.length)} of text; the limit is ${size(MAX_WRITE)}.`)
-  const existing = await stat(file).catch(() => null)
-  if (existing?.isDirectory()) throw new ToolError(`${display(root, file)} is a folder.`)
-  if (existing && existing.size > 2048 && input.content.length < existing.size * 0.25 && input.overwrite !== true) {
-    throw new ToolError(
-      `${display(root, file)} already holds ${size(existing.size)} and the new text is only ${size(input.content.length)} — that looks like an accidental truncation. Read the file, use edit_file for changes, or pass overwrite: true to replace it.`,
-    )
-  }
-  await mkdir(path.dirname(file), { recursive: true })
-  await writeFile(file, input.content, 'utf8')
-  const lines = input.content.split('\n').length
-  const edition = existing ? `Replaced ${display(root, file)}` : `Created ${display(root, file)}`
-  return `${edition} — ${lines} ${lines === 1 ? 'line' : 'lines'}, ${size(Buffer.byteLength(input.content))}.`
-}
-
-async function editFileTool(root, input) {
-  const file = inside(root, input.path, { writes: true })
-  const edits = Array.isArray(input.edits) ? input.edits : [{ old_string: input.old_string, new_string: input.new_string, replace_all: input.replace_all }]
-  if (!edits.length) throw new ToolError('Provide old_string/new_string or an edits array.')
-  const original = await readFile(file, 'utf8').catch(() => {
-    throw new ToolError(`There is no file at ${display(root, file)}. Create it with write_file first.`)
-  })
-  let content = original
-  const done = []
-  for (const [index, edit] of edits.entries()) {
-    if (typeof edit?.old_string !== 'string' || !edit.old_string) throw new ToolError(`Edit ${index + 1}: old_string must be the exact text to replace.`)
-    if (typeof edit.new_string !== 'string') throw new ToolError(`Edit ${index + 1}: new_string must be a string.`)
-    const result = replaceOnce(content, edit.old_string, edit.new_string, edit.replace_all === true)
-    if (result.error === 'missing') throw new ToolError(`Edit ${index + 1}: that text does not appear in ${display(root, file)}. Read the file and copy the exact text.`)
-    if (result.error === 'multiple') throw new ToolError(`Edit ${index + 1}: that text appears ${result.occurrences} times. Include more surrounding text so it is unique, or pass replace_all: true.`)
-    content = result.text
-    const count = result.occurrences === 1 ? '1 occurrence' : `${result.occurrences} occurrences`
-    done.push(`edit ${index + 1}: ${count}${result.loose ? ' (indentation matched loosely)' : ''}`)
-  }
-  if (content.length > MAX_WRITE) throw new ToolError(`The result would be ${size(content.length)}, over the ${size(MAX_WRITE)} limit.`)
-  if (content === original) return `No change to ${display(root, file)}.`
-  await writeFile(file, content, 'utf8')
-  return `Edited ${display(root, file)} — ${done.join('; ')}.`
-}
-
-async function editManyTool(root, input) {
-  const edits = Array.isArray(input.edits) ? input.edits : []
-  if (!edits.length) throw new ToolError('Provide an edits array with path, old_string and new_string.')
-  if (edits.length > 30) throw new ToolError('At most 30 edits in one call.')
-  const files = new Map()
-  const counts = new Map()
-  for (const [index, edit] of edits.entries()) {
-    if (typeof edit?.path !== 'string' || !edit.path.trim()) throw new ToolError(`Edit ${index + 1}: a file path is required.`)
-    if (typeof edit.old_string !== 'string' || !edit.old_string) throw new ToolError(`Edit ${index + 1}: old_string must be the exact text to replace.`)
-    if (typeof edit.new_string !== 'string') throw new ToolError(`Edit ${index + 1}: new_string must be a string.`)
-    const file = inside(root, edit.path, { writes: true })
-    let entry = files.get(file)
-    if (!entry) {
-      const info = await stat(file).catch(() => null)
-      if (!info) throw new ToolError(`Edit ${index + 1}: there is no file at ${display(root, file)}. No file was changed.`)
-      if (info.isDirectory()) throw new ToolError(`Edit ${index + 1}: ${display(root, file)} is a folder. No file was changed.`)
-      const original = await readFile(file, 'utf8')
-      entry = { original, content: original }
-      files.set(file, entry)
-    }
-    const result = replaceOnce(entry.content, edit.old_string, edit.new_string, edit.replace_all === true)
-    if (result.error === 'missing') {
-      throw new ToolError(`Edit ${index + 1}: that text does not appear in ${display(root, file)}. Read the file and copy the exact text. No file was changed.`)
-    }
-    if (result.error === 'multiple') {
-      throw new ToolError(
-        `Edit ${index + 1}: that text appears ${result.occurrences} times in ${display(root, file)}. Include more surrounding text or pass replace_all: true. No file was changed.`,
-      )
-    }
-    entry.content = result.text
-    counts.set(file, (counts.get(file) ?? 0) + result.occurrences)
-  }
-  const changed = [...files].filter(([, entry]) => entry.content !== entry.original)
-  if (!changed.length) return 'No changes: the replacement text was already there.'
-  for (const [file, entry] of changed) {
-    if (entry.content.length > MAX_WRITE) throw new ToolError(`${display(root, file)} would be ${size(entry.content.length)}, over the ${size(MAX_WRITE)} limit. No file was changed.`)
-  }
-  const written = []
-  try {
-    for (const [file, entry] of changed) {
-      await writeFile(file, entry.content, 'utf8')
-      written.push(file)
-    }
-  } catch (error) {
-    const done = written.length ? written.map((file) => display(root, file)).join(', ') : 'none'
-    const failed = changed[written.length] ? display(root, changed[written.length][0]) : 'a file'
-    throw new ToolError(`Wrote ${done}, then failed on ${failed}: ${error.message}. Check the files; this call is not atomic.`)
-  }
-  const total = changed.reduce((sum, [file]) => sum + (counts.get(file) ?? 0), 0)
-  const rows = changed.map(([file]) => `- ${display(root, file)}: ${counts.get(file)} ${counts.get(file) === 1 ? 'replacement' : 'replacements'}`)
-  return `Edited ${changed.length} ${changed.length === 1 ? 'file' : 'files'} with ${total} ${total === 1 ? 'replacement' : 'replacements'}:\n${rows.join('\n')}`
-}
-
-/** Several files or ranges, one answer: fewer round trips, less context. */
-async function readManyTool(root, input) {
-  const list = Array.isArray(input.files) ? input.files : []
-  if (!list.length) throw new ToolError('List the files to read, e.g. ["src/a.ts", "src/b.ts:10-40"].')
-  if (list.length > 12) throw new ToolError('At most 12 files in one call.')
-  const parts = []
-  let used = 0
-  for (const item of list) {
-    let relative = typeof item === 'string' ? item : item?.path
-    let start = typeof item === 'object' && item ? item.start_line : undefined
-    let end = typeof item === 'object' && item ? item.end_line : undefined
-    if (typeof relative !== 'string' || !relative.trim()) throw new ToolError('Every entry needs a file path.')
-    // "path:10-40" is a convenient shorthand for a range.
-    const range = /^(.*?):(\d+)(?:-(\d+))?$/.exec(relative)
-    if (range && typeof item === 'string') {
-      relative = range[1]
-      start = Number(range[2])
-      end = range[3] ? Number(range[3]) : Number(range[2])
-    }
-    const file = inside(root, relative)
-    const exists = await stat(file).catch(() => null)
-    if (!exists) {
-      parts.push(`=== ${display(root, file)}\n(no such file)`)
-      continue
-    }
-    const shown = numbered(await readText(file, root), { start, end, count: 200 })
-    const section = `=== ${display(root, file)} (lines ${shown.start}-${shown.end} of ${shown.total})\n${shown.text}`
-    if (used + section.length > MAX_ANSWER) {
-      parts.push(`=== ${display(root, file)}\n(not shown: the answer is already ${size(used)})`)
-      continue
-    }
-    used += section.length
-    parts.push(section)
-  }
-  return parts.join('\n\n')
-}
+const TEXT_TOOLS = fileTools({
+  inside,
+  display,
+  nameIn,
+  where,
+  walk,
+  hide,
+  cut,
+  look: async (target) => {
+    const info = await stat(target).catch(() => null)
+    return info && { folder: info.isDirectory(), bytes: info.size }
+  },
+  bytesOf: (target) => readFile(target),
+  write: async (target, text) => {
+    await mkdir(path.dirname(target), { recursive: true })
+    await writeFile(target, text, 'utf8')
+  },
+})
 
 function hashFile(file) {
   return new Promise((resolve, reject) => {
@@ -588,96 +365,69 @@ async function fileInfo(root, input) {
     lines.push(`Entries: ${children.length}`)
     return lines.join('\n')
   }
+  const { width, height, durationMs, taken } = await fileFacts(file, info)
+  if (width) lines.push(`Dimensions: ${width}×${height} px`)
+  if (durationMs) lines.push(`Duration: ${durationText(durationMs)}`)
+  if (taken) lines.push(`Taken: ${taken}`)
   if (info.size > 100 * 1024 * 1024) {
     lines.push('SHA-256: not computed (the file is over 100 MB)')
     return lines.join('\n')
   }
   lines.push(`SHA-256: ${await hashFile(file)}`)
   if (info.size <= MAX_WHOLE_READ) {
-    const buffer = await readFile(file).catch(() => null)
-    if (buffer && !buffer.subarray(0, 8000).includes(0)) {
-      const text = buffer.toString('utf8')
-      lines.push(
-        'Kind: text',
-        `Lines: ${text.length ? text.split(/\r?\n/).length : 0}`,
-        `Words: ${(text.match(/\S+/g) ?? []).length}`,
-        `Characters: ${text.length}`,
-      )
-    } else lines.push('Kind: binary')
+    lines.push(...textFacts(await readFile(file).catch(() => null)))
   }
   return lines.join('\n')
 }
 
-async function editLinesTool(root, input) {
-  const file = inside(root, input.path, { writes: true })
-  const edits = Array.isArray(input.edits) ? input.edits : [input]
-  if (!edits.length) throw new ToolError('Provide edits: [{op, start_line, end_line, content}].')
-  const original = await readFile(file, 'utf8').catch(() => {
-    throw new ToolError(`There is no file at ${display(root, file)}.`)
-  })
-  const { text: content, total, labels } = editLines(original, edits)
-  if (content.length > MAX_WRITE) throw new ToolError(`The result would be ${size(content.length)}, over the ${size(MAX_WRITE)} limit.`)
-  if (content === original) return `No change to ${display(root, file)}.`
-  await writeFile(file, content, 'utf8')
-  return `Edited ${display(root, file)} — ${labels.join('; ')}. Now ${total} lines.`
-}
+/** How much of the end of a file one look reads. */
+const WATCHED_BYTES = 4 * 1024 * 1024
+const WATCHED_ENTRIES = 2_000
 
-/** Search with the shape of grep: regex, context lines, files or counts. */
-async function grepTool(root, input) {
-  const query = typeof input.query === 'string' ? input.query : ''
-  if (!query) throw new ToolError('A search pattern is required.')
-  const pattern = searchPattern(query, { regex: input.regex !== false, wholeWord: input.whole_word === true, caseSensitive: input.case_sensitive === true })
-  const start = inside(root, input.path ?? '.', { folder: true })
-  const matches = typeof input.pattern === 'string' && input.pattern ? globToRegExp(input.pattern) : null
-  const limit = Number.isInteger(input.max_results) ? Math.min(300, Math.max(1, input.max_results)) : 60
-  const context = Number.isInteger(input.context) ? Math.min(6, Math.max(0, input.context)) : 0
-  const mode = ['content', 'files', 'count'].includes(input.mode) ? input.mode : 'content'
-  const { entries } = await walk(root, start, { depth: 12, limit: 4000 })
-  const output = []
-  const files = []
-  let found = 0
-  let scanned = 0
-  let clipped = false
-  for (const entry of entries) {
-    if (found >= limit) break
-    if (entry.dir) continue
-    if (matches && !matches.test(entry.rel)) continue
-    if (entry.bytes > MAX_WRITE) continue
-    let text
-    try {
-      text = await readText(entry.absolute, root)
-    } catch {
-      continue
-    }
-    scanned++
-    const lines = matchLines(text, pattern, { limit: limit - found, context: mode === 'content' ? context : 0 })
-    const hits = lines.filter(({ hit }) => hit).length
-    if (!hits) continue
-    const name = nameIn(root, entry)
-    files.push(mode === 'files' ? name : `${name}: ${hits}`)
-    found += hits
-    if (found >= limit) clipped = true
-    if (mode !== 'content') continue
-    let previous = 0
-    for (const { line, text, hit } of lines) {
-      if (context && previous && line > previous + 1) output.push('--')
-      const mark = hit ? ':' : '-'
-      output.push(`${name}${mark}${line}${mark} ${hide(text).trim().slice(0, 240)}`)
-      previous = line
-      if (output.length > 500) {
-        clipped = true
-        break
-      }
-    }
-    if (output.length > 500) break
+/**
+ * One look of a wait at a file or folder (waiting.ts), as JSON for the Worker:
+ * whether it is there, a sign that changes with it, and the first line that
+ * matches. `from` leaves out what was there before: 'end', or the `at` of the
+ * look before; a file that still has `sign` is not read again.
+ */
+async function lookAt(root, input) {
+  const target = inside(root, input.path)
+  const info = await stat(target).catch((error) => {
+    if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return null
+    throw new ToolError(`${display(root, target)} cannot be read (${error?.code ?? 'unknown error'}).`)
+  })
+  if (!info) return JSON.stringify({ there: false, sign: '', at: 0 })
+  if (info.isDirectory()) {
+    if (input.pattern) throw new ToolError('A folder has no lines. Wait for it to change, or give the path of a file.')
+    const { entries } = await walk(root, target, { limit: WATCHED_ENTRIES })
+    // The app's own files change with every command.
+    const watched = entries.filter(({ rel }) => !/(^|\/)\.sircode(\/|$)/.test(rel))
+    const signs = await Promise.all(watched.map(async ({ rel, dir, absolute, bytes }) => (dir ? `${rel}/` : `${rel} ${bytes} ${(await stat(absolute).catch(() => null))?.mtimeMs ?? 0}`)))
+    return JSON.stringify({ there: true, sign: createHash('sha256').update(signs.join('\n')).digest('hex'), at: 0 })
   }
-  const where = display(root, start)
-  if (!found) return `No matches for "${query}" in ${where} (${scanned} files searched).`
-  const header = `${found} ${found === 1 ? 'match' : 'matches'} in ${files.length} ${files.length === 1 ? 'file' : 'files'} for "${query}" in ${where} (${scanned} searched):`
-  const body = mode === 'content' ? output : files
-  const notes = []
-  if (clipped) notes.push(`Stopped at ${limit} matches; narrow the search with path or pattern.`)
-  return [header, '', ...body, ...(notes.length ? ['', ...notes] : [])].join('\n')
+  const state = { there: true, sign: `${info.size} ${info.mtimeMs} ${info.ino}`, at: info.size }
+  if (!input.pattern || input.from === 'end' || input.sign === state.sign) return JSON.stringify(state)
+  // Shorter than before: it was started anew.
+  const from = Math.max(Number(input.from) > info.size ? 0 : Number(input.from) || 0, info.size - WATCHED_BYTES)
+  const handle = await open(target, 'r')
+  try {
+    const mark = Buffer.alloc(2)
+    await handle.read(mark, 0, 2, 0)
+    // PowerShell writes its files so.
+    const wide = mark[0] === 0xff && mark[1] === 0xfe
+    const start = wide ? from - (from % 2) : from
+    const { buffer, bytesRead } = await handle.read(Buffer.alloc(info.size - start), 0, info.size - start, start)
+    const read = buffer.subarray(0, bytesRead)
+    const text = read.toString(wide ? 'utf16le' : 'utf8')
+    // A line that is not finished is read again with the next look.
+    state.at = start + (wide ? (text.lastIndexOf('\n') + 1) * 2 : read.lastIndexOf(10) + 1)
+    const pattern = new RegExp(String(input.pattern), 'i')
+    const line = text.split(/\r?\n/).find((each) => pattern.test(each.slice(0, 2_000)))
+    if (line !== undefined) state.line = line.trim().slice(0, 1_000)
+    return JSON.stringify(state)
+  } finally {
+    await handle.close()
+  }
 }
 
 async function createDirTool(root, input) {
@@ -785,6 +535,42 @@ async function startCommand(root, input, { timeoutMs, keep = false, full = false
   return started
 }
 
+/**
+ * Looks at a call of Claude Code as at one of the app's own tools, after the
+ * person's side has allowed it: throws when the path or the command is not to
+ * be used. Gives what ends the record of its changes.
+ */
+async function beginClaudeCall(root, { tool, input, cwd }) {
+  const at = typeof cwd === 'string' && path.isAbsolute(cwd) ? cwd : root
+  const given = input?.file_path ?? input?.notebook_path ?? input?.path
+  // Its own folder may have moved with a cd; the chat's folder stays what it was.
+  const full = typeof given === 'string' && given.trim() && !/^[~/\\]|^[A-Za-z]:/.test(given.trim()) ? path.resolve(at, given) : given
+  if (['Bash', 'PowerShell'].includes(tool)) {
+    const command = String(input?.command ?? '')
+    if (namesSecrets(command)) throw new ToolError(PRIVATE)
+    refuseMarks(command)
+    const { place, keys } = secretUse()
+    const real = realOf(at) ?? at
+    if (place && !keys && (reaches(command, [at, real]) || judgeKeys(command, belowKeys(real)).asks)) throw new ToolError(NOT_ASKED)
+    const watch = await commandWatch({ cwd: at })
+    return () => watch?.end()
+  }
+  if (['Write', 'Edit', 'NotebookEdit'].includes(tool)) {
+    for (const text of [input?.content, input?.new_string, input?.new_source]) if (typeof text === 'string') refuseMarks(text)
+    return changing(inside(root, full, { writes: true }))
+  }
+  if (tool === 'Read') {
+    inside(root, full)
+    return null
+  }
+  if (['Glob', 'Grep'].includes(tool)) {
+    const target = inside(root, full ?? at, { folder: true })
+    // It would read what is in there without asking about each file.
+    if (await places.holds(target)) throw new ToolError(PRIVATE)
+  }
+  return null
+}
+
 /** How a command ended, in a few words. */
 const endOf = ({ state, exitCode }, timeoutMs) =>
   state === 'timeout' ? `stopped after ${Math.round(timeoutMs / 1000)}s (timeout)` : state === 'killed' ? 'stopped before it finished' : `exit code ${exitCode}`
@@ -833,42 +619,6 @@ async function runCommand(root, input) {
   return commandAnswer(await commandTasks.wait(id, timeoutMs + 5_000))
 }
 
-function webUrl(raw) {
-  let url
-  try {
-    url = new URL(String(raw))
-  } catch {
-    throw new ToolError('That is not a valid URL.')
-  }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new ToolError('Only http and https URLs can be fetched.')
-  return url
-}
-
-/** Largest answer that is read as text, and largest file that is downloaded. */
-const MAX_BODY = 10 * 1024 * 1024
-const MAX_DOWNLOAD = 100 * 1024 * 1024
-
-/** The bytes of an answer as they come. It ends with an error above `limit`, whatever size the server named. */
-async function* bodyOf(response, limit) {
-  let bytes = 0
-  // Leaving the loop closes the connection.
-  for await (const chunk of response.body ?? []) {
-    bytes += chunk.length
-    if (bytes > limit) throw new ToolError(`The answer is larger than ${size(limit)}, the limit here.`)
-    yield chunk
-  }
-}
-
-/** `response.text()` with that limit. */
-async function bodyText(response) {
-  const decoder = new TextDecoder()
-  let text = ''
-  for await (const chunk of bodyOf(response, MAX_BODY)) text += decoder.decode(chunk, { stream: true })
-  return text + decoder.decode()
-}
-
-const flavour = (contentType) => (contentType || '').split(';')[0].trim() || 'unknown'
-
 async function webSearch(root, input, host) {
   if (!host.webSearch) throw new ToolError('Web search is only available in the desktop app.')
   const query = typeof input.query === 'string' ? input.query.trim() : ''
@@ -879,89 +629,18 @@ async function webSearch(root, input, host) {
   return await host.webSearch({ query: site ? `${query} site:${site}` : query, max, depth })
 }
 
-async function fetchUrl(root, input) {
-  const url = webUrl(input.url)
-  let response
-  try {
-    response = await outerFetch(url, { signal: AbortSignal.timeout(20_000), headers: { 'user-agent': 'sir-code/1.0' } })
-  } catch (error) {
-    if (error?.name === 'OwnAddress') throw new ToolError(OWN_ADDRESS)
-    throw new ToolError(error?.name === 'TimeoutError' ? 'The site took too long to answer.' : 'The site could not be reached.')
-  }
-  const type = flavour(response.headers.get('content-type'))
-  const body = await bodyText(response).catch((error) => {
-    if (error instanceof ToolError) throw new ToolError(`${error.message} Save it with download_file instead.`)
-    throw new ToolError('The answer broke off before it was complete.')
-  })
-  const isHtml = type.includes('html')
-  const title = isHtml ? (body.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] ?? '').replace(/\s+/g, ' ').trim() : ''
-  const text = isHtml ? htmlToText(body) : body
-  return formatFetchedPage({
-    url: response.url,
-    title,
-    text: cut(text, 30_000),
-    status: `${response.status} ${response.statusText}`.trim(),
-    type,
-    size: size(Buffer.byteLength(body)),
-  })
-}
-
-async function httpRequest(root, input) {
-  const url = webUrl(input.url)
-  let method = String(input.method || 'GET').toUpperCase()
-  if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'].includes(method)) throw new ToolError(`${method} is not a method this tool sends.`)
-  const headers = { 'user-agent': 'sir-code/1.0', ...(input.headers && typeof input.headers === 'object' ? input.headers : {}) }
-  let body
-  if (input.json !== undefined) {
-    body = JSON.stringify(input.json)
-    headers['content-type'] ??= 'application/json'
-  } else if (typeof input.body === 'string') body = input.body
-  const send = new Headers()
-  try {
-    for (const [name, value] of Object.entries(headers)) send.set(name, String(value))
-  } catch {
-    throw new ToolError('One of the headers has a name or a value that cannot be sent.')
-  }
-  const own = await secrets.headers(url.href, secretUse())
-  for (const [name, value] of own) send.set(name, value)
-  let response
-  let at = url
-  const signal = AbortSignal.timeout(30_000)
-  try {
-    // Redirects are followed here, one by one, so a key never goes along to another host.
-    for (let hops = 0; ; hops++) {
-      if (await leadsToOwn(at)) throw new ToolError(OWN_ADDRESS)
-      response = await fetch(at, { method, headers: send, body: method === 'GET' || method === 'HEAD' ? undefined : body, redirect: 'manual', signal })
-      const next = [301, 302, 303, 307, 308].includes(response.status) && response.headers.get('location')
-      if (!next) break
-      if (hops >= 20) throw new ToolError('The site redirects too many times.')
-      const to = webUrl(new URL(next, at))
-      await response.body?.cancel().catch(() => {})
-      if (to.origin !== at.origin) for (const name of ['authorization', 'cookie', 'proxy-authorization', ...own.map(([header]) => header)]) send.delete(name)
-      if ((response.status === 303 && method !== 'HEAD') || (response.status < 303 && method === 'POST')) {
-        method = 'GET'
-        for (const name of ['content-type', 'content-length', 'content-encoding', 'content-language', 'content-location']) send.delete(name)
-      }
-      at = to
-    }
-  } catch (error) {
-    if (error instanceof ToolError) throw error
-    throw new ToolError(error?.name === 'TimeoutError' ? 'The request timed out.' : 'The request could not be made.')
-  }
-  const text = await bodyText(response).catch((error) => {
-    if (error instanceof ToolError) throw new ToolError(`${error.message} Save it with download_file instead.`)
-    throw new ToolError('The answer broke off before it was complete.')
-  })
-  const picked = ['content-type', 'date', 'server', 'location', 'cache-control'].map((name) => [name, response.headers.get(name)]).filter(([, value]) => value)
-  return [
-    `${method} ${at.href}`,
-    ...(own.length ? [at.origin === url.origin ? 'Sent with the secret saved for this host.' : 'The secret saved for the first host was not sent on to this one.'] : []),
-    `Status: ${response.status} ${response.statusText}`.trim(),
-    ...picked.map(([name, value]) => `${name}: ${value}`),
-    '',
-    text ? cut(text, 30_000) : '(empty body)',
-  ].join('\n')
-}
+const WEB_TOOLS = webTools({
+  cut,
+  headersFor: (url) => secrets.headers(url, secretUse()),
+  open: (url, init) =>
+    outerFetch(url, init).catch((error) => {
+      throw error?.name === 'OwnAddress' ? new ToolError(OWN_ADDRESS) : error
+    }),
+  send: async (url, init) => {
+    if (await leadsToOwn(url)) throw new ToolError(OWN_ADDRESS)
+    return fetch(url, init)
+  },
+})
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -1718,48 +1397,6 @@ async function previewReload(root, input, host) {
 // Artifacts are self-contained HTML pages the agent builds for the person to
 // look at. They live beside the project, in .sircode/artifacts, and open in the
 // same preview the Files app uses.
-const ARTIFACT_DIR = '.sircode/artifacts'
-
-const escapeHtml = (value) =>
-  String(value).replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char])
-
-const artifactPage = (title, body, description = '') => `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeHtml(title)}</title>
-<style>
-  :root { color-scheme: light; }
-  body { margin: 0; padding: 40px 28px 64px; background: #faf9f7; color: #23211d; font: 16px/1.65 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
-  main { max-width: 760px; margin: 0 auto; }
-  h1 { font-size: 30px; line-height: 1.2; letter-spacing: -0.02em; margin: 0 0 8px; }
-  h2 { font-size: 20px; margin: 32px 0 10px; }
-  h3 { font-size: 16px; margin: 24px 0 8px; }
-  p, li { max-width: 68ch; }
-  .lede { margin: 0 0 28px; color: #6d675d; font-size: 15px; }
-  a { color: #8a5a19; }
-  code { background: #efede8; border-radius: 5px; padding: 1px 5px; font: 0.9em ui-monospace, "Cascadia Code", Menlo, monospace; }
-  pre { background: #24211c; color: #f3eee4; border-radius: 10px; padding: 14px 16px; overflow: auto; }
-  pre code { background: none; padding: 0; color: inherit; }
-  table { border-collapse: collapse; width: 100%; margin: 16px 0; font-size: 14px; }
-  th, td { border-bottom: 1px solid #e2ded7; padding: 8px 10px; text-align: left; }
-  th { color: #6d675d; font-weight: 600; }
-  blockquote { margin: 16px 0; padding: 2px 16px; border-left: 3px solid #d8c9ae; color: #6d675d; }
-  img, video { max-width: 100%; height: auto; border-radius: 8px; }
-  hr { border: 0; border-top: 1px solid #e2ded7; margin: 28px 0; }
-</style>
-</head>
-<body>
-<main>
-<h1>${escapeHtml(title)}</h1>
-${description ? `<p class="lede">${escapeHtml(description)}</p>` : ''}
-${body}
-</main>
-</body>
-</html>
-`
-
 /** Resolves an artifact path, keeping every artifact inside .sircode/artifacts. */
 function artifactTarget(root, raw) {
   const cleaned = String(raw ?? '').replace(/\\/g, '/').trim().replace(/^\/+/, '')
@@ -1797,12 +1434,12 @@ async function artifactCreate(root, input, host) {
       .filter((file) => file && typeof file.path === 'string' && typeof file.content === 'string')
       .map((file) => [artifactFile(target, file.path), file])
     const entry = artifactFile(target, wanted)
+    if (!files.some(([file]) => file === entry)) throw new ToolError('The entry file was not among the files, e.g. "index.html".')
     await mkdir(target, { recursive: true })
     for (const [destination, file] of files) {
       await mkdir(path.dirname(destination), { recursive: true })
       await writeFile(destination, file.content, 'utf8')
     }
-    if (!(await artifactExists(entry))) throw new ToolError('The entry file was not among the files, e.g. "index.html".')
     await writeFile(
       path.join(target, ARTIFACT_MANIFEST),
       JSON.stringify({ title, kind: input.kind === 'slides' ? 'slides' : 'page', entry: path.relative(target, entry).split(path.sep).join('/'), description: typeof input.description === 'string' ? input.description : '', createdAt: Date.now() }, null, 2),
@@ -2046,31 +1683,6 @@ async function artifactOpen(root, input, host) {
 // The Artifacts panel lists every artifact, including pages made of several
 // files, PDFs, documents and presentations. A folder with an artifact.json
 // describes itself; anything else is read from its extension.
-const ARTIFACT_MANIFEST = 'artifact.json'
-
-const artifactSlug = (value) =>
-  String(value ?? '')
-    .toLowerCase()
-    .normalize('NFKD')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 60)
-    // Windows reads these as devices, also with an ending.
-    .replace(/^(con|prn|aux|nul|com\d|lpt\d)$/, '$1-artifact') || 'artifact'
-
-const artifactKindOf = (file) => {
-  const ext = path.extname(file).toLowerCase()
-  if (ext === '.html' || ext === '.htm') return 'page'
-  if (ext === '.pdf') return 'pdf'
-  if (ext === '.docx' || ext === '.doc') return 'document'
-  if (ext === '.pptx' || ext === '.ppt' || ext === '.key') return 'slides'
-  if (['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg'].includes(ext)) return 'image'
-  if (['.md', '.txt', '.csv', '.json'].includes(ext)) return 'text'
-  return 'file'
-}
-
-const humanArtifactTitle = (value) => String(value).replace(/[-_]+/g, ' ').replace(/\.[^.]+$/, '').replace(/\b\w/g, (char) => char.toUpperCase())
-
 async function readManifest(folder) {
   try {
     const manifest = JSON.parse(await readFile(path.join(folder, ARTIFACT_MANIFEST), 'utf8'))
@@ -2168,15 +1780,8 @@ async function createArtifact(root, input = {}) {
   let target = path.join(folder, slug)
   for (let n = 2; await stat(target).catch(() => null); n++) target = path.join(folder, `${slug}-${n}`)
   await mkdir(target, { recursive: true })
-  const entry = kind === 'document' ? 'document.docx' : 'index.html'
-  if (kind === 'document') {
-    await writeFile(path.join(target, entry), docxBuffer(title, typeof input.text === 'string' ? input.text : ''))
-  } else if (kind === 'slides') {
-    const slides = Array.isArray(input.slides) ? input.slides : []
-    await writeFile(path.join(target, entry), slidesHtml(title, description, slides), 'utf8')
-  } else {
-    await writeFile(path.join(target, entry), artifactPage(title, typeof input.html === 'string' && input.html.trim() ? input.html : starterPage(title), description), 'utf8')
-  }
+  const { entry, content } = artifactContent({ ...input, title, kind, description })
+  await writeFile(path.join(target, entry), content)
   await writeFile(
     path.join(target, ARTIFACT_MANIFEST),
     JSON.stringify({ title, kind, entry, description, createdAt: Date.now() }, null, 2),
@@ -2218,153 +1823,6 @@ async function removeArtifact(root, id) {
   return true
 }
 
-function starterPage(title) {
-  return [
-    `<h2>${escapeHtml(title)}</h2>`,
-    '<p>Start writing here, or ask Sir Code to fill this page. It lives in <code>.sircode/artifacts</code> and can use extra files beside it: stylesheets, scripts, images and fonts.</p>',
-  ].join('\n')
-}
-
-function slidesHtml(title, description, slides) {
-  const list = slides.length
-    ? slides
-    : [{ title, body: description || 'Ask Sir Code to write this presentation.' }, { title: 'Second slide', body: 'Add points, quotes or a chart.' }, { title: 'Third slide', body: 'Export to PDF when it is ready.' }]
-  const rendered = list
-    .map((slide, index) => {
-      const heading = escapeHtml(typeof slide?.title === 'string' ? slide.title : `Slide ${index + 1}`)
-      const body = typeof slide?.html === 'string' ? slide.html : `<p>${escapeHtml(typeof slide?.body === 'string' ? slide.body : '')}</p>`
-      return `<section class="slide"><span class="number">${index + 1} / ${list.length}</span><h1>${heading}</h1>${body}</section>`
-    })
-    .join('\n')
-  return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(title)}</title>
-<style>
-  :root { color-scheme: light; }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; }
-  body { background: #171614; color: #f5f1e8; font: 28px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
-  .deck { height: 100%; }
-  .slide { display: none; height: 100%; padding: 8vh 9vw; flex-direction: column; justify-content: center; background: radial-gradient(1200px 700px at 15% 10%, #2c2924 0%, #171614 60%); }
-  .slide.active { display: flex; }
-  .slide h1 { font-size: clamp(34px, 5vw, 64px); line-height: 1.1; letter-spacing: -0.03em; margin: 0 0 24px; }
-  .slide p, .slide li { max-width: 60ch; color: #d9d2c4; }
-  .slide ul { padding-left: 1.2em; }
-  .slide code { background: #2f2b25; border-radius: 6px; padding: 2px 7px; font-size: 0.8em; }
-  .number { position: fixed; right: 28px; bottom: 22px; font-size: 13px; letter-spacing: 0.08em; color: #8d8577; }
-  .progress { position: fixed; left: 0; bottom: 0; height: 3px; background: #d9b06a; transition: width .2s; }
-  @media print {
-    body { background: #171614; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-    .deck { height: auto; }
-    .slide { display: flex !important; height: 100vh; break-after: page; page-break-after: always; }
-    .number, .progress { display: none; }
-  }
-</style></head>
-<body><main class="deck">${rendered}</main><div class="progress"></div>
-<script>
-  const slides = [...document.querySelectorAll('.slide')]
-  const progress = document.querySelector('.progress')
-  let at = 0
-  const show = (index) => {
-    at = Math.max(0, Math.min(slides.length - 1, index))
-    slides.forEach((slide, i) => slide.classList.toggle('active', i === at))
-    progress.style.width = ((at + 1) / slides.length) * 100 + '%'
-  }
-  addEventListener('keydown', (event) => {
-    if (['ArrowRight', 'ArrowDown', 'PageDown', ' '].includes(event.key)) { event.preventDefault(); show(at + 1) }
-    if (['ArrowLeft', 'ArrowUp', 'PageUp'].includes(event.key)) { event.preventDefault(); show(at - 1) }
-    if (event.key === 'Home') show(0)
-    if (event.key === 'End') show(slides.length - 1)
-  })
-  show(0)
-</script></body></html>`
-}
-
-// A tiny ZIP writer (stored entries) for the Word file, so the app needs no
-// extra package to make a .docx.
-const CRC_TABLE = (() => {
-  const table = new Uint32Array(256)
-  for (let n = 0; n < 256; n++) {
-    let c = n
-    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
-    table[n] = c >>> 0
-  }
-  return table
-})()
-const crc32 = (buffer) => {
-  let crc = 0xffffffff
-  for (const byte of buffer) crc = CRC_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8)
-  return (crc ^ 0xffffffff) >>> 0
-}
-function zipStore(files) {
-  const locals = []
-  const central = []
-  let offset = 0
-  const now = new Date()
-  const time = ((now.getHours() << 11) | (now.getMinutes() << 5) | Math.floor(now.getSeconds() / 2)) & 0xffff
-  const date = (((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate()) & 0xffff
-  for (const file of files) {
-    const name = Buffer.from(file.name, 'utf8')
-    const data = Buffer.isBuffer(file.data) ? file.data : Buffer.from(file.data, 'utf8')
-    const crc = crc32(data)
-    const local = Buffer.alloc(30)
-    local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(0, 6); local.writeUInt16LE(0, 8)
-    local.writeUInt16LE(time, 10); local.writeUInt16LE(date, 12); local.writeUInt32LE(crc, 14)
-    local.writeUInt32LE(data.length, 18); local.writeUInt32LE(data.length, 22); local.writeUInt16LE(name.length, 26); local.writeUInt16LE(0, 28)
-    locals.push(local, name, data)
-    const header = Buffer.alloc(46)
-    header.writeUInt32LE(0x02014b50, 0); header.writeUInt16LE(20, 4); header.writeUInt16LE(20, 6); header.writeUInt16LE(0, 8); header.writeUInt16LE(0, 10)
-    header.writeUInt16LE(time, 12); header.writeUInt16LE(date, 14); header.writeUInt32LE(crc, 16)
-    header.writeUInt32LE(data.length, 20); header.writeUInt32LE(data.length, 24); header.writeUInt16LE(name.length, 28)
-    header.writeUInt16LE(0, 30); header.writeUInt16LE(0, 32); header.writeUInt16LE(0, 34); header.writeUInt16LE(0, 36)
-    header.writeUInt32LE(0, 38); header.writeUInt32LE(offset, 42)
-    central.push(header, name)
-    offset += local.length + name.length + data.length
-  }
-  const centralSize = central.reduce((sum, part) => sum + part.length, 0)
-  const end = Buffer.alloc(22)
-  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(0, 4); end.writeUInt16LE(0, 6)
-  end.writeUInt16LE(files.length, 8); end.writeUInt16LE(files.length, 10); end.writeUInt32LE(centralSize, 12); end.writeUInt32LE(offset, 16); end.writeUInt16LE(0, 20)
-  return Buffer.concat([...locals, ...central, end])
-}
-
-const xmlText = (value) => String(value).replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[char])
-
-function docxBuffer(title, text) {
-  const paragraphs = []
-  const source = text.trim() ? text.replace(/\r\n?/g, '\n').split('\n') : ['Ask Sir Code to write this document, or edit it on your computer.']
-  paragraphs.push(`<w:p><w:pPr><w:pStyle w:val="Title"/></w:pPr><w:r><w:t xml:space="preserve">${xmlText(title)}</w:t></w:r></w:p>`)
-  for (const raw of source) {
-    const line = raw.trimEnd()
-    if (!line.trim()) continue
-    const heading = /^(#{1,3})\s+(.*)$/.exec(line)
-    if (heading) {
-      const level = heading[1].length
-      paragraphs.push(`<w:p><w:pPr><w:pStyle w:val="Heading${level}"/></w:pPr><w:r><w:t xml:space="preserve">${xmlText(heading[2])}</w:t></w:r></w:p>`)
-      continue
-    }
-    const bullet = /^[-*]\s+(.*)$/.exec(line)
-    if (bullet) {
-      paragraphs.push(`<w:p><w:pPr><w:pStyle w:val="ListParagraph"/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t xml:space="preserve">${xmlText(bullet[1])}</w:t></w:r></w:p>`)
-      continue
-    }
-    paragraphs.push(`<w:p><w:r><w:t xml:space="preserve">${xmlText(line.replace(/\*\*(.+?)\*\*/g, '$1').replace(/`(.+?)`/g, '$1'))}</w:t></w:r></w:p>`)
-  }
-  const document = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${paragraphs.join('')}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>`
-  const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:rPr><w:sz w:val="24"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:rPr><w:b/><w:sz w:val="48"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:rPr><w:b/><w:sz w:val="36"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:rPr><w:b/><w:sz w:val="30"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Heading3"><w:name w:val="heading 3"/><w:basedOn w:val="Normal"/><w:rPr><w:b/><w:sz w:val="26"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="ListParagraph"><w:name w:val="List Paragraph"/><w:basedOn w:val="Normal"/></w:style></w:styles>`
-  const numbering = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>`
-  const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/></Types>`
-  const rels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`
-  const documentRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/></Relationships>`
-  return zipStore([
-    { name: '[Content_Types].xml', data: contentTypes },
-    { name: '_rels/.rels', data: rels },
-    { name: 'word/document.xml', data: document },
-    { name: 'word/styles.xml', data: styles },
-    { name: 'word/numbering.xml', data: numbering },
-    { name: 'word/_rels/document.xml.rels', data: documentRels },
-  ])
-}
-
 async function previewFile(root, input, host) {
   if (!host.preview) throw new ToolError('Previews are only available in the desktop app.')
   const target = inside(root, input.path)
@@ -2375,7 +1833,7 @@ async function previewFile(root, input, host) {
   return `Showing ${display(root, target)} in the right sidebar preview.`
 }
 
-const NOTICE_KINDS = ['done', 'error', 'approval', 'question']
+const NOTICE_KINDS = ['done', 'error', 'approval', 'question', 'time']
 
 async function notifyUser(root, input, host) {
   if (!host.notify) throw new ToolError('Notifications are only available in the desktop app.')
@@ -2795,299 +2253,6 @@ async function imageBbox(root, input) {
   return { output, ...(picture ? { images: [picture] } : {}) }
 }
 
-// --- code_outline ---------------------------------------------------------
-//
-// A file's shape without its body: declarations with their line numbers, so a
-// big file can be navigated with read_file ranges instead of read whole.
-const OUTLINE_RULES = [
-  {
-    test: /\.([cm]?[jt]sx?|cjs)$/i,
-    rules: [
-      { kind: 'function', re: /^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)/ },
-      {
-        kind: 'function',
-        re: /^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*(?:async\s*)?(?:function\b|\([^)]*\)\s*(?::[^=]+)?=>|[A-Za-z_$][\w$]*\s*=>)/,
-      },
-      { kind: 'class', re: /^\s*(?:export\s+)?(?:default\s+)?(?:abstract\s+)?class\s+([A-Za-z_$][\w$]*)/ },
-      { kind: 'type', re: /^\s*(?:export\s+)?(?:declare\s+)?(?:interface|type|enum)\s+([A-Za-z_$][\w$]*)/ },
-    ],
-  },
-  {
-    test: /\.py$/i,
-    rules: [
-      { kind: 'function', re: /^\s*(?:async\s+)?def\s+([A-Za-z_]\w*)/ },
-      { kind: 'class', re: /^\s*class\s+([A-Za-z_]\w*)/ },
-    ],
-  },
-  {
-    test: /\.go$/i,
-    rules: [
-      { kind: 'function', re: /^func\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)/ },
-      { kind: 'type', re: /^type\s+([A-Za-z_]\w*)/ },
-    ],
-  },
-  {
-    test: /\.rs$/i,
-    rules: [
-      { kind: 'function', re: /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:const\s+)?fn\s+([A-Za-z_]\w*)/ },
-      { kind: 'type', re: /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum|trait|union)\s+([A-Za-z_]\w*)/ },
-      { kind: 'impl', re: /^\s*impl(?:<[^>]*>)?\s+([A-Za-z_][\w:<>, ]*)/ },
-    ],
-  },
-  {
-    test: /\.(java|cs|kt|kts|scala)$/i,
-    rules: [
-      {
-        kind: 'class',
-        re: /^\s*(?:(?:public|private|protected|internal|abstract|final|sealed|static|data|open|partial)\s+)*(?:class|interface|enum|record|struct)\s+([A-Za-z_]\w*)/,
-      },
-      {
-        kind: 'function',
-        re: /^\s*(?:(?:public|private|protected|internal|static|final|abstract|override|virtual|async|synchronized|suspend|func)\s+)+[\w<>[\],.?\s]+?\s+([A-Za-z_]\w*)\s*\(/,
-      },
-    ],
-  },
-  {
-    test: /\.php$/i,
-    rules: [
-      { kind: 'class', re: /^\s*(?:(?:abstract|final)\s+)*(?:class|interface|trait|enum)\s+([A-Za-z_]\w*)/ },
-      { kind: 'function', re: /^\s*(?:(?:public|private|protected|static|final|abstract)\s+)*function\s+([A-Za-z_]\w*)/ },
-    ],
-  },
-  {
-    test: /\.rb$/i,
-    rules: [
-      { kind: 'function', re: /^\s*def\s+(?:self\.)?([A-Za-z_]\w*[?!=]?)/ },
-      { kind: 'class', re: /^\s*(?:class|module)\s+([A-Za-z_]\w*)/ },
-    ],
-  },
-  {
-    test: /\.(md|mdx)$/i,
-    headings: true,
-    rules: [{ kind: 'heading', re: /^(#{1,4})\s+(.+?)\s*#*\s*$/ }],
-  },
-]
-
-async function codeOutline(root, input) {
-  const file = inside(root, input.path)
-  const info = await stat(file).catch(() => null)
-  if (!info) throw new ToolError(`There is no file at ${display(root, file)}.`)
-  if (info.isDirectory()) throw new ToolError(`${display(root, file)} is a folder; use list_files.`)
-  const language = OUTLINE_RULES.find((entry) => entry.test.test(file))
-  if (!language) throw new ToolError('code_outline reads JavaScript, TypeScript, Python, Go, Rust, Java, C#, Kotlin, Scala, PHP, Ruby and Markdown files. Use grep for another language.')
-  const filter = typeof input.filter === 'string' ? input.filter.trim().toLowerCase() : ''
-  const limit = Number.isInteger(input.limit) ? Math.min(400, Math.max(1, input.limit)) : 200
-  const text = hide(await readText(file, root))
-  const lines = text.split('\n')
-  const found = []
-  // The mark of the Markdown code block the line is in; a "#" there is not a heading.
-  let fence = ''
-  for (const [index, line] of lines.entries()) {
-    if (language.headings) {
-      const [, mark, rest] = /^ {0,3}(`{3,}|~{3,})(.*)/.exec(line) ?? []
-      if (fence) {
-        if (mark?.startsWith(fence) && !rest.trim()) fence = ''
-        continue
-      }
-      // Backticks after the opening ones make it code within a line.
-      if (mark && !(mark[0] === '`' && rest.includes('`'))) {
-        fence = mark
-        continue
-      }
-    }
-    if (!line.trim() || line.length > 500) continue
-    if (language.headings) {
-      const match = /^(#{1,4})\s+(.+?)\s*#*\s*$/.exec(line)
-      if (!match) continue
-      const name = match[2].trim()
-      if (filter && !name.toLowerCase().includes(filter)) continue
-      found.push({ line: index + 1, kind: `h${match[1].length}`, name, source: line.trim() })
-      continue
-    }
-    for (const rule of language.rules) {
-      const match = rule.re.exec(line)
-      if (!match) continue
-      const name = match[1].trim().replace(/\s+/g, ' ')
-      if (!name) break
-      if (filter && !name.toLowerCase().includes(filter)) break
-      found.push({ line: index + 1, kind: rule.kind, name, source: line.trim() })
-      break
-    }
-  }
-  const shown = found.slice(0, limit)
-  const width = String(lines.length).length
-  const body = shown.map(
-    (entry) => `${String(entry.line).padStart(width)}  ${entry.kind.padEnd(9)} ${entry.name}  ${entry.source.length > 120 ? `${entry.source.slice(0, 117)}…` : entry.source}`,
-  )
-  const header = `${display(root, file)} — ${lines.length} ${lines.length === 1 ? 'line' : 'lines'}, ${found.length} ${found.length === 1 ? 'declaration' : 'declarations'}${filter ? ` matching "${filter}"` : ''}`
-  const notes = []
-  if (!found.length) notes.push(filter ? 'Nothing matched that filter.' : 'No declarations found; read_file shows the file.')
-  if (found.length > shown.length) notes.push(`Showing ${shown.length} of ${found.length}; narrow with filter.`)
-  notes.push('Read a range around a line with read_file start_line/end_line, or edit_lines.')
-  return [header, '', ...body, ...(notes.length ? ['', ...notes] : [])].join('\n')
-}
-
-// --- diff_files -----------------------------------------------------------
-
-async function diffFiles(root, input) {
-  const left = inside(root, input.a)
-  const right = inside(root, input.b)
-  const [leftInfo, rightInfo] = await Promise.all([stat(left).catch(() => null), stat(right).catch(() => null)])
-  if (!leftInfo) throw new ToolError(`There is no file at ${display(root, left)}.`)
-  if (!rightInfo) throw new ToolError(`There is no file at ${display(root, right)}.`)
-  if (leftInfo.isDirectory() || rightInfo.isDirectory()) throw new ToolError('diff_files compares two files, not folders.')
-  const context = Number.isInteger(input.context) ? Math.min(8, Math.max(0, input.context)) : 3
-  const [leftText, rightText] = [await readText(left, root), await readText(right, root)]
-  const a = leftText.split('\n')
-  const b = rightText.split('\n')
-  if (leftText === rightText) {
-    return `${display(root, left)} and ${display(root, right)} are identical (${a.length} ${a.length === 1 ? 'line' : 'lines'}).`
-  }
-  const ops = diffLines(a, b)
-  if (!ops) {
-    throw new ToolError(
-      `${display(root, left)} (${a.length} lines) and ${display(root, right)} (${b.length} lines) differ too much to diff line by line here. Compare the parts you need with read_file, or use run_command with \"git diff --no-index\".`,
-    )
-  }
-  const aPos = []
-  const bPos = []
-  let al = 1
-  let bl = 1
-  for (const op of ops) {
-    aPos.push(al)
-    bPos.push(bl)
-    if (op.type !== 'add') al++
-    if (op.type !== 'del') bl++
-  }
-  const changes = ops.map((op, index) => (op.type === 'eq' ? -1 : index)).filter((index) => index >= 0)
-  const groups = []
-  let start = Math.max(0, changes[0] - context)
-  let lastIndex = changes[0]
-  for (const index of changes.slice(1)) {
-    if (index - lastIndex - 1 > context * 2) {
-      groups.push([start, Math.min(ops.length, lastIndex + context + 1)])
-      start = Math.max(0, index - context)
-    }
-    lastIndex = index
-  }
-  groups.push([start, Math.min(ops.length, lastIndex + context + 1)])
-  const out = [`--- ${display(root, left)}`, `+++ ${display(root, right)}`]
-  let added = 0
-  let removed = 0
-  for (const [from, to] of groups) {
-    const slice = ops.slice(from, to)
-    const aCount = slice.filter((op) => op.type !== 'add').length
-    const bCount = slice.filter((op) => op.type !== 'del').length
-    out.push(`@@ -${aPos[from]},${aCount} +${bPos[from]},${bCount} @@`)
-    for (const op of slice) {
-      if (op.type === 'add') {
-        added++
-        out.push(`+${op.line}`)
-      } else if (op.type === 'del') {
-        removed++
-        out.push(`-${op.line}`)
-      } else out.push(` ${op.line}`)
-    }
-  }
-  let text = hide(out.join('\n'))
-  if (text.length > 20_000) text = `${text.slice(0, 20_000)}\n… (diff cut at 20,000 characters; compare smaller ranges)`
-  return `${display(root, left)} → ${display(root, right)}: +${added} −${removed} lines\n\n${text}`
-}
-
-// --- json_query -----------------------------------------------------------
-
-const jsonKind = (value) => {
-  if (value === null) return 'null'
-  if (Array.isArray(value)) return 'array'
-  return typeof value
-}
-
-const jsonSummary = (value) => {
-  if (Array.isArray(value)) return `array, ${value.length} ${value.length === 1 ? 'item' : 'items'}`
-  if (value && typeof value === 'object') {
-    const keys = Object.keys(value)
-    const shown = keys.slice(0, 12)
-    return `object, ${keys.length} ${keys.length === 1 ? 'key' : 'keys'}${shown.length ? `: ${shown.join(', ')}${keys.length > shown.length ? ', …' : ''}` : ''}`
-  }
-  if (typeof value === 'string') return `"${value.length > 80 ? `${hide(value).slice(0, 77)}…` : value}"`
-  return String(value)
-}
-
-/** Walks one `a.b[0].c` path, with `*` for every item of an array or object. */
-function resolveJsonPath(data, segments) {
-  let current = [data]
-  for (const segment of segments) {
-    const next = []
-    for (const value of current) {
-      if (segment === '*') {
-        if (Array.isArray(value)) next.push(...value)
-        else if (value && typeof value === 'object') next.push(...Object.values(value))
-        else return { error: `Cannot take * of ${jsonKind(value)}.` }
-        continue
-      }
-      if (Array.isArray(value)) {
-        const index = Number(segment)
-        if (!Number.isInteger(index) || index < 0 || index >= value.length) {
-          return { error: `Index ${segment} is out of range; the array has ${value.length} items.` }
-        }
-        next.push(value[index])
-        continue
-      }
-      if (!value || typeof value !== 'object') return { error: `Cannot read "${segment}" from ${jsonKind(value)}.` }
-      if (!(segment in value)) {
-        const keys = Object.keys(value)
-        return {
-          error: `There is no key "${segment}". Available: ${keys.slice(0, 20).join(', ')}${keys.length > 20 ? ', …' : ''}`,
-        }
-      }
-      next.push(value[segment])
-    }
-    current = next
-  }
-  return { values: current }
-}
-
-async function jsonQuery(root, input) {
-  const file = inside(root, input.path)
-  const info = await stat(file).catch(() => null)
-  if (!info) throw new ToolError(`There is no file at ${display(root, file)}.`)
-  if (info.isDirectory()) throw new ToolError(`${display(root, file)} is a folder.`)
-  if (info.size > 8_000_000) throw new ToolError(`${display(root, file)} is ${size(info.size)}; too large to parse here.`)
-  const raw = await readFile(file, 'utf8')
-  let data
-  try {
-    data = JSON.parse(raw.replace(/^\uFEFF/, ''))
-  } catch (error) {
-    throw new ToolError(`${display(root, file)} is not valid JSON: ${error.message}. Use read_file to see the problem.`)
-  }
-  const query = typeof input.query === 'string' ? input.query.trim() : ''
-  if (!query) {
-    const body =
-      data && typeof data === 'object' && !Array.isArray(data)
-        ? Object.keys(data).map((key) => `  ${key}: ${jsonSummary(data[key])}`)
-        : [`  ${jsonSummary(data)}`]
-    return [
-      `${display(root, file)} — ${jsonKind(data)}, ${size(info.size)}`,
-      '',
-      data && typeof data === 'object' && !Array.isArray(data) ? `Top-level keys (${Object.keys(data).length}):` : 'Top level:',
-      ...body,
-      '',
-      'Pass query to read one value, e.g. "scripts.dev" or "dependencies.react" or "items.*.id".',
-    ].join('\n')
-  }
-  const segments = query
-    .replace(/\[(\d+)\]/g, '.$1')
-    .replace(/^\.+|\.+$/g, '')
-    .split('.')
-    .filter(Boolean)
-  const result = resolveJsonPath(data, segments)
-  if (result.error) throw new ToolError(`${query}: ${result.error}`)
-  const value = result.values.length === 1 ? result.values[0] : result.values
-  const rendered = hide(typeof value === 'string' ? value : (JSON.stringify(value, null, 2) ?? String(value)))
-  const limited = rendered.length > 12_000 ? `${rendered.slice(0, 12_000)}\n… (cut at 12,000 characters)` : rendered
-  return [`${display(root, file)} → ${query} (${jsonKind(value)})`, '', limited].join('\n')
-}
-
 
 // --- Secrets --------------------------------------------------------------
 
@@ -3177,26 +2342,15 @@ async function checkMarks(root, name, input, saving) {
 const TOOLS = {
   list_secrets: listSecrets,
   write_env_file: writeEnvFile,
-  list_files: listFiles,
-  find_files: findFiles,
-  read_file: readFileTool,
-  read_many: readManyTool,
+  ...TEXT_TOOLS,
   file_info: fileInfo,
-  code_outline: codeOutline,
-  diff_files: diffFiles,
-  json_query: jsonQuery,
-  write_file: writeFileTool,
-  edit_file: editFileTool,
-  edit_lines: editLinesTool,
-  edit_many: editManyTool,
-  grep: grepTool,
+  wait_for: lookAt,
   create_dir: createDirTool,
   move_file: moveFileTool,
   delete_file: deleteFileTool,
   run_command: runCommand,
   web_search: webSearch,
-  fetch_url: fetchUrl,
-  http_request: httpRequest,
+  ...WEB_TOOLS,
   port_check: portCheck,
   wait_for_http: waitForHttp,
   download_file: downloadFile,
@@ -3270,7 +2424,7 @@ async function run(root, name, input, host = {}, options = {}) {
   // The policy travels with this call only, so two chats working at once never
   // see each other's permissions.
   return await pathPolicy.run(
-    { allowOutside: options.allowOutside, full: options.full === true, serve: options.serve, startedBy: options.startedBy, secretUse: options.secretUse, chat: options.chat },
+    { allowOutside: options.allowOutside, own: options.own === true, full: options.full === true, serve: options.serve, startedBy: options.startedBy, secretUse: options.secretUse, chat: options.chat },
     async () => {
       await checkMarks(root, name, input ?? {}, options.saving === true)
       return recording(options.recorder, () => tool(root, input ?? {}, host))
@@ -3313,6 +2467,14 @@ export async function startAgentService({ root, port = PORT, log: print = () => 
   const skillPackages = createSkillPackages({ ...(home ? { home } : {}), ...(githubFetch ? { fetch: githubFetch } : {}) })
   const checkpoints = createCheckpoints({ dir: path.join(home ?? os.homedir(), '.sircode', 'checkpoints'), log, holdsSecret: mask.holds })
   const checkpointRoutes = createCheckpointRoutes(checkpoints, respond)
+  const claudeSettings = createClaudeSettings({ file: path.join(home ?? os.homedir(), '.sircode', 'claude-agent.json'), read: (file) => readFileSync(file, 'utf8'), write: async (file, text) => (await mkdir(path.dirname(file), { recursive: true }), await writeFile(file, text)) })
+  const claudeAgent = createClaudeAgent({
+    begin: ({ root: folder, allowed, ...call }) =>
+      pathPolicy.run({ allowOutside: outsideOf(allowed), secretUse: allowed.secretUse, chat: allowed.chat }, () => recording(checkpoints.recorder(allowed.checkpoint, folder), () => beginClaudeCall(folder, call))),
+    mask: mask.deep,
+    log,
+    chosenPath: claudeSettings.path,
+  })
   void checkpoints.tidy()
   const PREVIEW_TOKEN = await previewTokenFor(previewTokenFile)
   const disown = [ownAddress(() => port, { pages: (pathname) => previewed(pathname) !== null }), ...(appUrl ? [ownAddress(appUrl)] : [])]
@@ -3341,6 +2503,30 @@ export async function startAgentService({ root, port = PORT, log: print = () => 
     allowed.add(resolved)
     return resolved
   }
+  /** Where a request about files works, and what it may do outside. With `own`, a chat in Chat mode: in its own folder, and nowhere else. */
+  const placeOfCall = async (payload) => {
+    if (payload?.own !== undefined) {
+      const place = chatPlace(payload.own)
+      if (!place || payload.chat !== payload.own) throw new ToolError('This chat has no folder.')
+      const root = path.join(defaultRoot, place)
+      await mkdir(root, { recursive: true })
+      return { root, own: true, allowOutside: false, open: true }
+    }
+    const root = typeof payload?.root === 'string' && payload.root.trim() ? path.resolve(payload.root.trim()) : defaultRoot
+    return { root, own: false, allowOutside: outsideOf(payload), open: allowed.has(root) }
+  }
+  const claudeAgentRoutes = createClaudeAgentRoutes({
+    agent: claudeAgent,
+    cloud: createClaudeCloud(),
+    settings: claudeSettings,
+    respond,
+    mask: mask.deep,
+    rootOf: (folder) => {
+      const wanted = typeof folder === 'string' && folder.trim() ? path.resolve(folder.trim()) : defaultRoot
+      return allowed.has(wanted) ? wanted : null
+    },
+    log,
+  })
   /** What open_path showed outside those folders: a file or a folder, and the chat it is for until that leaves Auto. */
   let served = []
   /** Whether a page that Auto opened may have what is beside it: not in the home folder, at a drive's root or above a place of the app. */
@@ -3794,6 +2980,7 @@ export async function startAgentService({ root, port = PORT, log: print = () => 
           return respond(res, 200, { copied: true })
         }
         if (address.pathname.startsWith('/checkpoints/')) return await checkpointRoutes(req, res, address)
+        if (/^\/claude-agent(\/|$)/.test(address.pathname)) return await claudeAgentRoutes(req, res, address)
         if (/^\/mcp(\/|$)/.test(address.pathname)) return await mcpRoutes(req, res, address)
         if (address.pathname.startsWith('/own-tools/')) return await ownToolRoutes(req, res, address)
         if (address.pathname.startsWith('/mentions')) return await mentionRoutes(req, res, address)
@@ -3813,14 +3000,14 @@ export async function startAgentService({ root, port = PORT, log: print = () => 
             return respond(res, 400, { error: 'Invalid JSON.' })
           }
           try {
-            const requested = typeof payload?.root === 'string' && payload.root.trim() ? path.resolve(payload.root.trim()) : defaultRoot
-            if (!allowed.has(requested)) {
+            const { root: requested, own, allowOutside, open } = await placeOfCall(payload)
+            if (!open) {
               return respond(res, 200, { error: 'That project folder is not open in the desktop app. Reopen the project to give the tools access.' })
             }
-            await migrateOnce(requested)
+            if (!own) await migrateOnce(requested)
             let file
             try {
-              file = pathPolicy.run({ allowOutside: outsideOf(payload), chat: payload?.chat }, () => inside(requested, payload?.path, { writes: ['place', 'write'].includes(payload?.action) }))
+              file = pathPolicy.run({ allowOutside, own, chat: payload?.chat }, () => inside(requested, payload?.path, { writes: ['place', 'write'].includes(payload?.action) }))
             } catch (error) {
               if (payload?.action === 'place' && error instanceof ToolError) return respond(res, 200, { refused: error.message })
               throw error
@@ -3908,12 +3095,12 @@ export async function startAgentService({ root, port = PORT, log: print = () => 
             return respond(res, 400, { error: 'Invalid JSON.' })
           }
           try {
-            const requested = typeof payload?.root === 'string' && payload.root.trim() ? path.resolve(payload.root.trim()) : defaultRoot
-            if (!allowed.has(requested)) {
+            const { root: requested, own, allowOutside, open } = await placeOfCall(payload)
+            if (!open) {
               return respond(res, 200, { error: 'That project folder is not open in the desktop app. Reopen the project to give the tools access.' })
             }
-            await migrateOnce(requested)
-            const file = pathPolicy.run({ chat: payload?.chat }, () => inside(requested, payload?.path))
+            if (!own) await migrateOnce(requested)
+            const file = pathPolicy.run({ allowOutside: own ? allowOutside : undefined, own, chat: payload?.chat }, () => inside(requested, payload?.path))
             const info = await stat(file).catch(() => null)
             if (!info?.isFile()) return respond(res, 200, { error: `There is no file at ${display(requested, file)}.` })
             const mediaType = mimeFor(file)
@@ -3985,7 +3172,7 @@ export async function startAgentService({ root, port = PORT, log: print = () => 
           try {
             const payload = JSON.parse(rawBody) ?? {}
             const named = typeof payload.root === 'string' && payload.root.trim() ? path.resolve(payload.root.trim()) : null
-            if (address.pathname === '/resolve') return respond(res, 200, { paths: await resolvePaths(named ?? defaultRoot, payload.paths, homeFolder) })
+            if (address.pathname === '/resolve') return respond(res, 200, { paths: await resolvePaths(payload.own === undefined ? (named ?? defaultRoot) : path.join(defaultRoot, chatPlace(payload.own) ?? 'chats'), payload.paths, homeFolder) })
             const folder = named && allowed.has(named) ? named : null
             if (appRoute[1]) {
               if (secrets.marks(payload.content)) throw new Error(MARKED)
@@ -4042,8 +3229,8 @@ export async function startAgentService({ root, port = PORT, log: print = () => 
           const deadline = Math.min(MAX_BACKGROUND, Math.max(1_000, Number(payload?.timeoutMs) || 30_000))
           if (req.method === 'POST' && taskId === 'start' && !action) {
             try {
-              const requested = typeof payload?.root === 'string' && payload.root.trim() ? path.resolve(payload.root.trim()) : defaultRoot
-              const allowOutside = outsideOf(payload)
+              if (payload?.own !== undefined) return respond(res, 200, { error: 'There are no commands in Chat mode.' })
+              const { root: requested, allowOutside } = await placeOfCall(payload)
               if (allowOutside !== true && !allowed.has(requested)) {
                 return respond(res, 200, { error: 'That project folder is not open in the desktop app. Reopen the project to give the tools access.' })
               }
@@ -4090,20 +3277,21 @@ export async function startAgentService({ root, port = PORT, log: print = () => 
         try {
           // A chat inside a project names its folder; only folders the app has
           // opened are accepted.
-          const requested = typeof body?.root === 'string' && body.root.trim() ? path.resolve(body.root.trim()) : defaultRoot
           // A reply that already got the person's permission sends allowOutside;
           // a chat with no folder sends it for every call, and Auto sends 'auto'.
-          const allowOutside = outsideOf(body)
-          if (allowOutside !== true && !allowed.has(requested)) {
+          const { root: requested, own, allowOutside, open } = await placeOfCall(body)
+          if (own && !IN_CHAT_MODE.has(body?.name)) return respond(res, 200, { error: 'This tool is not in Chat mode.' })
+          if (allowOutside !== true && !open) {
             return respond(res, 200, { error: 'That project folder is not open in the desktop app. Reopen the project to give the tools access.' })
           }
-          if (allowed.has(requested)) await migrateOnce(requested)
+          if (open && !own) await migrateOnce(requested)
           const owner = { chat: typeof body?.checkpoint?.chat === 'string' ? body.checkpoint.chat : '', auto: body?.auto === true }
           if (owner.chat && !owner.auto) endServing(owner.chat)
           const chat = typeof body?.chat === 'string' ? body.chat : ''
           const result = await run(requested, body?.name, body?.input, hostOfChat(host, chat), {
             chat,
             allowOutside,
+            own,
             full: body?.full === true,
             startedBy: typeof body?.startedBy === 'string' ? body.startedBy : '',
             secretUse: body?.secretUse,
@@ -4117,7 +3305,7 @@ export async function startAgentService({ root, port = PORT, log: print = () => 
             const touched = touchedPaths(body.name, body.input)
             if (touched.length) {
               const found = await projectMemory
-                .nested(requested, pathPolicy.run({ allowOutside: true }, () => touched.map((file) => inside(requested, file))), body.memoryKey.slice(0, 200))
+                .nested(requested, pathPolicy.run({ allowOutside: true, own, chat }, () => touched.map((file) => inside(requested, file))), body.memoryKey.slice(0, 200))
                 .catch(() => null)
               const text = found ? nestedText(found) : ''
               if (text) return respond(res, 200, { output: `${result}\n\n${text}` })
@@ -4164,10 +3352,18 @@ export async function startAgentService({ root, port = PORT, log: print = () => 
       const absolute = resolveShown(path.isAbsolute(text) ? text : path.resolve(defaultRoot, text))
       return detectServerPlan(absolute, rootFor(absolute) ?? defaultRoot)
     },
-    artifacts: () => listArtifacts(defaultRoot),
+    // A chat in Chat mode keeps its artifacts in its own folder; they are listed with that folder before the name.
+    artifacts: async () => {
+      const chats = (await readdir(path.join(defaultRoot, 'chats')).catch(() => [])).map(chatPlace).filter(Boolean)
+      const lists = await Promise.all(chats.map(async (place) => (await listArtifacts(path.join(defaultRoot, place))).map((item) => ({ ...item, id: `${place}/${item.id}` }))))
+      return [...(await listArtifacts(defaultRoot)), ...lists.flat()].sort((a, b) => b.updatedAt - a.updatedAt)
+    },
     createArtifact: (input) => createArtifact(defaultRoot, input),
     importArtifact: (source) => importArtifact(defaultRoot, source),
-    removeArtifact: (id) => removeArtifact(defaultRoot, id),
+    removeArtifact: (id) => {
+      const [, place, name] = /^(chats\/[^/]+)\/(.+)$/.exec(String(id)) ?? []
+      return place && isChatPlace(place) ? removeArtifact(path.join(defaultRoot, place), name) : removeArtifact(defaultRoot, id)
+    },
     gitStatus,
     gitLog,
     gitDiff,
@@ -4176,6 +3372,7 @@ export async function startAgentService({ root, port = PORT, log: print = () => 
       for (const drop of disown) drop()
       browserBridge.close()
       ownTools.close()
+      await claudeAgent.close()
       await mcp.close()
       if (OCR) {
         const current = OCR

@@ -135,7 +135,7 @@ async function loadInsights(env: Env, db: D1Database, owner: string, currentChat
       )
       .bind(owner, from),
     db.prepare(`SELECT conversation_id AS chat, created_at AS at FROM conversation_marks WHERE owner_sub = ?1 AND kind = 'clear' AND created_at >= ?2 AND conversation_id IN (${chats}) ORDER BY created_at ASC LIMIT ${MAX_ROWS}`).bind(owner, from),
-    db.prepare(`SELECT compact_tokens, pinned_tools FROM user_settings WHERE owner_sub = ?`).bind(owner),
+    db.prepare(`SELECT compact_at, pinned_tools FROM user_settings WHERE owner_sub = ?`).bind(owner),
     db.prepare(`SELECT id, tool_state FROM conversations WHERE owner_sub = ?1 AND tool_state <> '' AND id IN (${chats})`).bind(owner, from),
   ])
 
@@ -187,7 +187,7 @@ async function loadInsights(env: Env, db: D1Database, owner: string, currentChat
     opened,
     categories: categories(),
     models,
-    compactTokens: num(settings.results[0]?.compact_tokens) || DEFAULT_COMPACT_TOKENS,
+    compactTokens: num(settings.results[0]?.compact_at) || DEFAULT_COMPACT_TOKENS,
     pinned: normalizePinned(settings.results[0]?.pinned_tools ?? '[]'),
     currentChat,
     partial: [kept, replaced, side].some((result) => result.results.length >= MAX_ROWS),

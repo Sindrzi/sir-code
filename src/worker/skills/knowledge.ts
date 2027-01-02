@@ -68,8 +68,10 @@ open_tools ["memory"].
 
 | They mean | Tool |
 | --- | --- |
-| Earlier in this chat, before the summary | read_history with a query, or the newest messages |
+| Earlier in this chat, before the summary, word for word | read_history with a query, or the newest messages |
 | Another chat | search_chats, then read_chat around the hit |
+| Everything they asked for, also over some days | role "user" with view "list", and from and to: read_history here, search_chats elsewhere |
+| A file, a command or an error of past work | search_chats with in "work" (conversationId "this" for this chat) |
 | Something they told you about themselves | the facts in your prompt; list_notes and read_note |
 | A file or page that was made | find_files; artifact_list; git log |
 | A whole theme over many chats | spawn_history_researcher: a cheap helper that reads and reports with quotes |

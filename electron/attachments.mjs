@@ -7,10 +7,11 @@
 // so the model reads it with its file tools. Copies are confined to the
 // workspace folder, like every other tool.
 
-import { copyFile, mkdir, readFile, readdir, stat } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, readdir, stat, utimes } from 'node:fs/promises'
 import path from 'node:path'
 
 import { chatPlace } from '../src/shared/chatPlace.ts'
+import { fileFacts } from './fileFacts.mjs'
 
 /** Bigger than this, or not text, and it goes to the workspace instead. */
 const INLINE_MAX = 4000
@@ -57,12 +58,14 @@ async function copyOne(root, place, file, info) {
   const target = await freePath(root, place, path.basename(file, extension), extension)
   if (info.isDirectory()) return copyFolder(root, file, target)
   await copyFile(file, target)
+  await utimes(target, info.atime, info.mtime).catch(() => {})
   return {
     kind: 'workspace',
     name: path.basename(file),
     size: info.size,
     path: path.relative(root, target).split(path.sep).join('/'),
     summary: size(info.size),
+    facts: await fileFacts(file, info),
   }
 }
 
@@ -131,6 +134,7 @@ export async function attachPaths({ root, paths, chat = '' }) {
         kind: 'image',
         name: path.basename(item),
         size: info.size,
+        modified: info.mtimeMs,
         mediaType,
         dataUrl: `data:${mediaType};base64,${buffer.toString('base64')}`,
       })
@@ -138,7 +142,7 @@ export async function attachPaths({ root, paths, chat = '' }) {
     }
     const text = await textOf(item, info)
     if (text !== null) {
-      attached.push({ kind: 'inline', name: path.basename(item), size: info.size, content: text, path: item })
+      attached.push({ kind: 'inline', name: path.basename(item), size: info.size, modified: info.mtimeMs, content: text, path: item })
     } else {
       attached.push(await copyOne(root, place, item, info))
     }

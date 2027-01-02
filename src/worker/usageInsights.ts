@@ -207,8 +207,8 @@ export function usageInsights(input: InsightInput): UsageInsights {
   // Requests that carried a long context.
   const long = replies.filter((row) => row.peakPrompt > LONG_CONTEXT)
   if (long.length) {
-    // /autocompact works between replies, so it could only have cut what a
-    // reply started with: that much less in each of its requests.
+    // At least what a reply started with above the size would have been cut from
+    // each of its requests. How the rest grew is not known.
     const excess = (row: ReplySpend) => Math.max(0, row.firstPrompt - LONG_CONTEXT) * Math.max(1, row.requests)
     const cut = sum(long, excess)
     const helps = input.compactTokens > LONG_CONTEXT
@@ -220,9 +220,9 @@ export function usageInsights(input: InsightInput): UsageInsights {
         detail: `${replyCount(long.length)} carried more than ${label} tokens of context, the largest ${short(Math.max(...long.map((row) => row.peakPrompt)))}.`,
         tip: helps
           ? cut > 0
-            ? `/autocompact ${label} would have cut about ${short(cut)} input tokens. It applies to every chat; older messages are summarized sooner.`
-            : `/autocompact ${label} keeps chats from starting a reply this large. These grew while a reply was working, so splitting the task helps too.`
-          : 'Chats already compact below this size, so these grew inside a single reply. Split large tasks into steps, or ask for less to be read at once.',
+            ? `/autocompact ${label} would have cut at least ${short(cut)} input tokens. It applies to every chat; older messages are summed up sooner.`
+            : `/autocompact ${label} sums them up sooner, also while a reply works. These grew that way, so splitting the task helps too.`
+          : 'Chats already compact below this size, so these grew inside a single reply, by large results. Ask for less to be read at once.',
         ...(helps ? { action: { kind: 'autocompact', tokens: LONG_CONTEXT } as UsageAction } : {}),
         ...(helps && cut > 0
           ? { estimate: { percent: percent(sum(long, (row) => ofInput(row, excess(row)))), how: `Input above ${label} at the start of each reply, times its requests, at the price it had. Writing the summaries is not included.` } }

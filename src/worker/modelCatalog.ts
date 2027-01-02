@@ -34,6 +34,20 @@ export type Price = {
   /** What a whole request costs whose prompt has more tokens than this. */
   long?: { above: number; price: Price }
 }
+/** The same model at more tokens a second, for more. */
+export type FastMode = {
+  /** What a request says for it. */
+  body: Record<string, unknown>
+  headers?: Record<string, string>
+  /** What its requests cost; not there when nobody says, or where a plan pays. */
+  price?: Price
+  /** The price is paid from an account's credits, whatever pays for the usual speed. */
+  credits?: true
+  /** How many times as much of a plan's allowance it uses. */
+  planTimes?: number
+  /** Up to how many times as many tokens a second, where the maker says. */
+  upTo?: number
+}
 /** An hour-of-day rule that multiplies the price (busy windows cost more). */
 export type MultiplierRule = { factor: number; when: unknown }
 
@@ -55,6 +69,9 @@ export type Capabilities = {
   /** When it came out, as YYYY-MM-DD. */
   released?: string
   multipliers: MultiplierRule[]
+  fast?: FastMode
+  /** It can work on one task for up to a day (persistent.ts). */
+  persistent?: true
   /** Where the model speaks Anthropic's Messages API, when it does not speak chat completions itself. */
   messagesUrl?: string
 }
@@ -142,6 +159,26 @@ export function readModelList(body: unknown): Map<string, Capabilities> {
   return models
 }
 
+const priceIn = (cost: Fields): Price => ({ input: amount(cost.input), cached: amount(cost.cache_read), output: amount(cost.output), ...(typeof cost.cache_write === 'number' ? { cacheWrite: amount(cost.cache_write) } : {}) })
+const scaled = ({ input, cached, output, cacheWrite }: Price, by: number): Price => ({ input: input * by, cached: cached * by, output: output * by, ...(cacheWrite === undefined ? {} : { cacheWrite: cacheWrite * by }) })
+
+/** A model's price, with the higher one of long prompts. */
+function costIn(cost: Fields): Price {
+  const long = list(cost.tiers).map(record).find((tier) => record(tier.tier).type === 'context' && amount(record(tier.tier).size))
+  return { ...priceIn(cost), ...(long ? { long: { above: amount(record(long.tier).size), price: priceIn(long) } } : {}) }
+}
+
+/** Fast as the catalog describes it: its price, and the words of a request. */
+function fastIn(entry: Fields, usual: Price): { fast?: FastMode } {
+  const mode = record(record(record(entry.experimental).modes).fast)
+  const { body, headers } = record(mode.provider)
+  const price = priceIn(record(mode.cost))
+  // Others write this file, so nothing but these words goes into a request.
+  if (record(body).service_tier !== 'priority' || headers || !price.output || !usual.output) return {}
+  const { long } = usual
+  return { fast: { body: { service_tier: 'priority' }, price: { ...price, ...(long ? { long: { above: long.above, price: scaled(long.price, price.output / usual.output) } } : {}) } } }
+}
+
 /** What models.dev calls the providers the app can connect. OpenCode's own list says more. */
 const CATALOG_IDS: Partial<Record<ProviderId, string>> = {
   openai: 'openai',
@@ -177,7 +214,8 @@ export function readCatalog(body: unknown): Catalog {
         thinking: thinkingFrom(options.find((option) => option.type === 'effort')?.values, options.some((option) => option.type === 'toggle'), undefined, budget),
         images: list(input).includes('image'),
         ...(entry.tool_call === false ? { tools: false } : {}),
-        cost: { input: amount(cost.input), cached: amount(cost.cache_read), output: amount(cost.output) },
+        cost: costIn(cost),
+        ...fastIn(entry, costIn(cost)),
         priced: typeof cost.input === 'number',
         context: amount(limit.context),
         ...(amount(limit.output) ? { output: amount(limit.output) } : {}),

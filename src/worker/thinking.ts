@@ -1,6 +1,6 @@
 // How a request says how to think. Every provider spells it its own way, and
 // this is the one place that writes it, whichever way the model is reached.
-// Another setting of a request, such as a speed, belongs beside applyThinking.
+// What Fast and persistent add to a request is in modes.ts.
 //
 // The spellings are those of OpenCode's own client (packages/core/src/variant.ts
 // in github.com/anomalyco/opencode at 3a4eb9a) and Together's documentation.
@@ -9,6 +9,7 @@ import type { MessageCreateParamsStreaming } from '@anthropic-ai/sdk/resources/m
 
 import type { EffortLevel } from '../shared/config'
 import type { ModelTarget } from './ai'
+import { isOpenAI } from './modes'
 import { levelsOf, type Capabilities, type Thinking } from './modelCatalog'
 
 /** The kind of endpoint a request goes to. */
@@ -29,14 +30,6 @@ export function endpointOf(target: ModelTarget, capabilities: Capabilities | und
   if (target.provider === 'openai' && isOpenAI(target.baseUrl) && (level || levelsOf(capabilities?.thinking).length)) return 'responses'
   if (level === 'none' && capabilities?.thinking?.off === 'toggle' && ownAddress(target, capabilities.messagesUrl)) return 'messages'
   return 'chat'
-}
-
-function isOpenAI(url: string): boolean {
-  try {
-    return new URL(url).hostname === 'api.openai.com'
-  } catch {
-    return false
-  }
 }
 
 /** The key goes only to the host it was given for, whatever a model list names. */

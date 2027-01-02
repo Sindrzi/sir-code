@@ -93,7 +93,7 @@ test('saves of different fields at once keep both, for the settings', async () =
   // Also when neither has a row to change yet.
   const fresh = await app()
   await Promise.all([fresh.call('/settings', 'PUT', { instructions: 'new' }), fresh.call('/settings', 'PUT', { shareLocation: false })])
-  expect((await fresh.call('/settings')).body).toMatchObject({ instructions: 'new', shareLocation: false, smartToolSearch: true, compactTokens: 64_000 })
+  expect((await fresh.call('/settings')).body).toMatchObject({ instructions: 'new', shareLocation: false, smartToolSearch: true, compactTokens: 256_000 })
 })
 
 test('two windows opened for the first time both work, and make one welcome chat', async () => {

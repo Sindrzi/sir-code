@@ -6,7 +6,6 @@ import { SLASH_COMMANDS } from '../../shared/commands'
 import {
   AI_PROVIDERS,
   COMPACT_STOPS,
-  CONTEXT_KEEP_MESSAGES,
   CONTEXT_TRACE_MESSAGES,
   DAILY_MESSAGE_LIMIT,
   DANGEROUS_TOOLS,
@@ -52,8 +51,10 @@ ${list(SLASH_COMMANDS.map((command) => `\`${command.usage}\`: ${command.descript
   {
     id: 'modes',
     title: 'Modes and permissions',
-    about: 'ask, auto and plan mode, what waits for approval, folders outside the chat',
-    content: () => `The mode is beside the message box; Shift + Tab changes it, so do /ask, /auto and /plan. Changed to ask or auto while a reply runs, it counts from the next call, for the reply and the chat's helpers, and auto also answers an open approval that auto would not have asked for. Plan counts from the next message.
+    about: 'Chat or Code, ask, auto and plan mode, what waits for approval, folders outside the chat',
+    content: () => `A chat is for **Chat** or for **Code**, chosen above the first message of a new chat and fixed from then on. Chat has files of its own, the web, pages, documents, pictures, OCR, speech, memory and helpers, but no commands, programs, browser, schedules or other folders; what it writes among its own files does not ask. Code has all tools and the person's folder. The rest here is about Code. A Chat cannot be turned into Code: the person starts a new chat, and can name the old one in it with @.
+
+The mode is beside the message box; Shift + Tab changes it, so do /ask, /auto and /plan. Changed to ask or auto while a reply runs, it counts from the next call, for the reply and the chat's helpers, and auto also answers an open approval that auto would not have asked for. Plan counts from the next message.
 
 - **Ask** (the default): tools that change something wait until the person allows or refuses the call.
 - **Auto**: the same tools run at once. The agent still asks in chat before anything destructive, irreversible or outside the app: deleting what nobody mentioned, deploying, sending, spending. An approval still appears in auto for a command that could reach the app's keys (in \`.sircode\` itself), a secret not marked for use without asking, making an own tool, a task or chat that reaches further than this one, a \`.sircode\` folder or Sir Code's own data outside the chat's folder, and what an ask rule covers; the card says why. A command that names \`.sircode\`, or goes up with \`..\` from below it, also asks when it holds anything the app cannot follow (variables, brackets); so does one that names the app's data folder, also in a quoted script or through a link. A path computed while the command runs is not seen: this is a net, no wall. Write plain paths, or pass the folder as cwd.
@@ -115,6 +116,7 @@ Needs something first:
     content: () => `- A tool call can run in the background: the agent starts it so, or the person moves the newest running one there with Ctrl + B. The reply goes on.
 - When it ends, a notice appears in the chat and wakes the agent, even if its reply was over. list_tasks, task_output and task_stop show, read and stop such work.
 - In the foreground a call may take at most 10 minutes, in the background 2 hours.
+- wait_for makes the agent sleep until something happens: a line in a log, a file that appears, changes or goes, or the answer of a call that only looks, such as Play mode ending in Roblox Studio. It costs nothing meanwhile and lasts 2 hours unless told otherwise, up to 24. Sir Code has to stay open: after a restart the wait is over, and the chat says so.
 - Closing the window does not quit Sir Code: it stays as an icon in the tray, and replies, scheduled tasks, the phone and a voice conversation go on. The icon's menu opens the window, lists the working chats, stops them all and quits; quitting asks first while a chat works. Settings → General turns this off, and can start Sir Code with the computer.
 - While the window is closed, a short command or a path outside the folder can be allowed or denied on the notification itself. Other questions wait, without running out, until the window is open.
 - A reply keeps going when the window closes or another chat opens. Only Esc, /stop, the stop button or quitting Sir Code end it. "Continue" picks up a stopped reply with what it had already done.
@@ -151,7 +153,7 @@ Needs something first:
     title: 'Writing a message',
     about: 'attachments, screenshots, queue, steering, ! commands, # facts',
     content: () => `- **@** opens a menu of files, attachments, artifacts and other chats. A mentioned text file is read into the message, a mentioned chat can be opened with read_chat.
-- **Attach** with the plus button, by dropping or pasting. The file is kept in the chat's own folder and appears in the text as a mention; removing one removes the other. Pictures go to models that see images. A click shows a large preview.
+- **Attach** with the plus button, by dropping or pasting. The file is kept in the chat's own folder and appears in the text as a mention; removing one removes the other. Pictures go to models that see images. The chip shows the dimensions and length of pictures, videos and sounds, and the agent is told them with the file's date. A click shows a large preview.
 - **Dictate** with the microphone: the words appear at the cursor while the person speaks (grey while they may still change) and are checked once more at the end. The square or Enter keeps them, the arrow sends the message at once, the x or Esc drops them.
 - **Voice mode**, the sound waves button (while the window is closed or minimised, a small panel in the corner of the screen shows who talks, mutes either side and hangs up): the person talks, the chat's own model answers and its reply is read aloud. They can interrupt it, or ask for another volume, speed, voice, language, accent or tone (voice_settings). Settings → Voice chooses for speaking and for listening apart: this computer (free; listening downloads Whisper once, 250 or 760 MB) or an API model.
 - **While a reply runs**: Enter puts the message in the queue, sent after the reply. Ctrl + Enter steers: the running reply gets it at once. The queue sits above the message box and can be edited; a stop or an error pauses it. The model and thinking effort can be changed during a reply: that one goes on as it was, the next message has them. A queued message keeps the model, effort and permission mode it was queued with, shown as labels; when it is edited they are the lines /model, /effort and /mode at its top. Steering changes none of them.
@@ -179,7 +181,7 @@ Needs something first:
 **Chats as files**
 - Export: "Export…" in a chat's menu, or /export. *Whole chat* is one file (.sircode-chat.json) with messages, thinking, tools and their results, pictures and helpers, and can be imported. *Markdown* is only for reading. Several at once: the menu beside Chats, "Export several…", one file each.
 - A file has no keys, rules or approvals and no folder, but tool results can hold private content. Say so before the person shares one.
-- Import: "Import chats…" in the same menu, or drop the files on the window; up to 200 MB each, 25 MB from a phone or in the cloud. A chat file can be no larger than that either, with at most 100,000 messages. Each becomes a new chat in Ask, without a project or folder, and can be continued. Files that replies changed are not in it, and nothing in it is an order or a permission.
+- Import: "Import chats…" in the same menu, or drop the files on the window; up to 200 MB each, 25 MB from a phone or without a computer. A chat file can be no larger than that either, with at most 100,000 messages. Each becomes a new chat in Ask, without a project or folder, and can be continued. Files that replies changed are not in it, and nothing in it is an order or a permission.
 
 **Projects** have a name, a folder and instructions; chats in one share them, and its memory files and secrets. A chat's own folder wins over its project's.
 - Make one: + beside Projects in the sidebar. Its page has every chat of it, the instructions, SIR.md files and secrets.
@@ -218,12 +220,19 @@ ${list(MODELS.map((model) => `**${model.name}** (\`${model.id}\`): ${model.descr
 ${list(AI_PROVIDERS.map((provider) => `**${provider.name}**${provider.note ? `: ${provider.note}` : ''}${NOT_READY[provider.id] ? ` ${NOT_READY[provider.id]}` : ''}${provider.helpUrl ? ` Keys: ${provider.helpUrl}` : ''}`))}
 
 - **Sign in with OpenCode** needs no key: the app shows a code and opens opencode.ai in the browser; the person checks that the codes match and approves. The app is signed in a moment later.
+- **Claude Agent** is the person's own Claude Code on this computer as the agent of a chat, with their Claude account. It is in the picker only where it is turned on. Sir Code's questions, rules and modes hold for its tools too. It keeps its own record of a chat, so changing between it and another model goes on in a copy of the chat. "In Claude's cloud" starts a session at Claude on a GitHub branch; its answers are on Claude's page, not in the chat, and Sir Code's questions and rules do not reach it
 - **Sign in with ChatGPT** uses the person's ChatGPT plan, in the desktop app only. Its models are \`cg:<model>\`: those OpenAI lists for that account, and none while the list cannot be read (Try again in the picker or Settings). A chat whose ChatGPT model is gone is never moved to another model; the person chooses one.
 - A provider's key is typed into Settings, never into a chat. It stays on the server side and is never shown again. If somebody pastes a key into the chat, tell them to replace it.
 
 **Thinking effort** is how long a model thinks first: ${EFFORT_LEVELS.map((level) => `${level} (${effortLabel(level)})`).join(', ')}. Each model takes only some of them, and the slider beside the message box shows which. Off answers without thinking first; a model without Off always thinks. Default sends nothing, so the model decides. More effort costs more and takes longer. A chat that changes its model keeps the level when the new one takes it. If a provider refuses a level, the reply goes on without it and says so.
 
-Change the model with /model or the picker, for the next message on, also while a reply runs. ${MODELS.find((model) => model.id === SUMMARY_MODEL)?.name ?? SUMMARY_MODEL} names a chat right after its first message and writes summaries, whatever model the chat uses; without a key for the built-in API, the chat's own model does.`,
+**Fast** is the same model with more tokens a second, for more money. The switch is under the effort slider, with the price beside it, or /fast. OpenAI models that have it (API key, ChatGPT sign-in, OpenRouter) and some Claude models (Anthropic key, OpenRouter, Claude Agent) offer it; a model without it shows no switch. With ChatGPT it uses more of the plan, with Claude Agent it is paid from usage credits. When Fast is at its limit the reply goes on at the usual speed and says so. The speed panel of a reply (click its tok/s) shows how many requests were fast and how much more they cost.
+
+**Persistent** (the ∞ button by the slider, or /persistent) lets GPT-6.3 Astra work on one task for up to 24 hours, only with an OpenAI API key. The work runs at OpenAI and goes on when the connection is lost or Sir Code is closed; a tool it needs waits until the app is open. The person can set the highest cost of a reply: it stops after the step that reaches it. The line over the message box shows the time left, the tokens and the cost. A direction is read after the step it is on. New chats start without it.
+
+Only the person turns Fast and persistent on. You cannot, neither for this chat nor for a subagent, another chat or a scheduled task: tell them where the switch is.
+
+Change the model with /model or the picker, for the next message on, also while a reply runs. ${MODELS.find((model) => model.id === SUMMARY_MODEL)?.name ?? SUMMARY_MODEL} names a chat right after its first message, whatever model the chat uses; without a key for the built-in API, the chat's own model does.`,
   },
   {
     id: 'usage',
@@ -241,8 +250,8 @@ Change the model with /model or the picker, for the next message on, also while 
     title: 'Context and compaction',
     about: 'what the model sees, the summary, /autocompact, starting fresh',
     content: () => `- The model sees the system text, a summary of older messages and the newest messages. The newest ${CONTEXT_TRACE_MESSAGES} keep their thinking and tool results; older ones are plain text.
-- When the request grows past the size in Settings → Personalization → Context, older messages are folded into the summary, between turns. Up to ${CONTEXT_KEEP_MESSAGES} of the newest stay word for word. The size is ${compactLabel(DEFAULT_COMPACT_TOKENS)} tokens by default; the slider has ${COMPACT_STOPS.map(compactLabel).join(', ')}, and /autocompact takes any size from ${compactLabel(MIN_COMPACT_TOKENS)}, or off. A model with a smaller window compacts a little below it.
-- /context, or the meter beside the message box, shows what fills it. /compact folds now, /cut 4 keeps the last four messages, /clear starts fresh. None of them brings back what an earlier one took out, and an aside (/btw) is never part of it.
+- When the request grows past the size in Settings → Personalization → Context, the chat's own model sums up the conversation and goes on from that summary. This is looked at before every request, also in the middle of a reply, so long work never runs into the end of the window; a line above the answer says so. The newest question and answer stay word for word. The size is ${compactLabel(DEFAULT_COMPACT_TOKENS)} tokens by default; the slider has ${COMPACT_STOPS.map(compactLabel).join(', ')}, and /autocompact takes any size from ${compactLabel(MIN_COMPACT_TOKENS)}, or off for the model's whole window. A model with a smaller window compacts below it. Helpers do the same with their own work.
+- /context, or the meter beside the message box, shows what fills it. /compact does it now, and text after it says what to keep or how: \`/compact keep the file layout and the architecture\`. For every compaction, put such a wish in the instructions or in SIR.md. /cut 4 keeps the last four messages, /clear starts fresh. None of them brings back what an earlier one took out, and an aside (/btw) is never part of it.
 - The chat itself keeps everything: read_history finds what the context lost.
 - Switching to another topic? A new chat, or /clear, is better than a long summary of the old one.`,
   },
@@ -256,6 +265,8 @@ Change the model with /model or the picker, for the next message on, also while 
 - **Security**: the mode for tools, ask or auto or plan, for every chat, and the rules for what always runs, asks or is blocked.
 - **Secrets**: keys and passwords the agent may use without seeing them: add, show, copy, edit, replace, delete.
 - **Notifications**: finished, error, needs you.
+- **Account**, in the desktop app only: the person is a guest or has an account. With an account, by Google, Apple or a code sent by e-mail, their chats are in the cloud and the same on every computer they sign in on. The page lists the devices, and signs out or deletes the account; the chats on the computer stay. It says so when accounts are not open yet. On a phone it is there too: a guest who signs in is asked whether a copy of their chats, with pictures, files and projects, goes into the account, and in the cloud the page offers the same. The chats stay on the phone as well; keys, memory and settings do not go along. Doing it again brings only what is new.
+- **Sync**, in the desktop app only: the same chats on several computers without an account, in one place at a time: over Wi-Fi (one computer shows a code, the others enter it), a folder that Google Drive, OneDrive, iCloud or Dropbox keeps the same, WebDAV as in Nextcloud, or S3 storage. Encrypted with the person's password, which nobody can bring back. Every minute; deleting a chat deletes it everywhere, and a chat continued on two computers at once is kept twice. Keys, secrets, permissions and project files never go along.
 - **Phone**, in the desktop app only: connect a phone with a QR code, over the same network or a relay, see and remove connected phones, and choose what they may do. Off until the person turns it on.
 - **Voice**: what speaks and what listens, each on this computer or through an API; the voice, volume, speed, languages; "Show text while I speak".
 - **Memory**: the instruction files in use, facts and notes.
@@ -265,9 +276,9 @@ Change the model with /model or the picker, for the next message on, also while 
 - **Shortcuts**: the keyboard shortcuts.
 - **Profile**: picture, nickname, full name (shown as first name and one letter), what the person does, hobbies, coding experience, how answers should be. Asked once at the first start, where every question can be skipped; changed here. The model reads it, except the picture, unless "Let the model read this" is off.
 - **General**: appearance (light, dark, system), today's usage, how deep and how many subagents, the model that checks goals, always-on tools and smart tool search, the latest projects, and which services are connected.
-- **Updates**, in the desktop app only: the installed and the newest version, "Check for updates", what is new, install, and "Update automatically", which the installer asks about too. Off, a new version only shows a download icon beside the account at the bottom left. A copy run from its source folder cannot update itself; it links to the installer.
-- **Data**: delete every chat. It cannot be undone.
-- **Computer**: only on a connected phone, first in its list: the computer it uses, and Disconnect. A phone does not show the settings that stay on the computer, and cannot move a chat to another folder or project, change a project's folder or instructions, or delete a project. A new chat, project or scheduled task from a phone only takes a folder the computer knows already; another is chosen on the computer first.
+- **Updates**, in the desktop app only: the installed and the newest version, "Check for updates", what is new, install, and "Update automatically", which the installer asks about too. Off, a new version only shows a download icon beside the account at the bottom left. A copy run from its source folder cannot update itself; it links to the installer. Neither can one that stands where it cannot be replaced, such as a Mac app outside Applications. The .deb on Linux never installs by itself: the person starts it, because the system asks for the password.
+- **Data**: delete every chat. It cannot be undone. On a Mac and on Linux also Uninstall, which asks what stays: chats, settings, keys, models; on Windows that is in the system's list of apps.
+- **Where it works**: only on a phone, first in its list: on the phone itself as a guest, in the cloud with an account, or on the person's computer, and Disconnect. All can be kept and changed at any time; each has its own chats on the screen. On the phone itself the person's own keys and chats stay there; nobody else has a copy. Without a computer there is Chat mode only, with Python for short programs. A phone connected to a computer does not show the settings that stay on the computer, and cannot move a chat to another folder or project, change a project's folder or instructions, or delete a project. A new chat, project or scheduled task from a phone only takes a folder the computer knows already; another is chosen on the computer first.
 
 In a browser tab the app opens with the link its server printed in the terminal (bun run dev). Without it the page says "Sir Code is locked". The desktop window needs no link.
 
@@ -338,11 +349,11 @@ When a server shows **Error**, its reason is on the page: usually a missing prog
     id: 'privacy',
     title: 'Privacy and where data lives',
     about: 'what is stored where, what leaves the computer',
-    content: () => `**On this computer**: chats, memory, settings and connected keys are in the app's local database. Search keys are in the desktop app's own data folder. The agent's files (artifacts, task logs, the small search model) are under \`.sircode\` in the folder it works in; attachments and generated pictures are in the chat's own folder in the workspace, and go with the chat. No account is needed.
+    content: () => `**On this computer**: chats, memory, settings and connected keys are in the app's local database. Search keys are in the desktop app's own data folder. The agent's files (artifacts, task logs, the small search model) are under \`.sircode\` in the folder it works in; attachments and generated pictures are in the chat's own folder in the workspace, and go with the chat. No account is needed. With an account, or a place in Settings → Sync, a copy of the chats is there too, encrypted; the service behind the accounts has the key to theirs, the other places do not.
 
 **Leaves the computer**:
 - To the provider of the chosen model, with every reply: the message, the recent chat, the instructions, facts, and whatever files or pages the agent read for it.
-- To the built-in API: text for chat titles and for summaries of long chats, also when the chat uses another provider's model. Without a key for it, the chat's own provider gets them.
+- To the built-in API: text for chat titles, also when the chat uses another provider's model. Summaries of long chats are written by the chat's own model. Without a key for it, the chat's own provider gets them.
 - To the search service: the search words. To a site: what the agent opens there.
 - To the image service: the prompt, when a picture is generated.
 - To an MCP server the person connected: what the agent sends to its tools.
@@ -362,6 +373,9 @@ Notes a model provider keeps are governed by that provider; say so rather than p
 | You have reached today's limit | ${DAILY_MESSAGE_LIMIT} replies are used. It starts again at midnight UTC. |
 | OpenCode Go does not cover this key. It belongs to OpenCode pay-as-you-go | In Settings → AI providers, choose OpenCode pay-as-you-go for that key. Its replies are paid from the balance. |
 | Your OpenCode sign-in has ended. Sign in again in Settings → AI providers. | Sign in there again. |
+| Claude Agent only writes replies in its own chats. Choose another model for this. | Scheduled tasks, helpers, goals and chats an agent starts use another model. |
+| Claude Code was not found / is too old / is not signed in | Settings → AI providers → Claude Agent shows what is missing, and has Sign in, Update and Choose the program. |
+| No session started in Claude's cloud / The message did not reach Claude's cloud | The rest of the message is from Claude Code. The folder has to be a repository that is on GitHub, its branch pushed, and Claude signed in with a Claude account. |
 | The ChatGPT sign-in has expired. Sign in again in Settings. | Sign in again under AI providers, in the desktop app. |
 | You have used what your ChatGPT plan allows for now. | See https://chatgpt.com/settings/usage, or choose another model. Do not say when it comes back; OpenAI does not tell. |
 | OpenAI cannot check your ChatGPT plan right now. | Try again in a moment. |
@@ -397,6 +411,8 @@ Notes a model provider keeps are governed by that provider; say so rather than p
 | The request was refused. | The provider rejected this request; the reason follows when it gave one. Often the context is too long or the model does not take pictures or this effort. |
 | The model is unavailable right now. Try again shortly. | The provider has a fault. Retry later or change the model. |
 | Could not reach the model API. | No connection, a wrong address, or a local server that is not running. |
+| This reply reached the highest cost you set for it | Persistent mode, with a limit of the person's own. Its work is kept: "Go on" continues with the same limit for the next reply, or they change it at the slider. |
+| The time for this task is over | Persistent mode works for up to 24 hours. Its work is kept, and "Go on" gives it another 24. |
 | The model took too long to answer. | Try again, with less effort or a smaller request. |
 | The model returned an empty reply. / The model returned no reply. | /retry. If it repeats, change the model. |
 | The reply was interrupted. / The model stopped unexpectedly. | The connection broke. Type "continue": the finished work is kept. |
@@ -410,6 +426,24 @@ Notes a model provider keeps are governed by that provider; say so rather than p
 If none of this fits, say what you see and what you do not know. Do not invent a cause.`,
   },
 ]
+
+/** Ahead of the guide in a chat without a computer: in the cloud, or in the phone itself. */
+export const noComputerNote = (phone: boolean) => `# This chat runs ${phone ? "on the person's phone" : 'in the cloud'}
+The guide below describes the whole app on a computer. Here, ${phone ? 'on the phone itself' : 'in the cloud'}, only this is there:
+- Chats, projects, memory, helpers, queued prompts, files of the ${phone ? 'chats (500 MB together, 25 MB each)' : 'account (100 MB together, 25 MB each)'} and reading the web.
+- run_python: short Python programs on the phone itself, without network, for calculations, charts, pictures, sound, Word, Excel, PowerPoint and PDF files. The app has to be open. Packages are downloaded once, when a program first needs them.
+- web_search: ${phone ? 'without a key through Exa, which allows a limited number of searches' : 'through the search of the service, with a daily limit'}. The person can add their own Google, Brave or Exa key in Settings → Search, which then comes first.
+- image_ocr through OCR.space, Cloudflare or Mistral, when one is connected.
+- Models of the providers the person connects with their own key in Settings → AI providers. The key is kept encrypted${phone ? ' on the phone and goes only to that provider' : ', and the service uses it for their requests'}.
+- No other programs or commands, terminals, browser, git, MCP servers, own tools, secrets, scheduled tasks or undo. For these the person connects the phone to their computer: on the computer Settings → Phone shows a QR code.
+${
+  phone
+    ? `- The person is a guest, without an account. Their messages and files are only on this phone: nothing goes to the Sir Code service, there is no copy elsewhere, and deleting the app or losing the phone loses them. They can export a chat, or make an account in Settings → Account when accounts are open.
+- Sir Code sets no daily limit of replies here; the limits and prices are those of the person's own provider.
+- A reply can stop while the app is not on the screen, because Android puts it to sleep, and goes on when it is opened.`
+    : `- The person's messages and files are kept by the service, which can read them, because the agent runs there. They can export or delete everything in Settings.
+- A reply pauses when the app has been closed for two minutes and goes on when it is opened.`
+}`
 
 export const SIR_CODE_SKILL: Skill = {
   name: 'sir-code',

@@ -7,7 +7,7 @@ import { useSyncExternalStore } from 'react'
 import type { QueryClient, QueryKey } from '@tanstack/react-query'
 
 import type { ApprovalMode } from '../../shared/config'
-import type { ActivityStep, ApprovalRequest, ChatEvent, Conversation, InputImage, Me, Message, NewName, PlanDecision, PlanRequest, QuestionAnswer, QuestionRequest, TodoItem, ToolCall } from '../../shared/types'
+import type { ActivityStep, ApprovalRequest, ChatEvent, Conversation, InputImage, Me, Message, NewName, PersistentState, PlanDecision, PlanRequest, QuestionAnswer, QuestionRequest, TodoItem, ToolCall } from '../../shared/types'
 import type { SecretRequest } from '../../shared/secrets'
 import { api, ApiError, renamedSince, type ConversationPage } from './api'
 import { clientIdFor, giveUpClientId, settleClientId, underOneId, untilAnswered } from './clientIds'
@@ -17,7 +17,7 @@ import { newChatFailed, newChatNamed, newChatSent, type Choices } from './newCha
 import { isPhone } from './platform'
 import { promptQueueKey, type PromptQueuePage } from './promptQueue'
 import { streamChat, streamLive, type ChatRequest } from './stream'
-import { reconnected } from './transport'
+import { noComputer, reconnected } from './transport'
 
 export type Turn = {
   /** Stable id of this turn, used to update and dismiss it. */
@@ -52,12 +52,16 @@ export type Turn = {
   secret: SecretRequest | null
   /** A plan waiting for the person's decision; its card is open while this is set. */
   plan: PlanRequest | null
+  /** Where the work stands of a reply in persistent mode. */
+  persistent: PersistentState | null
   /** The plan the model keeps for this reply, newest version. */
   todos: TodoItem[] | null
   status: 'waiting' | 'streaming' | 'error'
   /** Set on a failed one when the chat on the server has something of it: the question stands there as it was asked. */
   saved: boolean
   error: string | null
+  /** What kind of end that was. */
+  errorCode: string | null
   model: string
   /** Ends the reply on the server; it keeps what it had. One that failed is over, and goes to the saved messages. */
   stop(): Promise<void>
@@ -231,15 +235,18 @@ export async function startTurn(
     questions: null,
     secret: null,
     plan: null,
+    persistent: null,
     todos: null,
     mode: null,
     status: 'waiting',
     saved: false,
     error: null,
+    errorCode: null,
     model: request.model ?? '',
     ...(options.shown && { ...options.shown, key }),
     stop: () => stop(),
   })
+  lookSoon()
 
   // Closing the stream no longer ends the reply, so stopping asks the server.
   // Before the server has named the chat there is nobody to ask: the request
@@ -334,7 +341,7 @@ export async function startTurn(
         else change(() => ({ replacedIds: event.replacedIds ?? [] }))
         // The reply comes again from its beginning.
         if (draftId) newChatNamed(draftId, event.conversation.id)
-        if (options.shown) change(() => ({ text: '', activity: [], tools: [], approval: null, questions: null, secret: null, plan: null, todos: null }))
+        if (options.shown) change(() => ({ text: '', activity: [], tools: [], approval: null, questions: null, secret: null, plan: null, persistent: null, todos: null }))
         change((turn) => ({
           conversationId: event.conversation.id,
           userMessage: event.userMessage,
@@ -364,7 +371,7 @@ export async function startTurn(
           change(() => ({ userMessage: null }))
         }
         // The chat goes on with what this reply works with, unless something else was chosen since.
-        if (!live && !isNew && !event.chosenLater) client.setQueryData<ConversationPage>(['conversation', event.conversation.id], (old) => old && { ...old, conversation: { ...old.conversation, model: event.conversation.model, effort: event.conversation.effort } })
+        if (!live && !isNew && !event.chosenLater) client.setQueryData<ConversationPage>(['conversation', event.conversation.id], (old) => old && { ...old, conversation: { ...old.conversation, model: event.conversation.model, effort: event.conversation.effort, modelMode: event.conversation.modelMode, costLimit: event.conversation.costLimit } })
         options.onStart?.(event.conversation.id, event.chosenLater === true)
         break
       }
@@ -372,6 +379,11 @@ export async function startTurn(
         // Auto answers the card for a path outside the chat's folder, unless the app's own keys could be there.
         change((turn) => ({ mode: event.mode, ...((event.mode === 'all' || (event.mode === 'auto' && !turn.approval?.keys)) && turn.approval?.kind === 'outside' ? { approval: null } : {}) }))
         break
+      case 'persistent': {
+        const { type: _, ...state } = event
+        change(() => ({ persistent: state }))
+        break
+      }
       case 'delta':
         endThought()
         change((turn) => ({ text: turn.text + event.text, status: 'streaming' }))
@@ -450,7 +462,8 @@ export async function startTurn(
           if (index >= 0) steps[index] = step
           else steps.push(step)
           const rest = turn.tools.filter((tool) => tool.id !== event.tool.id)
-          const approval = turn.approval?.id === event.tool.id ? null : turn.approval
+          // The question about a folder's settings has no call of its own, and comes before every call.
+          const approval = turn.approval?.id === event.tool.id || turn.approval?.tool === 'claude_settings' ? null : turn.approval
           // The answer arrived (or the tool failed), so the popup is done.
           const questions = turn.questions?.id === event.tool.id && event.tool.status !== 'running' && event.tool.status !== 'pending' ? null : turn.questions
           const secret = turn.secret?.id === event.tool.id && event.tool.status !== 'running' && event.tool.status !== 'pending' ? null : turn.secret
@@ -504,6 +517,8 @@ export async function startTurn(
           const { id, title } = event.conversation
           client.setQueryData<ConversationPage>(['conversation', id], (old) => old && { ...old, conversation: { ...old.conversation, title } })
         }
+        // The picker compares the speeds of the person's own replies.
+        if (event.message.speed?.fast?.served) void client.invalidateQueries({ queryKey: ['models'] })
         finish(event.message, event.usage)
         break
       case 'error':
@@ -512,7 +527,7 @@ export async function startTurn(
         markShown(current()?.assistantMessageId)
         // Its list was read again: the model may be gone from it.
         if (event.code === 'model_refused') void client.invalidateQueries({ queryKey: ['models'] })
-        change(() => ({ status: 'error', saved: failed.kept || failed.below, error: event.message, approval: null, questions: null, secret: null, plan: null }))
+        change(() => ({ status: 'error', saved: failed.kept || failed.below, error: event.message, errorCode: event.code ?? null, persistent: null, approval: null, questions: null, secret: null, plan: null }))
         notify('error', current()?.conversationId ?? null)
         break
     }
@@ -697,7 +712,7 @@ const stopReply = (conversationId: string, replaced: boolean) => api('/chat/stop
 export const joinReply = (client: QueryClient, conversationId: string): Promise<void> => startTurn(client, { conversationId }, { live: true })
 
 export type RunningReply = { conversationId: string; replyId: string; waiting: boolean }
-const lookNow = () => api<{ items: RunningReply[]; named?: NewName[] }>('/chat/running')
+const lookNow = () => api<{ items: RunningReply[]; named?: NewName[]; /** Programs of the cloud for this phone. */ jobs?: string[] }>('/chat/running')
 const runningNow = async () => (await lookNow()).items
 
 /** Changes what is kept without calling it fresh: the rest of it may be old. */
@@ -755,18 +770,23 @@ export const useJoinableReplies = (): RunningReply[] =>
   )
 
 const WATCH_EVERY = 1_500
+const WATCH_CALM = 6_000
 /** On a phone in a pocket only a notification waits for it. */
 const WATCH_HIDDEN = 12_000
 
 /** Follows which chats are replying and which got a name, for as long as the app is open. */
+/** A calm watch does not wait out its pause when a reply begins. */
+let lookSoon = () => {}
+
 export function watchReplies(client: QueryClient): () => void {
   let stopped = false
   let timer: ReturnType<typeof setTimeout> | undefined
   const look = async () => {
     try {
       const asked = performance.now()
-      const { items, named = [] } = await lookNow()
+      const { items, named = [], jobs } = await lookNow()
       if (stopped) return
+      if (jobs?.length) void import('../remote/python').then(({ takePhoneJob }) => takePhoneJob(jobs))
       showNames(client, named, asked)
       const key = (list: RunningReply[]) => list.map((item) => `${item.replyId}:${item.waiting}`).join()
       if (key(items) !== key(running)) {
@@ -793,11 +813,18 @@ export function watchReplies(client: QueryClient): () => void {
     } catch {
       /* the server is restarting; look again */
     }
-    if (!stopped) timer = setTimeout(() => void look(), typeof document !== 'undefined' && document.hidden && isPhone() ? WATCH_HIDDEN : WATCH_EVERY)
+    // Each look costs the service a request, or the phone some power, so it is often only while there is work.
+    const calm = noComputer() && !running.length && ![...turns.values()].some((turn) => turn.status !== 'error')
+    if (!stopped) timer = setTimeout(() => void look(), typeof document !== 'undefined' && document.hidden && isPhone() ? WATCH_HIDDEN : calm ? WATCH_CALM : WATCH_EVERY)
+  }
+  lookSoon = () => {
+    clearTimeout(timer)
+    if (!stopped) timer = setTimeout(() => void look(), WATCH_EVERY)
   }
   void look()
   return () => {
     stopped = true
+    lookSoon = () => {}
     clearTimeout(timer)
   }
 }

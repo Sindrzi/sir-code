@@ -351,7 +351,7 @@ export async function settleTasks(runtime: TaskRuntime): Promise<void> {
         .bind(now(), owner, task.refId)
         .run()
     }
-    await finishTask(runtime, task.id, { status: 'stopped', output: 'Interrupted when the app restarted.' }, 'later')
+    await finishTask(runtime, task.id, { status: 'stopped', output: task.kind === 'wait' ? 'The app restarted, so this wait ended. Look whether it happened meanwhile, and wait again if it is still needed.' : 'Interrupted when the app restarted.' }, 'later')
   }
 }
 

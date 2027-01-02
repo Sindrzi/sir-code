@@ -15,12 +15,16 @@ type PhonePlugin = {
   setKey(options: { name: string; value: string }): Promise<void>
   removeKey(options: { name: string }): Promise<void>
   confirmPerson(options: { reason: string }): Promise<{ answer: 'yes' | 'no' | 'unlocked' }>
-  saveText(options: { name: string; text: string }): Promise<{ saved: boolean }>
+  /** `data` is in base64. */
+  saveFile(options: { name: string; type: string; data: string }): Promise<{ saved: boolean }>
   setDark(options: { dark: boolean }): Promise<void>
   addListener(event: 'share', listener: (event: { files: SharedFile[]; missed: number }) => void): Promise<unknown>
 }
 
 const Phone = registerPlugin<PhonePlugin>('Phone')
+/** AgentPlugin.java, and all that the agent in the phone may ask of it. */
+const Agent = registerPlugin<Record<string, (options: object) => Promise<unknown>>>('Agent')
+const ASKED = ['webOpen', 'webRead', 'webClose', 'copyStart', 'copySums', 'copyRead', 'copyPut', 'copyClear']
 const CHANNEL = 'chats'
 
 /** Events for whoever listens now. What comes before anybody does waits for the first one. */
@@ -40,6 +44,14 @@ function events<T>() {
 /** One notification per chat: a newer one takes the older one's place. */
 const noticeId = (text: string) => [...text].reduce((hash, char) => (Math.imul(hash, 31) + char.charCodeAt(0)) | 0, 7)
 
+const base64 = (content: Blob) =>
+  new Promise<string>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '')
+    reader.onerror = () => reject(reader.error)
+    reader.readAsDataURL(content)
+  })
+
 async function readShared({ path, type }: SharedFile, index: number): Promise<File> {
   const blob = await (await fetch(Capacitor.convertFileSrc(path))).blob()
   const ending = type.slice('image/'.length).replace('jpeg', 'jpg').replace(/\W.*$/, '')
@@ -49,6 +61,7 @@ async function readShared({ path, type }: SharedFile, index: number): Promise<Fi
 export function nativePlatform(): Platform {
   const chats = events<string>()
   const shares = events<File[]>()
+  const links = events<string>()
   const active = new Set<(active: boolean) => void>()
   const back: (() => boolean)[] = []
   const onBack: Platform['onBack'] = (listener) => {
@@ -60,6 +73,7 @@ export function nativePlatform(): Platform {
   void App.addListener('backButton', () => {
     if (!back.slice().reverse().some((listener) => listener())) void App.minimizeApp()
   })
+  void App.addListener('appUrlOpen', ({ url }) => links.emit(url))
   void App.addListener('appStateChange', ({ isActive }) => {
     active.forEach((listener) => listener(isActive))
     if (isActive) void LocalNotifications.removeAllDeliveredNotifications()
@@ -88,12 +102,19 @@ export function nativePlatform(): Platform {
       set: (name, value) => Phone.setKey({ name, value }),
       remove: (name) => Phone.removeKey({ name }),
     },
+    agent: {
+      start: () => new Worker(new URL('./engine.ts', import.meta.url), { type: 'module' }),
+      call: async (what, options) => {
+        if (!ASKED.includes(what)) throw new Error('The phone does not know that.')
+        return Agent[what]!(options)
+      },
+    },
     scanCode: () => scanCode(onBack),
     confirmPerson: async (reason) => {
       const { answer } = await Phone.confirmPerson({ reason })
       return answer === 'unlocked' ? confirm(reason) : answer === 'yes'
     },
-    saveText: async (name, text) => (await Phone.saveText({ name, text })).saved,
+    saveFile: async (name, content) => (await Phone.saveFile({ name, type: content.type.split(';')[0]! || 'application/octet-stream', data: await base64(content) })).saved,
     notify: async ({ title, body, conversationId }) => {
       if ((await LocalNotifications.checkPermissions()).display !== 'granted') return
       await LocalNotifications.schedule({
@@ -110,6 +131,10 @@ export function nativePlatform(): Platform {
         ],
       })
     },
+    // The web view hands every foreign address to the phone's browser.
+    openOutside: (url) => void window.open(url, '_blank'),
+    onLink: links.on,
+    firstLink: async () => (await App.getLaunchUrl())?.url ?? null,
     onOpenChat: (listener) => {
       // The chats are on screen for the first time: the moment to ask, because
       // Android does not show the question once the app is in the background.

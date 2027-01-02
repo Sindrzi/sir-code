@@ -41,11 +41,12 @@ export async function askService<T extends { error?: string }>(env: Env, body: R
 export async function chatFolderOf(db: D1Database, owner: string, conversationId: string): Promise<string | null> {
   const row = await db
     .prepare(
-      `SELECT c.workdir, p.path FROM conversations c LEFT JOIN projects p ON p.id = c.project_id AND p.owner_sub = c.owner_sub
+      `SELECT c.workdir, c.kind, p.path FROM conversations c LEFT JOIN projects p ON p.id = c.project_id AND p.owner_sub = c.owner_sub
        WHERE c.owner_sub = ? AND c.id = ?`,
     )
     .bind(owner, conversationId)
-    .first<{ workdir: string | null; path: string | null }>()
+    .first<{ workdir: string | null; kind: string; path: string | null }>()
+  if (row?.kind === 'chat') return null
   return row?.workdir?.trim() || row?.path?.trim() || null
 }
 
@@ -123,7 +124,7 @@ export async function openMention(
   mention: Pick<Mention, 'kind' | 'ref' | 'label'>,
   want: { content?: boolean; image?: boolean } = {},
 ): Promise<ServiceFile> {
-  const read = (body: Record<string, unknown>) => askService<ServiceFile>(env, { action: 'read', ...want, ...body })
+  const read = (body: Record<string, unknown>) => askService<ServiceFile>(env, { action: 'read', ...want, chat: context.conversationId, ...body })
   if (mention.kind === 'artifact') return read({ kind: 'artifact', path: mention.ref, root: context.folder })
   if (mention.kind !== 'attachment') return read({ kind: 'file', path: mention.ref, root: context.folder, everywhere: true })
   if (/[\\/]/.test(mention.ref)) return read({ kind: 'attachment', path: mention.ref })
@@ -147,8 +148,9 @@ export async function openMention(
   // The person's own files were copied to the workspace; the agent's live in
   // the folder its chat worked in.
   const folder = row.role === 'user' ? null : await chatFolderOf(db, owner, row.conversation_id)
-  const found = await read({ kind: 'file', path: item.path, root: folder })
-  return found.error && folder ? { ...(await read({ kind: 'file', path: item.path })) } : found
+  const from = { kind: 'file', path: item.path, chat: row.conversation_id }
+  const found = await read({ ...from, root: folder })
+  return found.error && folder ? { ...(await read(from)) } : found
 }
 
 /**
@@ -201,13 +203,13 @@ export async function expandMentions(
           return typed ? null : missing(file.error ?? 'it could not be opened.')
         }
         const path = file.path ?? file.name ?? mention.label
-        if (file.type === 'text') return { item: { type: 'text', mention, path, content: file.content ?? '', truncated: file.truncated === true } }
+        if (file.type === 'text') return { item: { type: 'text', mention, path, content: file.content ?? '', truncated: file.truncated === true, facts: file.facts } }
         if (file.type === 'folder') return { item: { type: 'folder', mention, path, listing: file.listing ?? [], truncated: file.truncated === true } }
         if (file.type === 'image') {
           const image = file.dataUrl ? { name: mention.label, dataUrl: file.dataUrl } : undefined
-          return { item: { type: 'image', mention, path, shown: sent.has(mention.label) || Boolean(image) }, image }
+          return { item: { type: 'image', mention, path, shown: sent.has(mention.label) || Boolean(image), facts: file.facts }, image }
         }
-        return { item: { type: 'binary', mention, path, mediaType: file.mediaType ?? 'unknown type', bytes: file.bytes ?? 0 } }
+        return { item: { type: 'binary', mention, path, mediaType: file.mediaType ?? 'unknown type', bytes: file.bytes ?? 0, facts: file.facts } }
       } catch {
         return missing('it could not be opened.')
       }

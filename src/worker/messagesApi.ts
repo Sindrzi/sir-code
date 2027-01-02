@@ -74,19 +74,21 @@ export function messagesBody(model: string, messages: ChatMessage[], tools: Tool
   }
 }
 
-type Usage = { input_tokens?: number | null; output_tokens?: number | null; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null; output_tokens_details?: { thinking_tokens?: number } | null }
+type Usage = { speed?: string | null; input_tokens?: number | null; output_tokens?: number | null; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null; output_tokens_details?: { thinking_tokens?: number } | null }
 
 /** Adds up what the events of one reply say it has spent. */
 export function countTokens() {
   const spent: { [key in Exclude<keyof Usage, 'output_tokens_details'>]?: number } = {}
   let reasoning = 0
   let final = false
+  let served: string | undefined
   return {
     /** The counts at the end are totals, and may leave out what the start said. The start already counts a token or so of the output. */
     add(usage: Usage | undefined, last: boolean) {
       if (!usage) return
       for (const key of ['input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens'] as const) spent[key] = usage[key] ?? spent[key]
       reasoning = usage.output_tokens_details?.thinking_tokens ?? reasoning
+      served = usage.speed ?? served
       final ||= last && typeof usage.output_tokens === 'number'
     },
     /** What is known by now, or null when nothing is. */
@@ -96,7 +98,7 @@ export function countTokens() {
       const cacheWrite = spent.cache_creation_input_tokens ?? 0
       // Here the cached tokens are counted beside the input, not within it.
       const usage: TokenUsage = { prompt: spent.input_tokens + cached + cacheWrite, completion: spent.output_tokens ?? 0, ...(cached ? { cached } : {}), ...(cacheWrite ? { cacheWrite } : {}), ...(reasoning ? { reasoning } : {}) }
-      return { kind: 'usage', usage, ...(final ? {} : { partial: true as const }) }
+      return { kind: 'usage', usage, ...(final ? {} : { partial: true as const }), ...(served ? { served } : {}) }
     },
   }
 }

@@ -9,6 +9,7 @@ import { inputRecord } from '../shared/plan'
 import { cleanHost, headerProblem, nameProblem, SECRET_KINDS, secretAdded, secretDeclined, secretMark, secretVariables, type Secret, type SecretKind, type SecretRequest, type SecretScope } from '../shared/secrets'
 import type { ApprovalMode } from '../shared/config'
 import { callService, type ServiceEnv } from './service'
+import { waitedCall } from './waitCall'
 
 /** The chat a secret is used for; its own secrets come before its project's. */
 export type SecretPlace = { chat: string; project: string | null }
@@ -92,6 +93,8 @@ function secureAddress(raw: unknown): string | null {
  * the chat's.
  */
 export async function checkSecrets(env: ServiceEnv, name: string, input: unknown, place: SecretPlace, mode: ApprovalMode, own?: string[], folder: string | null = null): Promise<SecretCheck | { refusal: string } | null> {
+  const waited = waitedCall(name, input)
+  if (waited) return checkSecrets(env, waited.name, waited.input, place, mode, own, folder)
   const problem = name === 'run_command' ? commandProblem(inputRecord(input)) : null
   if (problem) return { refusal: problem }
   const keys: SecretCheck = { ask: true, names: [], ids: [], keys: true }

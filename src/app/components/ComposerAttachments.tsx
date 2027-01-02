@@ -1,10 +1,12 @@
 import { LoaderCircle, Play, X } from 'lucide-react'
 
+import { shortFacts } from '../../shared/fileFacts'
 import type { Mention } from '../../shared/mentions'
 import { openAttachmentPreview, type MentionPlace, type PreviewItem } from '../lib/attachmentPreview'
 import { formatSize } from '../lib/desktop'
 import type { ComposerFile } from '../lib/useComposerMentions'
 import { MentionIcon, useOpenMention } from './MentionChip'
+import { ShownImage, ShownVideo } from './Shown'
 
 const chip = 'flex max-w-full items-center rounded-control border border-line bg-surface-2 text-[12px] text-muted'
 const removeButton = 'mr-1 grid size-5 shrink-0 place-items-center rounded-[6px] text-faint transition-colors hover:bg-line hover:text-fg'
@@ -38,7 +40,7 @@ export function ComposerAttachments({
           >
             <FileThumb file={file} />
             <span className="max-w-[180px] truncate font-medium text-fg">{file.note || file.label}</span>
-            <span className="shrink-0 text-faint">{formatSize(file.size)}</span>
+            <span className="shrink-0 text-faint">{[...shortFacts(file.facts), formatSize(file.size)].join(' · ')}</span>
             {file.saving && <LoaderCircle className="size-3 shrink-0 animate-spin text-faint" aria-label="Adding" />}
           </button>
           <button type="button" aria-label={`Remove ${file.label}`} onClick={() => onRemove({ kind: 'attachment', ref: file.ref })} className={removeButton}>
@@ -78,11 +80,11 @@ export function ComposerAttachments({
 
 function FileThumb({ file }: { file: ComposerFile }) {
   const look = 'size-8 shrink-0 rounded-[6px] border border-line object-cover'
-  if (file.url && file.mediaType?.startsWith('image/')) return <img src={file.dataUrl ?? file.url} alt="" className={look} />
+  if (file.url && file.mediaType?.startsWith('image/')) return <ShownImage src={file.dataUrl ?? file.url} alt="" className={look} />
   if (file.url && file.mediaType?.startsWith('video/')) {
     return (
       <span className="relative shrink-0">
-        <video src={file.url} muted preload="metadata" className={`${look} bg-black`} />
+        <ShownVideo src={file.url} muted preload="metadata" className={`${look} bg-black`} />
         <Play className="absolute inset-0 m-auto size-3 fill-white text-white drop-shadow" />
       </span>
     )

@@ -1,9 +1,9 @@
 import type { MiddlewareHandler } from 'hono'
 
-import { isApprovalMode, isEffortLevel } from '../shared/config'
+import { DAILY_MESSAGE_LIMIT, isApprovalMode, isCostLimit, isEffortLevel, isModelMode } from '../shared/config'
 import { fold } from '../shared/fold'
 import type { ActivityStep, Conversation, Message, ReplySpeed, ToolCall, TokenUsage } from '../shared/types'
-import type { AppContext } from './env'
+import type { AppContext, Env } from './env'
 import { readSpeed } from './speed'
 
 export { titleFrom } from '../shared/title'
@@ -418,6 +418,19 @@ const SCHEMA = [
     spent TEXT NOT NULL DEFAULT '',
     saved_at INTEGER NOT NULL
   )`,
+  // Each chat as it was when it was last the same here and in a place it is
+  // synchronised with. It is in the database of the chats on purpose: who loses
+  // one loses both, and no missing chat is then taken for a deleted one.
+  `CREATE TABLE IF NOT EXISTS sync_state (
+    owner_sub TEXT NOT NULL,
+    place TEXT NOT NULL,
+    name TEXT NOT NULL,
+    chat TEXT NOT NULL,
+    etag TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    stamp TEXT NOT NULL,
+    PRIMARY KEY (owner_sub, place, name)
+  )`,
   // Imports that are being written. One that never ended is cleared (chatFiles.ts).
   `CREATE TABLE IF NOT EXISTS chat_imports (
     id TEXT PRIMARY KEY,
@@ -632,6 +645,20 @@ const MIGRATIONS = [
   `ALTER TABLE user_notes ADD COLUMN title_key TEXT`,
   `CREATE UNIQUE INDEX IF NOT EXISTS user_facts_topic_key ON user_facts(owner_sub, topic_key)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS user_notes_title_key ON user_notes(owner_sub, title_key)`,
+  // The size at which a chat is compacted; 0 is the default. It took the place
+  // of compact_tokens, where a chosen 64k and the old default looked the same.
+  `ALTER TABLE user_settings ADD COLUMN compact_at INTEGER NOT NULL DEFAULT 0`,
+  `UPDATE user_settings SET compact_at = compact_tokens, compact_tokens = 64000 WHERE compact_tokens <> 64000`,
+  // The session of Claude Code that wrote an answer, and its last message there.
+  `CREATE TABLE IF NOT EXISTS claude_turns (message_id TEXT PRIMARY KEY, owner_sub TEXT NOT NULL, conversation_id TEXT NOT NULL, session_id TEXT NOT NULL, uuid TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS claude_turns_session ON claude_turns(owner_sub, session_id)`,
+  // Fast or persistent, and the most one persistent reply may cost, in dollars; 0 is no limit.
+  `ALTER TABLE conversations ADD COLUMN model_mode TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE conversations ADD COLUMN cost_limit REAL NOT NULL DEFAULT 0`,
+  // 'chat' for Chat mode; empty is Code, as every chat before it.
+  `ALTER TABLE conversations ADD COLUMN kind TEXT NOT NULL DEFAULT ''`,
+  // Persistent replies that work right now, as JSON (persistent.ts).
+  `CREATE TABLE IF NOT EXISTS persistent_runs (reply_id TEXT PRIMARY KEY, owner_sub TEXT NOT NULL, conversation_id TEXT NOT NULL, model TEXT NOT NULL, boot TEXT NOT NULL, run TEXT NOT NULL)`,
 ]
 
 /**
@@ -697,10 +724,13 @@ export function mapConversation(r: Row): Conversation {
     title: r.title as string,
     model: r.model as string,
     effort: isEffortLevel(r.effort) ? r.effort : '',
+    modelMode: isModelMode(r.model_mode) ? r.model_mode : '',
+    costLimit: isCostLimit(r.cost_limit) ? r.cost_limit : 0,
     createdAt: Number(r.created_at),
     updatedAt: Number(r.updated_at),
     projectId: (r.project_id as string | null | undefined) ?? null,
     workdir: typeof r.workdir === 'string' && r.workdir.trim() ? r.workdir.trim() : null,
+    ...(r.kind === 'chat' ? { kind: 'chat' as const } : {}),
     pinned: Boolean(r.pinned),
     archived: Boolean(r.archived),
   }
@@ -899,6 +929,9 @@ const generatedToday = async (db: D1Database, owner: string, only = '') =>
  * importing and deleting chats change nothing.
  */
 export const repliesToday = (db: D1Database, owner: string): Promise<number> => generatedToday(db, owner)
+
+/** How many a day may have, or null for a guest in the phone: only their own provider is asked there. */
+export const dailyReplies = (env: Pick<Env, 'CLOUD'>): number | null => (env.CLOUD?.phone ? null : DAILY_MESSAGE_LIMIT)
 
 /** Today's replies that scheduled tasks started, directly or through a chat of theirs. */
 export const scheduledRepliesToday = (db: D1Database, owner: string): Promise<number> => generatedToday(db, owner, ' AND scheduled = 1')

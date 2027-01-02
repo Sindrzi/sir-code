@@ -1,6 +1,6 @@
 import { ArrowUpRight, Search } from 'lucide-react'
 import { useDeferredValue, useEffect, useState } from 'react'
-import { useSearchParams } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 
 import { CommandsView } from '../components/CommandsView'
 import { McpView } from '../components/McpView'
@@ -9,8 +9,10 @@ import { OwnToolsView } from '../components/OwnToolsView'
 import { SkillInstall } from '../components/SkillInstall'
 import { SkillsView } from '../components/SkillsView'
 import { Button, Dialog, Input } from '../components/ui'
-import { isPhone } from '../lib/platform'
+import { byComputer, isPhone } from '../lib/platform'
+import { noComputer } from '../lib/transport'
 import { cx } from '../lib/cx'
+import { desktop } from '../lib/desktop'
 import { CONNECTORS, ITEMS, type Plugin } from '../lib/pluginCatalog'
 
 const ALL_TABS = [
@@ -21,8 +23,8 @@ const ALL_TABS = [
   { id: 'mcp', label: 'MCP servers' },
   { id: 'own', label: 'Own tools' },
 ] as const
-/** The computer alone decides which programs it starts. */
-const tabs = () => ALL_TABS.filter(({ id }) => id !== 'mcp' || !isPhone())
+/** The computer alone decides which programs it starts; in the cloud there are none. */
+const tabs = () => ALL_TABS.filter(({ id }) => (noComputer() ? id === 'skills' : id !== 'mcp' || !isPhone()))
 
 function PluginMark({ item, large }: { item: Plugin; large?: boolean }) {
   return (
@@ -49,7 +51,7 @@ const showTab = (tab: HTMLElement | null) => tab?.scrollIntoView({ block: 'neare
 
 export function Plugins() {
   const [params] = useSearchParams()
-  const [tab, setTab] = useState<(typeof ALL_TABS)[number]['id']>(() => tabs().find((entry) => entry.id === params.get('tab'))?.id ?? 'all')
+  const [tab, setTab] = useState<(typeof ALL_TABS)[number]['id']>(() => tabs().find((entry) => entry.id === params.get('tab'))?.id ?? tabs()[0]!.id)
   const [installing, setInstalling] = useState<string | null>(null)
   const [searchText, setSearchText] = useState(() => params.get('q') ?? '')
   // The search palette opens this page with ?q=, also while it is already open.
@@ -128,6 +130,16 @@ export function Plugins() {
               </p>
             </div>
 
+            {tab === 'connectors' && desktop()?.sync && (
+              <p className="mt-3 rounded-card bg-surface px-4 py-3 text-[13px] leading-relaxed text-muted shadow-card">
+                The same chats on all your computers, over Wi-Fi or in your own Google Drive, OneDrive, Nextcloud or S3 storage: set it up in{' '}
+                <Link to="/settings?tab=sync" className="font-medium text-fg underline underline-offset-2">
+                  Settings → Sync
+                </Link>
+                .
+              </p>
+            )}
+
             {items.length ? (
               <ul className="mt-3 grid auto-rows-fr gap-2 sm:grid-cols-2 lg:grid-cols-3">
                 {items.map((item) => (
@@ -162,11 +174,13 @@ export function Plugins() {
               </div>
             )}
 
-            <p className="mt-8 border-t border-line pt-4 text-[11.5px] leading-relaxed text-faint">
-              Roblox Studio and Blender connect from their own cards; the other connectors are set up in Settings → General → Connections. Computer Use is built in and needs no key; Browser Control is built in and needs the one-time browser extension load.
-              Skills come from anthropics/skills and obra/superpowers on GitHub. Installing one saves its files to ~/.sircode/skills after you have seen
-              them; nothing is run.
-            </p>
+            {!noComputer() && (
+              <p className="mt-8 border-t border-line pt-4 text-[11.5px] leading-relaxed text-faint">
+                Roblox Studio and Blender connect from their own cards; the other connectors are set up in Settings → General → Connections. Computer Use is built in and needs no key; Browser Control is built in and needs the one-time browser extension load.
+                Skills come from anthropics/skills and obra/superpowers on GitHub. Installing one saves its files to ~/.sircode/skills after you have seen
+                them; nothing is run.
+              </p>
+            )}
           </>
         )}
       </div>
@@ -180,7 +194,7 @@ export function Plugins() {
         footer={
           <>
             <Button onClick={() => setSelected(null)}>Close</Button>
-            {selected?.kind === 'skill' && selected.source && !isPhone() && (
+            {selected?.kind === 'skill' && selected.source && !byComputer() && (
               <Button
                 variant="primary"
                 onClick={() => {

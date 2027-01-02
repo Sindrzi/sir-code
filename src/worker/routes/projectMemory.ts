@@ -26,14 +26,15 @@ async function foldersOf(c: Context<AppContext>): Promise<ChatFolders | undefine
   const conversationId = clean(c.req.query('conversationId'))
   if (conversationId) {
     const chat = await db
-      .prepare(`SELECT workdir, project_id FROM conversations WHERE owner_sub = ? AND id = ?`)
+      .prepare(`SELECT workdir, project_id, kind FROM conversations WHERE owner_sub = ? AND id = ?`)
       .bind(owner, conversationId)
-      .first<{ workdir: string | null; project_id: string | null }>()
+      .first<{ workdir: string | null; project_id: string | null; kind: string }>()
     if (!chat) return undefined
+    if (chat.kind === 'chat') return { project: null, own: null, draft: null }
     own = chat.workdir?.trim() || null
     draft = null
     projectId = chat.project_id
-  }
+  } else if (c.req.query('kind') === 'chat') return { project: null, own: null, draft: null }
   const project = projectId ? await db.prepare(`SELECT path FROM projects WHERE owner_sub = ? AND id = ?`).bind(owner, projectId).first<{ path: string }>() : null
   return { project: project?.path?.trim() || null, own, draft }
 }

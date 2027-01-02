@@ -119,6 +119,13 @@ export const effortLabel = (id: string) => EFFORT_LABELS[id] ?? id
 export const effortShortLabel = (id: string) => EFFORT_SHORT[id] ?? id
 /** The slider's last stop: it sends nothing and lets the model decide. */
 export const DEFAULT_EFFORT = 'default'
+/** Ways a model can be asked to work besides its thinking level; only the person chooses one. */
+export const MODEL_MODES = ['fast', 'persistent'] as const
+export type ModelMode = (typeof MODEL_MODES)[number]
+export const isModelMode = (value: unknown): value is ModelMode => typeof value === 'string' && (MODEL_MODES as readonly string[]).includes(value)
+/** The highest cost a person can name for one persistent reply, in dollars. */
+export const MAX_COST_LIMIT = 10_000
+export const isCostLimit = (value: unknown): value is number => typeof value === 'number' && value > 0 && value <= MAX_COST_LIMIT
 export const isEffortLevel = (value: unknown): value is EffortLevel => typeof value === 'string' && (EFFORT_LEVELS as readonly string[]).includes(value)
 /** A level as a person or an agent writes it: "off" is `none`. */
 export const effortNamed = (value: string) => (value.trim().toLowerCase() === 'off' ? 'none' : value.trim().toLowerCase())
@@ -268,19 +275,9 @@ export const subagentLimitLabel = (value: number) => (value === UNLIMITED_SUBAGE
 
 /** Per-user limits. Messages are counted per UTC day. */
 export const DAILY_MESSAGE_LIMIT = 50
-/**
- * How much of a conversation goes to the model word for word. Past this the
- * oldest messages are folded into the conversation's summary instead of being
- * dropped, so the model keeps the thread of a long chat.
- */
-export const MAX_CONTEXT_MESSAGES = 24
-/** How many of the newest messages always stay word for word after a summary. */
-export const CONTEXT_KEEP_MESSAGES = 12
 /** How many of the newest messages also travel with their thinking and tool calls. */
 export const CONTEXT_TRACE_MESSAGES = 6
-/** The most text one summarisation pass folds in, so that extra request stays small. */
-export const CONTEXT_SUMMARY_CHARS = 24_000
-/** Summaries are written by the cheapest model; they are housekeeping, not the answer. */
+/** Names chats: the cheapest model. Summaries are written by the chat's own (worker/compact.ts). */
 export const SUMMARY_MODEL: ModelId = 'subq-savant-1.4-free'
 /** How many stored messages a reply may read back when building its context. */
 export const MAX_STORED_HISTORY = 400
@@ -296,7 +293,7 @@ export const MAX_INSTRUCTIONS_CHARS = 4_000
 export const MIN_COMPACT_TOKENS = 8_000
 /** Some models hold several million tokens. */
 export const MAX_COMPACT_TOKENS = 10_000_000
-export const DEFAULT_COMPACT_TOKENS = 64_000
+export const DEFAULT_COMPACT_TOKENS = 256_000
 /** The slider's stops; roughly doubling, from 8k to 1M. */
 export const COMPACT_STOPS = [8_000, 16_000, 32_000, 64_000, 128_000, 256_000, 512_000, 1_000_000] as const
 export const compactLabel = (tokens: number) =>
@@ -485,10 +482,28 @@ export const CHATGPT_MODEL_PREFIX = 'cg:'
 export const chatgptModelId = (model: string) => `${CHATGPT_MODEL_PREFIX}${model}`
 export const parseChatgptModelId = (value: unknown): string | null =>
   typeof value === 'string' && value.startsWith(CHATGPT_MODEL_PREFIX) ? value.slice(CHATGPT_MODEL_PREFIX.length) : null
+/** A model of the person's own Claude Code is addressed as `ca:<model>`. */
+export const CLAUDE_AGENT_PREFIX = 'ca:'
+export const claudeAgentModelId = (model: string) => `${CLAUDE_AGENT_PREFIX}${model}`
+export const parseClaudeAgentModelId = (value: unknown): string | null =>
+  typeof value === 'string' && value.startsWith(CLAUDE_AGENT_PREFIX) ? value.slice(CLAUDE_AGENT_PREFIX.length) || null : null
+/** Why a place that runs without the person, or for another model, does not take Claude Agent. */
+export const CLAUDE_AGENT_ONLY_CHATS = 'Claude Agent only works in chats that the person writes in: scheduled tasks, helpers and goals use another model.'
+/** Claude Agent in Claude's own cloud, by the name it has among its models. */
+export const CLAUDE_CLOUD = 'cloud'
+export const CLAUDE_AGENT_MIX = 'A chat stays with the models of the app, with Claude Agent on this computer, or with the one in Claude’s cloud. Choose the model in the picker to go on in a copy of this chat.'
+/** Who keeps the record of a chat: the app, Claude Code on this computer, or Claude's cloud. */
+const keeperOf = (model: unknown) => {
+  const claude = parseClaudeAgentModelId(model)
+  return claude === null ? 'app' : claude === CLAUDE_CLOUD ? 'cloud' : 'claude'
+}
+/** Whether a chat cannot go on from one of two models to the other. */
+export const otherKind = (one: unknown, other: unknown) => keeperOf(one) !== keeperOf(other)
 export const isAnyModelId = (value: unknown): value is string =>
   (typeof value === 'string' && MODELS.some((model) => model.id === value)) ||
   parseProviderModelId(value) !== null ||
-  parseChatgptModelId(value) !== null
+  parseChatgptModelId(value) !== null ||
+  parseClaudeAgentModelId(value) !== null
 
 /** The built-in API, OpenCode Go, unless OPENAI_BASE_URL says otherwise. */
 export const OPENCODE_GO_API_URL = 'https://opencode.ai/zen/go/v1'

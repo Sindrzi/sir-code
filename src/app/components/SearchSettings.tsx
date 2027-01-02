@@ -1,8 +1,10 @@
 import { ArrowDown, ArrowUp, CheckCircle2, ExternalLink, KeyRound, Plus, Search, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
+import { api } from '../lib/api'
 import { cx } from '../lib/cx'
-import { desktop, type SearchApiEntry, type SearchApiInput, type SearchApiTest, type SearchProviderId } from '../lib/desktop'
+import { desktop, type SearchApiEntry, type SearchApiInput, type SearchApiList, type SearchApiTest, type SearchProviderId } from '../lib/desktop'
+import { inPhone, noComputer } from '../lib/transport'
 import { SettingsIntro } from './SettingsIntro'
 import { Badge, Button, Input, Spinner, useToast } from './ui'
 
@@ -57,9 +59,17 @@ const newId = () =>
 
 const emptyDraft: Draft = { provider: 'brave', label: '', key: '', cx: '' }
 
+/** Without a computer the agent itself keeps them, and answers over the same way as everything else. */
+const ofAgent: NonNullable<NonNullable<ReturnType<typeof desktop>>['searchApis']> = {
+  list: () => api<SearchApiList>('/search-apis'),
+  save: (entries) => api<SearchApiList>('/search-apis', { method: 'PUT', json: { entries } }),
+  test: (id) => api<SearchApiTest>(`/search-apis/${id}/test`, { method: 'POST' }),
+}
+
 /** Paid search APIs: the order here is the order `web_search` tries them in. */
 export function SearchSettings() {
-  const bridge = desktop()?.searchApis
+  const alone = noComputer()
+  const bridge = desktop()?.searchApis ?? (alone ? ofAgent : undefined)
   const toast = useToast()
   const [entries, setEntries] = useState<DraftEntry[]>([])
   const [draft, setDraft] = useState<Draft>(emptyDraft)
@@ -191,7 +201,7 @@ export function SearchSettings() {
         description={
           <>
             <code className="rounded bg-surface-2 px-1 py-0.5 text-[12px]">web_search</code> tries these in order. If a key fails or returns nothing,
-            the next one runs. When every API fails, Sir Code&apos;s built-in Google search is used. The best pages are then opened and
+            the next one runs. {alone ? (inPhone() ? 'Without one, or when every API fails, Exa’s free search is used: it needs no key and allows a limited number of searches.' : 'Without one, or when every API fails, the service searches, with a daily limit.') : 'When every API fails, Sir Code’s built-in Google search is used.'} What is searched for goes to the provider that answers. The best pages are then opened and
             turned into concrete evidence with sources for the assistant to answer from.
           </>
         }
@@ -205,7 +215,7 @@ export function SearchSettings() {
       <div className="mt-3 flex items-start gap-2.5 rounded-card bg-surface-2/60 px-3.5 py-3 text-[12.5px] leading-relaxed text-muted">
         <KeyRound className="mt-0.5 size-4 shrink-0 text-faint" />
         <p>
-          Keys are kept in the system's key manager, or in the desktop app's data folder on a computer without one. The page never
+          {alone ? (inPhone() ? 'Keys are kept encrypted on this phone.' : 'Keys are kept encrypted by Sir Code’s service.') : "Keys are kept in the system's key manager, or in the desktop app's data folder on a computer without one."} The page never
           reads them back, and a test uses the saved key without showing it. Each provider can have several keys.
         </p>
       </div>

@@ -6,6 +6,7 @@ import { Hono } from 'hono'
 import { DEFAULT_COMPACT_TOKENS, DEFAULT_MODEL, DEFAULT_SUBAGENT_DEPTH, DEFAULT_SUBAGENT_LIMIT, MAX_STORED_HISTORY, MAX_SUBAGENT_DEPTH, isSubagentLimit } from '../../shared/config'
 import { capabilitiesOf, resolveModel } from '../ai'
 import { privateJson } from '../auth'
+import { availableTools } from '../available'
 import { catalogPrompt, META_TOOLS, rankCategories } from '../catalogPrompt'
 import { contextBreakdown, measuredPrompt } from '../contextBreakdown'
 import { mapMessage } from '../db'
@@ -15,10 +16,10 @@ import { fileParts, loadProjectMemory, openChatFolders, projectMemoryPrompt } fr
 import { chatPromptLayers } from '../prompt'
 import { loadConnected } from '../ownTools'
 import { loadSkills } from '../skills'
+import { envFor, kindOf } from '../chatTools'
 import { folderParam } from './projectMemory'
 import { activeTools, normalizePinned, parseToolState, toolUsageCounts } from '../toolState'
 import { profileForModel } from '../profile'
-import { ALL_TOOLS } from '../tools'
 
 export const context = new Hono<AppContext>()
 
@@ -41,9 +42,9 @@ context.get('/:id/context', async (c) => {
           .first<{ name: string; path: string; instructions: string }>()
       : null,
     db
-      .prepare(`SELECT instructions, compact_tokens, subagent_depth, subagent_limit, pinned_tools, share_location FROM user_settings WHERE owner_sub = ?`)
+      .prepare(`SELECT instructions, compact_at, subagent_depth, subagent_limit, pinned_tools, share_location FROM user_settings WHERE owner_sub = ?`)
       .bind(owner)
-      .first<{ instructions: string; compact_tokens: number; subagent_depth: number; subagent_limit: number; pinned_tools: string; share_location: number }>(),
+      .first<{ instructions: string; compact_at: number; subagent_depth: number; subagent_limit: number; pinned_tools: string; share_location: number }>(),
     loadFacts(db, owner),
     loadNotes(db, owner),
     profileForModel(db, owner),
@@ -78,21 +79,23 @@ context.get('/:id/context', async (c) => {
     (await resolveModel(c.env, owner, DEFAULT_MODEL))
   const capabilities = target ? await capabilitiesOf(c.env, target).catch(() => undefined) : undefined
 
-  const saved = typeof row.workdir === 'string' ? row.workdir.trim() : ''
-  const projectFolder = project?.path?.trim() || null
+  const kind = kindOf(fresh ? c.req.query('kind') : row.kind)
+  const env = envFor(c.env, kind, conversationId)
+  const saved = kind === 'code' && typeof row.workdir === 'string' ? row.workdir.trim() : ''
+  const projectFolder = (kind === 'code' && project?.path?.trim()) || null
   // A chat that is not saved yet names its folder; it is read only when it is open already.
-  const draft = fresh ? folderParam(c.req.query('folder')) : ''
+  const draft = fresh && kind === 'code' ? folderParam(c.req.query('folder')) : ''
   const own = saved || draft
   const folder = own || projectFolder || ''
   const toolState = parseToolState(row.tool_state)
   const order = toolState.order.length ? toolState.order : rankCategories(await toolUsageCounts(db, owner))
   const messages = messageRows.results.map(mapMessage).reverse()
   const lastReply = messages.findLast((message) => message.role === 'assistant')?.id
-  const open = await openChatFolders(c.env, { project: projectFolder, own: saved || null, draft: draft || null })
+  const open = await openChatFolders(env, { project: projectFolder, own: saved || null, draft: draft || null })
   const [memory, { skills }, mcp] = await Promise.all([
-    loadProjectMemory(c.env, open.root, { ...open, lastReply }),
-    loadSkills(c.env, db, owner, folder || null),
-    loadConnected(c.env, folder || null),
+    loadProjectMemory(env, open.root, { ...open, lastReply }),
+    loadSkills(env, db, owner, folder || null),
+    loadConnected(env, folder || null),
   ])
   const files = fileParts({ ...memory, root: folder || null, project: projectFolder, draft: draft || null })
   // They may be there now and still have been missed: the last reply waited for them in vain.
@@ -117,17 +120,18 @@ context.get('/:id/context', async (c) => {
         maxActiveSubagents: isSubagentLimit(settings?.subagent_limit) ? settings.subagent_limit : DEFAULT_SUBAGENT_LIMIT,
         chat: conversationId,
         workdir: folder ? { path: folder, source: own ? 'chat' : 'project' } : null,
-        catalog: catalogPrompt(order, { mcp: mcp.categories }),
+        catalog: catalogPrompt(order, { mcp: mcp.categories, env: env }),
+        env: env,
         skills,
       }),
       files,
       // A model that cannot call tools is not sent any.
-      tools: capabilities?.tools === false ? [] : activeTools(toolState, normalizePinned(settings?.pinned_tools ?? '[]'), ALL_TOOLS, META_TOOLS, mcp),
+      tools: capabilities?.tools === false ? [] : activeTools(toolState, normalizePinned(settings?.pinned_tools ?? '[]'), availableTools(env), META_TOOLS, mcp),
       summary: typeof row.summary === 'string' ? row.summary : '',
       summaryUpTo: Number(row.summary_up_to ?? 0),
       messages,
       window: capabilities?.context ?? 0,
-      compactTokens: Number(settings?.compact_tokens) || DEFAULT_COMPACT_TOKENS,
+      compactTokens: Number(settings?.compact_at) || DEFAULT_COMPACT_TOKENS,
       measured: measuredPrompt(messages, Boolean(steering)),
     }),
   )

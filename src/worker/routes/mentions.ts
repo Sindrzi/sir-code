@@ -4,12 +4,12 @@
 
 import { Hono, type Context } from 'hono'
 
-// @ts-expect-error the desktop service's rules are plain JavaScript
 import { fuzzyScore } from '../../../electron/mention-rules.mjs'
 import type { MentionItem, MentionKind, MentionResults } from '../../shared/mentions'
 import { privateJson } from '../auth'
 import type { AppContext } from '../env'
 import { askService, attachmentsOf, chatFolderOf, openMention } from '../mentionSources'
+import { envFor, kindOfChat } from '../chatTools'
 import { callService } from '../service'
 
 export const mentions = new Hono<AppContext>()
@@ -29,12 +29,22 @@ async function folderFor(c: Context<AppContext>): Promise<string | null> {
   const owner = c.get('user').sub
   const conversationId = c.req.query('conversationId')
   if (conversationId) return chatFolderOf(db, owner, conversationId)
+  if (c.req.query('kind') === 'chat') return null
   const workdir = c.req.query('workdir')?.trim()
   if (workdir) return workdir.slice(0, 500)
   const projectId = c.req.query('projectId')
   if (!projectId) return null
   const project = await db.prepare(`SELECT path FROM projects WHERE owner_sub = ? AND id = ?`).bind(owner, projectId).first<{ path: string }>()
   return project?.path?.trim() || null
+}
+
+/** A new chat's files are already under the id it will have. */
+const chatOf = (c: Context<AppContext>) => c.req.query('conversationId') || (c.req.query('chat') ?? '')
+
+/** The app as this chat has it: in Chat mode there are only its own files. A new chat says its kind and the id it will have. */
+async function envOf(c: Context<AppContext>) {
+  const chat = c.req.query('conversationId')
+  return chat ? envFor(c.env, await kindOfChat(c.get('db'), c.get('user').sub, chat), chat) : envFor(c.env, c.req.query('kind'), c.req.query('chat') ?? '')
 }
 
 const ranked = <T>(items: T[], query: string, nameOf: (item: T) => string, limit: number, detailOf?: (item: T) => string | undefined) => {
@@ -58,7 +68,7 @@ mentions.get('/', async (c) => {
   const conversationId = c.req.query('conversationId') ?? ''
   const query = (c.req.query('q') ?? '').trim().slice(0, 100)
   const limit = query ? PER_GROUP : PER_GROUP_EMPTY
-  const folder = await folderFor(c)
+  const [folder, env] = await Promise.all([folderFor(c), envOf(c)])
 
   const [found, chats, rows] = await Promise.all([
     askService<{
@@ -66,7 +76,7 @@ mentions.get('/', async (c) => {
       artifacts?: { id: string; title: string; kind: string; updatedAt: number; where: 'workspace' | 'chat' }[]
       truncated?: boolean
       error?: string
-    }>(c.env, { action: 'search', root: folder, q: query, limit }, 5_000),
+    }>(env, { action: 'search', root: folder, chat: chatOf(c), q: query, limit }, 5_000),
     db
       .prepare(`SELECT id, title, updated_at, archived FROM conversations WHERE owner_sub = ? AND id <> ? ORDER BY updated_at DESC LIMIT 1000`)
       .bind(owner, conversationId)
@@ -128,8 +138,8 @@ mentions.get('/open', async (c) => {
   const kind = c.req.query('kind') ?? ''
   const ref = c.req.query('ref') ?? ''
   if (!KINDS.has(kind) || !ref) return c.json({ error: 'mention', message: 'Say what to open.' }, 400)
-  const context = { conversationId: c.req.query('conversationId') ?? '', folder: await folderFor(c) }
-  const { error, dataUrl: _dataUrl, ...found } = await openMention(c.env, c.get('db'), c.get('user').sub, context, { kind: kind as MentionKind, ref, label: ref }, { content: true })
+  const context = { conversationId: chatOf(c), folder: await folderFor(c) }
+  const { error, dataUrl: _dataUrl, ...found } = await openMention(await envOf(c), c.get('db'), c.get('user').sub, context, { kind: kind as MentionKind, ref, label: ref }, { content: true })
   if (error) return c.json({ error: 'not_found', message: error.charAt(0).toUpperCase() + error.slice(1) }, 404)
   return privateJson(c, found)
 })
@@ -137,7 +147,7 @@ mentions.get('/open', async (c) => {
 mentions.post('/upload', async (c) => {
   const name = c.req.query('name') ?? ''
   const body = c.req.raw.body
-  const params = new URLSearchParams({ name, root: (await folderFor(c)) ?? '', chat: c.req.query('chat') ?? '' })
+  const params = new URLSearchParams({ name, root: (await folderFor(c)) ?? '', chat: c.req.query('chat') ?? '', modified: c.req.query('modified') ?? '' })
   try {
     const response = await callService(c.env, `/mentions/upload?${params}`, { method: 'POST', body: body ?? '' })
     const saved = (await response.json()) as { error?: string }

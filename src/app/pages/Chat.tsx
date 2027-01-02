@@ -1,14 +1,16 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { worksAlone } from '../../shared/config'
 import { motion } from 'motion/react'
-import { ArrowDown, ArrowUpRight, Folder, FolderOpen, KeyRound, RefreshCw, X } from 'lucide-react'
+import { ArrowDown, ArrowUpRight, CodeXml, Folder, FolderOpen, KeyRound, MessageCircle, RefreshCw, X } from 'lucide-react'
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 
-import { BRAND, compactLabel, DEFAULT_COMPACT_TOKENS, DEFAULT_EFFORT, DEFAULT_MODEL, MAX_COMPACT_TOKENS, MAX_MESSAGE_CHARS, MIN_COMPACT_TOKENS, parseCompactSize, SUGGESTIONS, type ApprovalMode } from '../../shared/config'
+import { BRAND, compactLabel, DEFAULT_COMPACT_TOKENS, DEFAULT_EFFORT, DEFAULT_MODEL, MAX_COMPACT_TOKENS, MAX_MESSAGE_CHARS, MIN_COMPACT_TOKENS, otherKind, parseCompactSize, SUGGESTIONS, type ApprovalMode, type ModelMode } from '../../shared/config'
+import { chatPlace } from '../../shared/chatPlace'
 import { initPrompt } from '../../shared/initPrompt'
 import { joinPrompt, settingsFor, splitPrompt } from '../../shared/queuedPrompt'
-import type { Conversation, InputImage, Message, Project } from '../../shared/types'
+import { KEYS_IN_CLOUD, KEYS_IN_PHONE } from '../../shared/keyStore'
+import type { ChatKind, Conversation, InputImage, Message, Project } from '../../shared/types'
 import { ApprovalCard } from '../components/ApprovalCard'
 import { ChatUsage } from '../components/ChatUsage'
 import { AttachmentPreview } from '../components/AttachmentPreview'
@@ -16,6 +18,7 @@ import { Composer } from '../components/Composer'
 import { FileBase, FileChat } from '../components/FileLink'
 import { AssistantMessage, UserMessage } from '../components/Message'
 import { MessageQueue } from '../components/MessageQueue'
+import { PersistentStatus } from '../components/ModelModes'
 import { PlanCard } from '../components/PlanCard'
 import { ProjectPicker } from '../components/ProjectPicker'
 import { QuestionCard } from '../components/QuestionCard'
@@ -32,7 +35,7 @@ import { ChangedElsewhere, FileChanges, UndoDialog } from '../components/UndoCha
 import { UsageDialog } from '../components/UsageDialog'
 
 import { Popover, Spinner, useToast } from '../components/ui'
-import { ApiError, api, useConversation, useConversations, useMe, useModels, useProject, useRenameConversation, useSaveSettings, useSetConversationModel, useSettings, type ConversationPage } from '../lib/api'
+import { ApiError, api, useConversation, useConversations, useDuplicateConversation, useMe, useModels, useProject, useRenameConversation, useSaveSettings, useSetConversationModel, useSettings, type ConversationPage } from '../lib/api'
 import { readApprovalMode, writeApprovalMode } from '../lib/approvals'
 import { dropHeldMode, heldMode, holdMode, pickMode } from '../lib/chatMode'
 import { ReplyMode, replyModeToSay } from '../components/ApprovalPicker'
@@ -53,7 +56,7 @@ import {
 } from '../lib/queuedMessages'
 import { untilLabel } from '../lib/format'
 import { isNotice, isUnanswered, messageActions, writtenMessages } from '../lib/notices'
-import { chatFor, chooseIn, draftOf, isUnsure, newChat, newChatsListed, placeOf, setNewChatFolder, settle, useDraftAt, useNewChat, type Place } from '../lib/newChats'
+import { chatFor, chooseIn, draftOf, isUnsure, newChat, newChatsListed, placeOf, setNewChatFolder, setNewChatKind, settle, useDraftAt, useNewChat, type Place } from '../lib/newChats'
 import { openProjectMemory } from '../lib/projectMemory'
 import { desktop } from '../lib/desktop'
 import { arrived } from '../lib/clientIds'
@@ -66,7 +69,8 @@ import { shellMessage, typedText } from '../lib/composerKeys'
 import { endGoal, isLive, loadGoal, setGoal, stopGoal, useGoal } from '../lib/goals'
 import { goalCommand, goalLine } from '../../shared/goal'
 import { writeTheme } from '../lib/theme'
-import { isPhone, ON_COMPUTER, mayApprove, mayUseMode } from '../lib/platform'
+import { byComputer, isPhone, ON_COMPUTER, mayApprove, mayUseMode } from '../lib/platform'
+import { inPhone, noComputer } from '../lib/transport'
 import { Follower } from '../lib/follower'
 import { readerActs } from '../lib/shownFormat'
 import { onFormatted } from '../lib/useFormat'
@@ -76,6 +80,8 @@ import { answerQuestions, closeSecret, decideApproval, decidePlan, dismissTurn, 
 import { usePhone } from '../lib/phoneLayout'
 
 const EFFORTS_KEY = 'efforts'
+/** The models that new chats use Fast with. Persistent is never kept for the next chat. */
+const FAST_KEY = 'fast-models'
 /** How many rows of a chat are drawn at once, newest first. */
 const OPENING_ROWS = 30
 
@@ -118,6 +124,7 @@ export function Chat() {
   const page = useConversation(id)
   const turns = useTurns()
   const setConversationModel = useSetConversationModel()
+  const duplicate = useDuplicateConversation()
   const renameConversation = useRenameConversation()
 
   const phone = usePhone()
@@ -171,6 +178,16 @@ export function Chat() {
       return {}
     }
   })
+  const [fastModels, setFastModels] = useState<string[]>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(FAST_KEY) ?? '[]') as unknown
+      return Array.isArray(saved) ? saved.filter((entry): entry is string => typeof entry === 'string') : []
+    } catch {
+      return []
+    }
+  })
+  /** Persistent work that was turned on for the new chat on screen. */
+  const [persistentIn, setPersistentIn] = useState<{ chat: string; model: string; costLimit: number } | null>(null)
   const keepEffort = useCallback((of: string, level: string) => {
     // A chat begun in this window has its own, which goes first.
     chooseIn(chat, { efforts: { ...newChat(chat)?.choices?.efforts, [of]: level } })
@@ -193,7 +210,10 @@ export function Chat() {
   // The folder this chat works in. Null means the project's folder, and with no
   // project the whole computer; a picked folder applies to the first message too.
   const [savedWorkdir, setWorkdir] = useState<string | null>(null)
-  const workdir = id ? savedWorkdir : (fresh?.folder ?? null)
+  // Chat has only the chat's own files and no commands; chosen before the first message.
+  // The cloud has nothing but that.
+  const kind: ChatKind = noComputer() ? 'chat' : ((id ? (page.data?.conversation ?? client.getQueryData<{ items: Conversation[] }>(['conversations'])?.items.find((item) => item.id === id))?.kind : fresh?.kind) ?? 'code')
+  const workdir = kind === 'chat' ? null : id ? savedWorkdir : (fresh?.folder ?? null)
   // The front of the queue is sent one at a time; a failed send goes back and
   // waits instead of disappearing or retrying in a loop.
   const sendingQueued = useRef(new Set<string>())
@@ -298,6 +318,11 @@ export function Chat() {
   // last choice for a model is only where a new chat starts, or one of an older computer.
   const ownEffort = conversation?.effort === undefined ? undefined : conversation.effort || DEFAULT_EFFORT
   const effort = carryEffort(ownEffort ?? fresh?.choices?.efforts[model] ?? efforts[model] ?? DEFAULT_EFFORT, infoOf(model))
+  const startMode = persistentIn?.chat === chat && persistentIn.model === model ? 'persistent' : fastModels.includes(model) ? 'fast' : ''
+  const ownMode = conversation ? (conversation.modelMode ?? '') : (fresh?.choices?.modelMode ?? startMode)
+  const offered = infoOf(model)
+  const modelMode: ModelMode | '' = !offered || (ownMode === 'fast' ? offered.fast : offered.persistent) ? ownMode : ''
+  const costLimit = modelMode !== 'persistent' ? 0 : conversation ? (conversation.costLimit ?? 0) : (fresh?.choices?.costLimit ?? (persistentIn?.chat === chat ? persistentIn.costLimit : 0))
   const mine = turn !== null
   const busy = mine && turn.status !== 'error'
   const neverAuto = useNeverAuto()
@@ -365,7 +390,7 @@ export function Chat() {
   const goal = useGoal(client, subagentChatId, turn?.assistantMessageId ?? null)
   const [goalOpen, setGoalOpen] = useState(false)
   useEffect(() => setGoalOpen(false), [chat])
-  const limitReached = me ? me.usage.used >= me.usage.limit && !busy : false
+  const limitReached = me ? me.usage.limit !== null && me.usage.used >= me.usage.limit && !busy : false
 
   // A visible error turn also holds the queue until the person resumes it.
   useEffect(() => {
@@ -465,6 +490,8 @@ export function Chat() {
             queued: options?.queued,
             model: using.model,
             effort: using.effort === DEFAULT_EFFORT ? undefined : using.effort,
+            // A queued one may name another model; the server then looks at what the chat has.
+            ...(using.model === model ? { modelMode, costLimit } : {}),
             approvals: sent,
             images,
             ...(mode === 'aside' ? { aside: true } : {}),
@@ -474,10 +501,10 @@ export function Chat() {
             // Only a new chat can choose its project and folder; an existing
             // one keeps them and changes them through the header.
             ...(!sendTo && startProject ? { projectId: startProject } : {}),
-            ...(sendTo ? {} : { workdir }),
+            ...(sendTo ? {} : { workdir, kind }),
           },
           {
-            choices: { approvals: approvalsNow.current, efforts: { [model]: effort } },
+            choices: { approvals: approvalsNow.current, efforts: { [model]: effort }, modelMode, costLimit },
             // Chosen while the message was on its way: a new chat had no id to send it to.
             onStart: (started, chosenLater) => {
               if (options?.queued && !chosenLater && (options.model !== undefined || options.effort !== undefined)) keepEffort(using.model, using.effort)
@@ -502,7 +529,7 @@ export function Chat() {
         return false
       }
     },
-    [addressNow, chat, chatToSend, changeModelOf, client, giveBack, keepEffort, model, effort, startProject, workdir, toast, write, modeFailed],
+    [addressNow, chat, chatToSend, changeModelOf, client, giveBack, keepEffort, model, effort, modelMode, costLimit, startProject, workdir, kind, toast, write, modeFailed],
   )
 
   /** A message for the queue, with what it is to be sent with on top: the person and the agent both read it there. */
@@ -733,6 +760,8 @@ export function Chat() {
       content,
       model,
       effort: effort === DEFAULT_EFFORT ? undefined : effort,
+      modelMode,
+      costLimit,
       approvals,
     }).catch((error) => {
       // The save was refused: put the original text back and let the person try
@@ -741,7 +770,7 @@ export function Chat() {
       setEditing(target)
       toast(error instanceof Error ? error.message : 'Could not edit this message', 'danger')
     })
-  }, [client, id, model, effort, approvals, toast])
+  }, [client, id, model, effort, modelMode, costLimit, approvals, toast])
   const submitEdit = useCallback(() => saveEdit(editing), [editing, saveEdit])
 
   const regenerate = useCallback(
@@ -754,22 +783,37 @@ export function Chat() {
           ...(replyId ? { replyId } : {}),
           model,
           effort: effort === DEFAULT_EFFORT ? undefined : effort,
+          modelMode,
+          costLimit,
           approvals,
         })
       } catch (error) {
         toast(error instanceof Error ? error.message : 'Could not regenerate', 'danger')
       }
     },
-    [client, id, model, effort, approvals, toast],
+    [client, id, model, effort, modelMode, costLimit, approvals, toast],
   )
 
   const changeModel = (next: string) => {
     // The level goes along when the new model takes it.
     const level = modelList ? carryEffort(effort, infoOf(next)) : undefined
     if (level !== undefined) keepEffort(next, level)
-    if (conversation) setConversationModel.mutate({ id: conversation.id, model: next, effort: level })
+    if (conversation && otherKind(next, model) && saved.some((message) => message.role === 'assistant')) {
+      // Claude Agent keeps its own record of a chat, so the other kind goes on in a copy.
+      if (busy) return toast('Wait until the reply is over, then choose the model again.')
+      duplicate.mutate(
+        { id: conversation.id, model: next },
+        {
+          onSuccess: ({ conversation: copy }) => {
+            toast(`This is a copy of the chat, which goes on with ${infoOf(next)?.name ?? next}.`)
+            void navigate(`/c/${copy.id}`)
+          },
+          onError: (error) => toast(error instanceof Error ? error.message : 'Could not copy this chat', 'danger'),
+        },
+      )
+    } else if (conversation) setConversationModel.mutate({ id: conversation.id, model: next, effort: level })
     else {
-      chooseIn(chat, { model: next })
+      chooseIn(chat, { model: next, modelMode: fastModels.includes(next) ? 'fast' : '', costLimit: 0 })
       setSavedModel(next)
       localStorage.setItem(MODEL_STORAGE_KEY, next)
     }
@@ -778,6 +822,17 @@ export function Chat() {
   const changeEffort = (next: string) => {
     keepEffort(model, next)
     if (conversation) setConversationModel.mutate({ id: conversation.id, model, effort: next })
+  }
+
+  const changeModelMode = (next: ModelMode | '', limit = 0) => {
+    if (next !== 'persistent') {
+      const kept = [...fastModels.filter((entry) => entry !== model), ...(next ? [model] : [])].slice(-50)
+      setFastModels(kept)
+      localStorage.setItem(FAST_KEY, JSON.stringify(kept))
+    }
+    if (conversation) return setConversationModel.mutate({ id: conversation.id, model, modelMode: next, costLimit: limit }, { onError: (error) => toast(error instanceof Error ? error.message : 'Could not change this', 'danger') })
+    chooseIn(chat, { modelMode: next, costLimit: limit })
+    setPersistentIn(next === 'persistent' ? { chat, model, costLimit: limit } : null)
   }
 
   const setMode = (next: ApprovalMode) => {
@@ -799,7 +854,7 @@ export function Chat() {
   }
 
   /** /compact, /cut and /clear: what the next reply may see. */
-  const changeContext = async (action: 'compact' | 'cut' | 'clear', keep?: number) => {
+  const changeContext = async (action: 'compact' | 'cut' | 'clear', keep?: number, focus = '') => {
     const target = conversation?.id ?? id
     if (!target) {
       toast('Send a message first — this chat has no context yet.')
@@ -809,13 +864,14 @@ export function Chat() {
       toast('Wait for the current reply to finish.')
       return
     }
+    if (action === 'compact') toast(focus ? 'Compacting with your instructions…' : 'Compacting…')
     try {
       const result = await api<{ summarized?: number; cut?: number; kept?: number }>(`/conversations/${target}/context`, {
         method: 'POST',
-        json: { action, ...(keep === undefined ? {} : { keep }) },
+        json: { action, ...(keep === undefined ? {} : { keep }), ...(focus ? { focus } : {}) },
       })
       if (action === 'compact') {
-        toast(result.summarized ? `Compacted ${result.summarized} messages into the summary.` : 'Nothing older to compact yet.')
+        toast(result.summarized ? `Compacted ${result.summarized} messages. The chat goes on from the summary.` : 'Nothing to compact yet.')
       } else if (action === 'cut') {
         toast(result.cut ? `Cut ${result.cut} messages; the last ${result.kept} stay in the context.` : 'Nothing to cut — the context is already this short.')
       } else {
@@ -990,10 +1046,10 @@ export function Chat() {
     }
   }
   const changeAutocompact = async (arg: string) => {
-    if (isPhone() && arg) return toast(ON_COMPUTER, 'danger')
+    if (byComputer() && arg) return toast(ON_COMPUTER, 'danger')
     if (!arg) {
       const now = settings?.compactTokens ?? DEFAULT_COMPACT_TOKENS
-      toast(now >= MAX_COMPACT_TOKENS ? 'Chats use the model’s whole context. Set a size with /autocompact 100k.' : `Chats compact at ${compactLabel(now)} tokens. ${isPhone() ? 'It is set on your computer.' : 'Change it with /autocompact 400k, or off.'}`)
+      toast(now >= MAX_COMPACT_TOKENS ? 'Chats use the model’s whole context. Set a size with /autocompact 100k.' : `Chats compact at ${compactLabel(now)} tokens. ${byComputer() ? 'It is set on your computer.' : 'Change it with /autocompact 400k, or off.'}`)
       return
     }
     const size = parseCompactSize(arg)
@@ -1011,6 +1067,7 @@ export function Chat() {
   }
   // "!": run the command, then hand what it printed to the agent as a message.
   const runShell = async (command: string) => {
+    if (kind === 'chat') return toast('This chat is in Chat mode, without commands. Start a new chat in Code mode for them.', 'danger')
     const running = { chat, command }
     setShell(running)
     try {
@@ -1217,7 +1274,7 @@ export function Chat() {
         <div className="grid flex-1 place-items-center p-6 text-center">
           <div>
             <p className="text-[15px] font-medium">This chat is not on this phone yet.</p>
-            <p className="mt-1 text-[13.5px] text-muted">It opens as soon as your computer is connected.</p>
+            <p className="mt-1 text-[13.5px] text-muted">It opens as soon as {inPhone() ? 'the agent on this phone is ready' : noComputer() ? 'the service is reached' : 'your computer is connected'}.</p>
           </div>
         </div>
       </>
@@ -1242,7 +1299,7 @@ export function Chat() {
 
   // A project without a folder does not narrow anything. Until it is known, assume it has one.
   const inProjectFolder = project ? Boolean(project.path) : !projectGone && Boolean(projectId)
-  const folderLabel = workdir ? folderName(workdir) : inProjectFolder ? 'Project folder' : 'Whole PC'
+  const folderLabel = inPhone() ? 'On this phone' : noComputer() ? 'In the cloud' : kind === 'chat' ? 'Chat mode' : workdir ? folderName(workdir) : inProjectFolder ? 'Project folder' : 'Whole PC'
   const usageMeter = id && <ChatUsage key={id} id={id} streaming={busy} version={`${saved.length}:${page.data?.marks?.length ?? 0}`} onExplain={() => setUsageOpen(true)} />
   const screen = (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -1252,7 +1309,7 @@ export function Chat() {
             title={title}
             folder={project ? (workdir ? `${project.name} · ${folderLabel}` : project.name) : folderLabel}
             project={id ? project : undefined}
-            onChoose={desktop() && (() => void chooseFolder())}
+            onChoose={kind === 'code' && desktop() ? () => void chooseFolder() : undefined}
             onClear={workdir && !isPhone() ? () => void applyWorkdir(null) : undefined}
           />
         </PhoneBar>
@@ -1275,7 +1332,13 @@ export function Chat() {
                 <span className="truncate">{project.name}</span>
               </Link>
             )}
-            {!isPhone() && <button
+            {kind === 'chat' && id && (
+              <span title="Questions, files, pages and pictures, without commands and with only this chat's own files" className="inline-flex h-7 shrink-0 items-center gap-1.5 px-2 text-[11.5px] text-faint">
+                <MessageCircle className="size-3.5 shrink-0" />
+                Chat mode
+              </span>
+            )}
+            {kind === 'code' && !isPhone() && <button
               type="button"
               onClick={() => void chooseFolder()}
               title={
@@ -1311,7 +1374,7 @@ export function Chat() {
         <div className="mx-auto w-full max-w-[760px] px-4 pb-6 pt-6 max-md:pt-4 md:px-6">
           {empty ? (
             ai ? (
-              <EmptyState onPick={(text) => void send(text)} disabled={limitReached || away} />
+              <EmptyState kind={kind} onKind={(next) => setNewChatKind(chat, next)} onPick={(text) => void send(text)} disabled={limitReached || away} />
             ) : (
               <SetupCard />
             )
@@ -1338,6 +1401,7 @@ export function Chat() {
                   replyId={turn.approval ? null : turn.assistantMessageId}
                   dim={turn.aside}
                   error={turn.status === 'error' ? turn.error : null}
+                  onGoOn={turn.errorCode === 'time_over' || turn.errorCode === 'cost_limit' ? () => void send('Continue') : undefined}
                   onRetry={() => {
                     const { editMessageId, saved: stands, userMessage } = turn
                     dismissTurn(turn.key)
@@ -1367,6 +1431,7 @@ export function Chat() {
       <div className="phone-dock mx-auto w-full max-w-[760px] px-4 pb-4 md:px-6 md:pb-6">
         <div className="phone-dock-cards">
         {otherMode && <ReplyMode mode={otherMode} onChange={() => void changeApprovals(shownMode)} />}
+        {busy && turn?.persistent && <PersistentStatus state={turn.persistent} waiting={Boolean(turn.approval || turn.questions || turn.secret || turn.plan)} />}
         {mine && turn?.todos && <TodoCard todos={turn.todos} />}
         {mine && turn?.approval && (
           <ApprovalCard
@@ -1412,8 +1477,8 @@ export function Chat() {
         </div>
         {!ai && !empty ? (
           <Notice>
-            {isPhone() ? 'Add a model API key on your computer to continue.' : 'Add a model API key to continue.'}{' '}
-            {!isPhone() && (
+            {byComputer() ? 'Add a model API key on your computer to continue.' : 'Add a model API key to continue.'}{' '}
+            {!byComputer() && (
               <Link to="/settings?tab=providers" className="font-medium text-fg underline underline-offset-2">
                 Open settings
               </Link>
@@ -1431,6 +1496,7 @@ export function Chat() {
             onChange={write}
             conversationId={id}
             workdir={workdir}
+            kind={kind}
             projectId={startProject}
             onSend={(text, images) => {
               if (!busy && queuePaused) {
@@ -1446,16 +1512,20 @@ export function Chat() {
             busy={busy}
             judging={!busy && goal?.judging === true}
             disabled={!ai || away}
-            placeholder={away ? 'You can write when your computer is back' : ai ? `Message ${BRAND}` : 'Add an API key to start chatting'}
+            placeholder={away ? (inPhone() ? 'The agent on this phone stopped' : noComputer() ? 'You can write when the service is reached again' : 'You can write when your computer is back') : ai ? `Message ${BRAND}` : 'Add an API key to start chatting'}
             autoFocus={!phone}
             model={model}
             onModelChange={changeModel}
             effort={effort}
             onEffortChange={changeEffort}
+            modelMode={modelMode}
+            costLimit={costLimit}
+            onModelModeChange={changeModelMode}
             approvals={approvals}
             onApprovalsChange={changeApprovals}
             onCommand={(name, arg) => {
-              if (name === 'compact' || name === 'clear') void changeContext(name)
+              if (name === 'compact') void changeContext('compact', undefined, arg)
+              else if (name === 'clear') void changeContext('clear')
               else if (name === 'goal') void changeGoal(arg)
               else if (name === 'autocompact') void changeAutocompact(arg)
               else if (name === 'usage') setUsageOpen(true)
@@ -1504,7 +1574,7 @@ export function Chat() {
   )
   // Paths in the messages are read from the folder the chat works in.
   return (
-    <FileBase.Provider value={workdir ?? project?.path ?? null}>
+    <FileBase.Provider value={kind === 'chat' ? chatPlace(id ?? chat) : (workdir ?? project?.path ?? null)}>
       <FileChat.Provider value={id ?? chat}>{screen}</FileChat.Provider>
     </FileBase.Provider>
   )
@@ -1573,7 +1643,39 @@ function Notice({ children }: { children: React.ReactNode }) {
   return <p className="rounded-control bg-surface-2 px-4 py-3 text-center text-[13.5px] text-muted">{children}</p>
 }
 
-function EmptyState({ onPick, disabled }: { onPick: (text: string) => void; disabled: boolean }) {
+const KINDS = [
+  { id: 'chat', label: 'Chat', Icon: MessageCircle, description: 'Questions, research, files and pictures. No commands, and only the files of this chat.' },
+  { id: 'code', label: 'Code', Icon: CodeXml, description: 'Works in your folder, with commands and everything on this computer.' },
+] as const
+
+/** Chat or Code, until the first message is sent. */
+function KindPicker({ kind, onKind }: { kind: ChatKind; onKind: (kind: ChatKind) => void }) {
+  return (
+    <>
+      <div role="radiogroup" aria-label="What this chat is for" className="mt-5 inline-flex rounded-control border border-line bg-surface-2/60 p-0.5">
+        {KINDS.map(({ id, label, Icon }) => (
+          <button
+            key={id}
+            type="button"
+            role="radio"
+            aria-checked={kind === id}
+            onClick={() => onKind(id)}
+            className={cx(
+              'inline-flex h-8 min-w-24 items-center justify-center gap-1.5 rounded-[7px] px-3 text-[13px] font-medium transition-colors pointer-coarse:h-10',
+              kind === id ? 'bg-surface text-fg shadow-[0_1px_2px_rgb(27_26_23/0.12)] ring-1 ring-line-strong' : 'text-muted hover:text-fg',
+            )}
+          >
+            <Icon className="size-3.5" />
+            {label}
+          </button>
+        ))}
+      </div>
+      <p className="mt-2.5 max-w-[440px] text-balance text-[13px] leading-relaxed text-muted">{KINDS.find(({ id }) => id === kind)!.description}</p>
+    </>
+  )
+}
+
+function EmptyState({ kind, onKind, onPick, disabled }: { kind: ChatKind; onKind: (kind: ChatKind) => void; onPick: (text: string) => void; disabled: boolean }) {
   return (
     <motion.div
       initial={{ opacity: 0, y: 8 }}
@@ -1584,8 +1686,8 @@ function EmptyState({ onPick, disabled }: { onPick: (text: string) => void; disa
       <Mark size={34} className="mb-5 rounded-[10px]" />
       <p className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-faint">Start a conversation</p>
       <h1 className="mt-2 text-balance text-[28px] font-semibold tracking-[-0.02em] md:text-[32px]">What can I help with?</h1>
-      <p className="mt-2 max-w-[420px] text-[13.5px] leading-relaxed text-muted">Ask a question, paste a link, or pick a starting point.</p>
-      <ul className="mt-7 grid w-full gap-2 sm:grid-cols-2">
+      {noComputer() ? <p className="mt-4 max-w-[440px] text-balance text-[13px] leading-relaxed text-muted">Questions, research, calculations, charts, documents and pictures. Python runs on this phone.</p> : <KindPicker kind={kind} onKind={onKind} />}
+      <ul className="mt-6 grid w-full gap-2 sm:grid-cols-2">
         {SUGGESTIONS.map((text) => (
           <li key={text}>
             <button
@@ -1606,7 +1708,7 @@ function EmptyState({ onPick, disabled }: { onPick: (text: string) => void; disa
 
 /** Shown to everyone until the server has an API key. The key itself never comes here. */
 function SetupCard() {
-  if (isPhone()) {
+  if (byComputer()) {
     return (
       <div className="flex min-h-[52vh] flex-col items-center justify-end pb-8 text-center">
         <h1 className="text-[22px] font-semibold tracking-[-0.02em]">No model yet</h1>
@@ -1621,8 +1723,14 @@ function SetupCard() {
       </div>
       <h1 className="mt-5 text-[22px] font-semibold tracking-[-0.02em]">Connect a model API</h1>
       <p className="mt-2 max-w-sm text-[14px] leading-relaxed text-muted">
-        Add an API key in Settings → AI providers, or set{' '}
-        <code className="rounded-[6px] bg-surface-2 px-1.5 py-0.5 font-mono text-[12.5px] text-fg">OPENAI_API_KEY</code>, and {BRAND} starts answering.
+        {noComputer() ? (
+          <>Add an API key or sign in with OpenCode, and {BRAND} starts answering.</>
+        ) : (
+          <>
+            Add an API key in Settings → AI providers, or set{' '}
+            <code className="rounded-[6px] bg-surface-2 px-1.5 py-0.5 font-mono text-[12.5px] text-fg">OPENAI_API_KEY</code>, and {BRAND} starts answering.
+          </>
+        )}
       </p>
       <Link
         to="/settings?tab=providers"
@@ -1631,7 +1739,7 @@ function SetupCard() {
         Open AI providers
         <ArrowUpRight className="size-4" />
       </Link>
-      <p className="mt-4 text-[12.5px] text-faint">Keys stay on this computer. No account needed.</p>
+      <p className="mt-4 max-w-sm text-[12.5px] leading-relaxed text-faint">{inPhone() ? KEYS_IN_PHONE : noComputer() ? KEYS_IN_CLOUD : 'Keys stay on this computer. No account needed.'}</p>
     </motion.div>
   )
 }

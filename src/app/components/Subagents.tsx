@@ -13,7 +13,8 @@ import type { Subagent, SubagentDetail, SubagentMessage, SubagentStatus } from '
 import { ApiError, api } from '../lib/api'
 import { cx } from '../lib/cx'
 import { tokenLabel } from '../lib/format'
-import { isPhone } from '../lib/platform'
+import { byComputer } from '../lib/platform'
+import { between } from '../lib/transport'
 import { AlwaysAllow } from './AlwaysAllow'
 import { secretWords } from './ApprovalCard'
 import { CallInput } from './CallInput'
@@ -75,7 +76,7 @@ function useSubagents(conversationId: string | undefined, busy: boolean) {
     // list asks again while anything is moving.
     refetchInterval: (query) => {
       const items = query.state.data?.items ?? []
-      return busy || items.some((item) => item.status === 'running' || item.pendingApproval) ? 2_000 : 6_000
+      return busy || items.some((item) => item.status === 'running' || item.pendingApproval) ? between(2_000) : between(6_000)
     },
     staleTime: 1_000,
   })
@@ -200,7 +201,7 @@ export function Approval({ detail, onDecide, deciding }: { detail: SubagentDetai
         >
           <X className="size-3.5" /> Deny
         </button>
-        {approval.always && !isPhone() && (
+        {approval.always && !byComputer() && (
           <button
             type="button"
             onClick={() => setAlways(approval.id)}
@@ -238,7 +239,7 @@ function SubagentSession({ id, onClose }: { id: string; onClose: () => void }) {
     queryFn: () => api<SubagentDetail>(`/subagents/${encodeURIComponent(id)}`),
     refetchInterval: (q) => {
       const detail = q.state.data
-      return detail?.subagent.status === 'running' || detail?.subagent.pendingApproval ? 1_500 : 5_000
+      return detail?.subagent.status === 'running' || detail?.subagent.pendingApproval ? between(1_500) : between(5_000)
     },
   })
   const detail = query.data

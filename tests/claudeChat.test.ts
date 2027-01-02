@@ -12,7 +12,7 @@ import { chat } from '../src/worker/routes/chat'
 import { conversations } from '../src/worker/routes/conversations'
 import { providers } from '../src/worker/routes/providers'
 import { runSubagentTool } from '../src/worker/subagents'
-import { summarize } from '../src/worker/summary'
+import { writeSummary } from '../src/worker/compact'
 import { eventsOf, textOf } from './chatFixture'
 import { answer, claudeServer, CLAUDE_KEY, refused, type Part } from './claudeFixture'
 import { memoryD1 } from './d1'
@@ -116,12 +116,14 @@ test('a tool called before it was opened is checked first', async () => {
 
 test('a /think draft that is declined or meets a full context is not paid for twice', async () => {
   for (const [stop, code] of [['refusal', 'declined'], ['model_context_window_exceeded', 'context_full']] as const) {
-    server.aside = undefined
-    server.answers = [() => answer([{ text: ['A draft'] }], { stop }), () => answer([{ text: ['Again.'] }])]
-    const before = server.asked.length
+    // The draft has no tools either, and the chat's name may be asked for before it or after it.
+    server.aside = ({ body }) => (JSON.stringify(body.system).includes('You name conversations') ? answer([{ text: ['A title'] }]) : answer([{ text: ['A draft'] }], { stop }))
+    server.answers = [() => answer([{ text: ['Again.'] }])]
+    const [before, beside] = [server.asked.length, server.beside.length]
     const { error } = await say('Hi', { think: true, internal: true })
     expect(error).toMatchObject({ code })
-    expect(server.asked.slice(before).filter(({ body }) => body.tools)).toEqual([])
+    expect(server.asked.slice(before)).toEqual([])
+    expect(server.beside.slice(beside).filter(({ body }) => !JSON.stringify(body.system).includes('You name conversations'))).toHaveLength(1)
   }
 })
 
@@ -170,17 +172,18 @@ test('compacting works, and says why when it does not', async () => {
     const response = await post(`/conversations/${conversationId}/context`, { action: 'compact' })
     return { status: response.status, body: (await response.json()) as any }
   }
-  server.aside = () => refused(402, 'billing_error', 'Low', { headers: { 'x-should-retry': 'false' } })
+  // It is asked as the chat is, with the tools of its last request.
+  server.answers = [() => refused(402, 'billing_error', 'Low', { headers: { 'x-should-retry': 'false' } })]
   expect(await compact()).toEqual({ status: 502, body: { error: 'summary', message: 'The chat was not compacted. The Anthropic account of this key has no credit left. Add some in the Claude Console, or choose another model.' } })
-  server.aside = () => answer([{ text: ['They said hello.'] }])
+  server.answers = [() => answer([{ text: ['They said hello.'] }])]
   expect((await compact()).status).toBe(200)
-  expect((await db.prepare(`SELECT summary FROM conversations WHERE id = ?`).bind(conversationId).first<{ summary: string }>())!.summary).toBe('They said hello.')
+  expect((await db.prepare(`SELECT summary FROM conversations WHERE id = ?`).bind(conversationId).first<{ summary: string }>())!.summary).toStartWith('They said hello.')
 })
 
 test('a summary that is cut at its length is used as it is', async () => {
   const target = (await resolveModel(env, 'me', id()))!
   server.aside = () => answer([{ text: ['## Known\nHalf'] }], { stop: 'max_tokens' })
-  expect(await summarize(env, target, 's', '', 'It was said.')).toBe('## Known\nHalf')
+  expect(await writeSummary(env, { model: target, messages: [{ role: 'user', content: 'Hi' }], session: 's', room: 0, longest: 4_000 })).toBe('## Known\nHalf')
 })
 
 test('a goal is judged by Claude, and a failed check says why', async () => {

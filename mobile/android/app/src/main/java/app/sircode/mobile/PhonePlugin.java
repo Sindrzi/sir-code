@@ -12,6 +12,7 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.CancellationSignal;
+import android.util.Base64;
 import android.view.View;
 import android.view.Window;
 import android.widget.Toast;
@@ -33,7 +34,6 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -265,20 +265,20 @@ public class PhonePlugin extends Plugin {
 
     /** Android's own save page: the person picks the place, so no permission is needed. */
     @PluginMethod
-    public void saveText(PluginCall call) {
+    public void saveFile(PluginCall call) {
         Intent page = new Intent(Intent.ACTION_CREATE_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
-            .setType(call.getString("name", "").endsWith(".json") ? "application/json" : "text/markdown")
-            .putExtra(Intent.EXTRA_TITLE, call.getString("name", "chat.md"));
+            .setType(call.getString("type", "application/octet-stream"))
+            .putExtra(Intent.EXTRA_TITLE, call.getString("name", "file"));
         try {
-            startActivityForResult(call, page, "textPlaceChosen");
+            startActivityForResult(call, page, "placeChosen");
         } catch (ActivityNotFoundException error) {
             call.reject("This phone has no app to save files with.");
         }
     }
 
     @ActivityCallback
-    private void textPlaceChosen(PluginCall call, ActivityResult result) {
+    private void placeChosen(PluginCall call, ActivityResult result) {
         if (call == null) return;
         Uri place = result.getResultCode() == Activity.RESULT_OK && result.getData() != null ? result.getData().getData() : null;
         if (place == null) {
@@ -294,7 +294,7 @@ public class PhonePlugin extends Plugin {
             files.execute(() -> {
                 try (OutputStream output = getContext().getContentResolver().openOutputStream(place, "wt")) {
                     if (output == null) throw new IOException("closed");
-                    output.write(call.getString("text", "").getBytes(StandardCharsets.UTF_8));
+                    output.write(Base64.decode(call.getString("data", ""), Base64.DEFAULT));
                     call.resolve(new JSObject().put("saved", true));
                 } catch (Exception error) {
                     call.reject("The file could not be saved there.");

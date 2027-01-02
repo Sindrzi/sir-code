@@ -33,6 +33,7 @@ const summaryOf = (task: TaskRecord): string => {
   if (task.kind === 'command') return `Command "${name}" ${ended}${task.exitCode === null ? '' : ` with exit code ${task.exitCode}`}`
   if (task.kind === 'subagent') return `Subagent "${name}" ${ended}`
   if (task.kind === 'chat') return `Chat "${name}" ${ended}`
+  if (task.kind === 'wait') return `The wait for "${name}" ${status === 'completed' ? 'is over: it happened' : status === 'failed' ? 'ended without it' : 'was stopped'}`
   return `Tool ${name} ${ended}`
 }
 

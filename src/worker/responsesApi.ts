@@ -57,40 +57,46 @@ export function responsesBody(model: string, messages: ChatMessage[], tools: Too
   return body
 }
 
-export type ResponsesUsage = { input_tokens?: number; output_tokens?: number; input_tokens_details?: { cached_tokens?: number }; output_tokens_details?: { reasoning_tokens?: number } }
+export type ResponsesUsage = { input_tokens?: number; output_tokens?: number; input_tokens_details?: { cached_tokens?: number; cache_write_tokens?: number }; output_tokens_details?: { reasoning_tokens?: number } }
 
 export function responsesUsage(usage: ResponsesUsage | undefined): TokenUsage | null {
   if (!usage || typeof usage.input_tokens !== 'number') return null
   const cached = usage.input_tokens_details?.cached_tokens
+  const cacheWrite = usage.input_tokens_details?.cache_write_tokens
   const reasoning = usage.output_tokens_details?.reasoning_tokens
   return {
     prompt: Math.max(0, usage.input_tokens),
     completion: Math.max(0, usage.output_tokens ?? 0),
     ...(cached && cached > 0 ? { cached } : {}),
+    ...(cacheWrite && cacheWrite > 0 ? { cacheWrite } : {}),
     ...(reasoning && reasoning > 0 ? { reasoning } : {}),
   }
 }
 
 export type ResponsesError = { code?: string; message?: string; param?: string }
 
-type Event = ResponsesError & {
+export type ResponsesEvent = ResponsesError & {
   type?: string
+  /** Its place in a response that works in the background. */
+  sequence_number?: number
   error?: ResponsesError
   delta?: string
   summary_index?: number
-  item?: { type?: string; id?: string; call_id?: string; name?: string; arguments?: string }
-  response?: { usage?: ResponsesUsage; error?: ResponsesError | null; incomplete_details?: { reason?: string } | null }
+  item?: { type?: string; id?: string; call_id?: string; name?: string; arguments?: string; /** Of a persistent response: when its time is over, in UTC, and why that is new. */ deadline?: string; reason?: string }
+  response?: { id?: string; usage?: ResponsesUsage; service_tier?: string | null; error?: ResponsesError | null; incomplete_details?: { reason?: string } | null }
 }
 
 /** Events that carry a piece of the answer or of a tool call's input. */
 const WRITING = /^response\.(?:output_text|refusal|function_call_arguments)\.delta$/
 
-/** `strict`: what an error becomes, for an API with errors of its own. Only OpenAI itself is asked here, and it ends every whole answer with `response.completed`. */
-export async function* readResponses(response: Response, signals: Signals, strict?: (error: ResponsesError) => AiError): AsyncGenerator<Piece, ToolCall[]> {
+/** `strict`: what an error becomes, for an API with errors of its own. Only OpenAI itself is asked here, and it ends every whole answer with `response.completed`. `over`: the error of a persistent one whose time ran out. */
+export async function* readResponses(response: Response | AsyncIterable<ResponsesEvent>, signals: Signals, strict?: (error: ResponsesError) => AiError, over?: () => AiError): AsyncGenerator<Piece, ToolCall[]> {
   const whole: ToolCall[] = []
-  let [completed, said, cut] = [false, false, false]
+  let [completed, said, cut, late] = [false, false, false, false]
   let usage: TokenUsage | null = null
-  for await (const event of jsonEvents<Event>(response, signals)) {
+  let served: string | undefined
+  const spent = (): Piece[] => (usage ? [{ kind: 'usage', usage, ...(served ? { served } : {}) }] : [])
+  for await (const event of response instanceof Response ? jsonEvents<ResponsesEvent>(response, signals) : response) {
     const failed = event.type === 'error' || event.type === 'response.failed'
     if (failed && strict) throw strict(event.response?.error ?? event.error ?? event)
     if (failed) throw new AiError('unavailable', shownReason(event.response?.error?.message, signals.asked) || 'The model stopped unexpectedly.', 502)
@@ -106,17 +112,24 @@ export async function* readResponses(response: Response, signals: Signals, stric
     }
     if (event.type === 'response.output_text.delta') said ||= Boolean(event.delta?.trim())
     cut ||= event.type === 'response.incomplete' && event.response?.incomplete_details?.reason === 'max_output_tokens'
-    completed ||= cut || event.type === 'response.completed'
+    late ||= Boolean(over) && event.type === 'response.incomplete' && event.response?.incomplete_details?.reason === 'reasoning_deadline_exceeded'
+    completed ||= cut || late || event.type === 'response.completed'
     usage = responsesUsage(event.response?.usage) ?? usage
+    // The first events repeat what was asked for; the last one says what it was.
+    if (event.response?.usage) served = event.response.service_tier ?? served
   }
   if (!completed && !signals.client?.aborted) {
     // What it used by then is still paid for.
-    if (usage) yield { kind: 'usage', usage }
+    yield* spent()
     throw new AiError('interrupted', 'The reply was interrupted.', 502)
+  }
+  if (late) {
+    yield* spent()
+    throw over!()
   }
   const calls = cut ? notRun(whole) : whole
   for (const tool of calls) yield { kind: 'tool', tool }
-  if (usage) yield { kind: 'usage', usage }
+  yield* spent()
   if (cut && !calls.length) throw cutOff(signals.name, said, signals.longest)
   return calls
 }

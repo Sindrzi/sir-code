@@ -62,9 +62,11 @@ import { readCommands, readCommandEnds } from '../../shared/commandList'
 import { mcpNames } from '../../shared/mcp'
 import { ownNames } from '../../shared/ownTools'
 import { isProse, shownLine, shownText } from '../../shared/shownText'
+import { asMedia, toolMedia } from '../../shared/toolMedia'
 import type { ToolCall } from '../../shared/types'
 import { cx } from '../lib/cx'
 import { webSources } from '../lib/sources'
+import { ToolMedia, useToolMedia } from './FileEmbed'
 import { PathText } from './FileLink'
 import { Markdown } from './Markdown'
 import { MoveToBackgroundButton } from './MoveToBackground'
@@ -164,6 +166,7 @@ const TOOL_META: Record<string, ToolMeta> = {
   move_file: { label: 'Move file', icon: ArrowRightLeft, tone: 'accent' },
   delete_file: { label: 'Delete file', icon: Trash2, tone: 'danger' },
   run_command: { label: 'Run command', icon: Terminal },
+  run_python: { label: 'Run Python', icon: Code2, tone: 'accent' },
   web_search: { label: 'Web search', icon: Search, tone: 'info' },
   fetch_url: { label: 'Read page', icon: Globe, tone: 'info' },
   http_request: { label: 'Fetch', icon: Globe, tone: 'info' },
@@ -244,6 +247,11 @@ const TOOL_META: Record<string, ToolMeta> = {
   save_note: { label: 'Save note', icon: Pencil, tone: 'accent' },
   append_note: { label: 'Append to note', icon: Pencil, tone: 'accent' },
   delete_note: { label: 'Delete note', icon: Trash2, tone: 'danger' },
+  // Claude Code's own, in a chat with Claude Agent.
+  ToolSearch: { label: 'Look for tools', icon: Search },
+  Skill: { label: 'Use a skill', icon: Sparkles },
+  TaskOutput: { label: 'Task output', icon: ScrollText },
+  TaskStop: { label: 'Stop task', icon: X, tone: 'danger' },
   spawn_subagent: { label: 'Start helper', icon: Bot, tone: 'accent' },
   spawn_history_researcher: { label: 'Start history helper', icon: Search, tone: 'accent' },
   list_subagents: { label: 'List helpers', icon: Users, hint: 'This chat' },
@@ -254,6 +262,7 @@ const TOOL_META: Record<string, ToolMeta> = {
   wait_subagent: { label: 'Wait for helper', icon: Clock },
   send_message: { label: 'Send message', icon: Send, tone: 'accent' },
   list_agents: { label: 'List agents', icon: Users, hint: 'Chats and helpers' },
+  wait_for: { label: 'Wait for', icon: Clock, tone: 'info' },
   task_output: { label: 'Task output', icon: ScrollText },
   task_stop: { label: 'Stop task', icon: X, tone: 'danger' },
   list_tasks: { label: 'List tasks', icon: ListChecks, hint: 'Background work' },
@@ -510,6 +519,10 @@ export function summarize(tool: ToolCall): string {
     const [first, ...more] = read.commands
     return `${tidy(first)}${more.length ? ` +${more.length}` : ''}`
   }
+  if (tool.name === 'run_python') {
+    const lines = value('code').split('\n').map((line) => line.trim()).filter(Boolean)
+    return tidy(lines.find((line) => !/^(?:#|import |from |"""|''')/.test(line)) ?? lines[0] ?? '')
+  }
   if (tool.name === 'json_query') return [value('path'), value('query')].filter(Boolean).join('  ·  ')
   if (tool.name === 'generate_image') return value('prompt')
   if (tool.name === 'decide') {
@@ -539,6 +552,7 @@ export function summarize(tool: ToolCall): string {
   }
   if (tool.name === 'port_check') return `${value('host') || '127.0.0.1'}:${input.port ?? ''}`
   if (tool.name === 'wait_for_http') return value('url')
+  if (tool.name === 'wait_for') return value('what') || value('path') || value('tool')
 
   for (const key of ['command', 'query', 'url', 'path', 'cwd', 'from', 'filePath', 'session', 'selector', 'key', 'title', 'topic', 'task', 'message', 'question', 'content', 'description', 'prompt', 'text', 'id']) {
     const found = value(key)
@@ -840,6 +854,12 @@ export function ToolCallCard({
   const input = (typeof tool.input === 'object' && tool.input ? tool.input : {}) as Record<string, unknown>
   const output = tool.output ?? ''
   const path = input.path ?? input.from
+  // A picture, a film or a sound stands here itself, not its path.
+  const media = useMemo(() => toolMedia(tool), [tool.name, tool.status, tool.input, tool.output])
+  const [broken, setBroken] = useState<string[]>([])
+  const embeds = useToolMedia(media).filter((embed) => !broken.includes(embed.path))
+  /** A path whose picture stands above needs no line of its own. */
+  const shown = (value: unknown) => embeds.length > 0 && asMedia(value) !== null
 
   // What this call changed, for the header: a write is all additions, an edit
   // counts both sides of its diff.
@@ -995,11 +1015,11 @@ export function ToolCallCard({
       )
     }
 
-    if (tool.name === 'run_command') {
+    if (tool.name === 'run_command' || tool.name === 'run_python') {
       return (
         <>
-          <div className="mb-1.5 px-0.5 text-[11.5px] text-faint">command</div>
-          <RunCommand tool={tool} />
+          <div className="mb-1.5 px-0.5 text-[11.5px] text-faint">{tool.name === 'run_python' ? 'program' : 'command'}</div>
+          {tool.name === 'run_python' ? <CodeLines lines={linesOf(shownText(text(input.code)))} language="python" /> : <RunCommand tool={tool} />}
           {output && (
             <>
               <div className="mb-1 mt-2 px-0.5 text-[11.5px] text-faint">output</div>
@@ -1106,7 +1126,7 @@ export function ToolCallCard({
     if (tool.name === 'file_info') {
       return (
         <>
-          <Fields rows={[['Path', <ToolPath path={text(input.path)} fallback="file" />]]} />
+          <Fields rows={[['Path', !shown(input.path) && <ToolPath path={text(input.path)} fallback="file" />]]} />
           <OutputBlock text={output} label="Details" />
         </>
       )
@@ -1467,7 +1487,7 @@ export function ToolCallCard({
     if (tool.name === 'open_path') {
       return (
         <>
-          <Fields rows={[['Path', <ToolPath path={text(input.path)} fallback="file" />]]} />
+          <Fields rows={[['Path', !shown(input.path) && <ToolPath path={text(input.path)} fallback="file" />]]} />
           <OutputBlock text={output} label="Sidebar" />
         </>
       )
@@ -1482,13 +1502,13 @@ export function ToolCallCard({
         <>
           <Fields
             rows={[
-              ['Image', <ToolPath path={text(input.path)} />],
+              ['Image', !shown(input.path) && <ToolPath path={text(input.path)} />],
               ['Region', region],
               ['Language', text(input.lang)],
               ['Labels', labels.join(', ')],
               ['Threshold', input.threshold !== undefined ? String(input.threshold) : undefined],
               ['Scale', input.scale !== undefined ? `${input.scale}×` : undefined],
-              ['Save as', text(input.output) && <ToolPath path={text(input.output)} />],
+              ['Save as', !shown(input.output) && text(input.output) && <ToolPath path={text(input.output)} />],
             ]}
           />
           <OutputBlock text={output} label="Result" />
@@ -1541,6 +1561,26 @@ export function ToolCallCard({
           <Fields rows={[['To', text(input.to)]]} />
           <TaskText label="Message">{text(input.message)}</TaskText>
           <OutputBlock text={output} label="Delivery" />
+        </>
+      )
+    }
+
+    if (tool.name === 'wait_for') {
+      const mono = (value: unknown) => text(value) && <code className="break-all font-mono">{text(value)}</code>
+      return (
+        <>
+          <Fields
+            rows={[
+              ['Watches', mono(input.path)],
+              ['Repeats', mono(input.tool)],
+              ['With', input.input !== undefined && <code className="break-all font-mono">{typeof input.input === 'string' ? input.input : JSON.stringify(input.input)}</code>],
+              ['Until', text(input.until).replace('_', ' ')],
+              ['Pattern', mono(input.pattern)],
+              ['Every', input.every_seconds !== undefined && `${input.every_seconds} s`],
+              ['At most', input.timeout_seconds !== undefined && `${input.timeout_seconds} s`],
+            ]}
+          />
+          <OutputBlock text={output} label="Result" />
         </>
       )
     }
@@ -1613,12 +1653,12 @@ export function ToolCallCard({
     // A future tool still gets a useful card: scalar arguments and its output,
     // with the raw JSON one click away in the toolbar.
     const fallbackRows = Object.entries(input)
-      .filter(([, value]) => ['string', 'number', 'boolean'].includes(typeof value) && String(value).length <= 180)
+      .filter(([, value]) => ['string', 'number', 'boolean'].includes(typeof value) && String(value).length <= 180 && !shown(value))
       .slice(0, 8)
       .map(([key, value]) => [key.replace(/_/g, ' '), String(value)] as [string, string])
     return (
       <>
-        {fallbackRows.length ? <Fields rows={fallbackRows} /> : <Inline>No arguments.</Inline>}
+        {fallbackRows.length ? <Fields rows={fallbackRows} /> : !embeds.length && <Inline>No arguments.</Inline>}
         <OutputBlock text={output} />
       </>
     )
@@ -1627,7 +1667,7 @@ export function ToolCallCard({
   const meta = metaFor(tool.name)
   const Icon = meta.icon
   const { label, detail } = headline(tool)
-  const subtitle = detail || meta.hint || ''
+  const subtitle = shown(detail) ? '' : detail || meta.hint || ''
 
   return (
     <div className={cx('overflow-hidden rounded-tile border bg-surface transition-colors', busy ? 'border-accent/35' : failed ? 'border-danger/35' : 'border-line')}>
@@ -1669,6 +1709,11 @@ export function ToolCallCard({
         </button>
         <MoveToBackgroundButton tool={tool} replyId={replyId} startedAt={startedAt} className="mr-1.5" />
       </div>
+      {embeds.length > 0 && (
+        <div className="px-2.5 pb-2.5">
+          <ToolMedia embeds={embeds} onBroken={(file) => setBroken((known) => [...known, file])} />
+        </div>
+      )}
       {!open && (tool.name === 'web_search' || tool.name === 'fetch_url') && <SourceStrip tool={tool} />}
       {open && (
         <div className="space-y-2 border-t border-line/70 px-3 py-2.5">

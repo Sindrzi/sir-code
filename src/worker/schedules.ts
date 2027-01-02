@@ -4,7 +4,7 @@
 // next_run_at is the claim: whoever moves it on first starts the run, so two
 // ticks at the same time start it once.
 
-import { DEFAULT_APPROVALS, DEFAULT_EFFORT, DEFAULT_MODEL, MAX_MESSAGE_CHARS, effortLabel, effortNamed, isApprovalMode, isEffortLevel } from '../shared/config'
+import { CLAUDE_AGENT_ONLY_CHATS, DEFAULT_APPROVALS, DEFAULT_EFFORT, DEFAULT_MODEL, MAX_MESSAGE_CHARS, effortLabel, effortNamed, isApprovalMode, isEffortLevel, parseClaudeAgentModelId } from '../shared/config'
 import { isTimeZone, localTime, nextRun, zonedTime } from '../shared/cron'
 import { MAX_FAILURES, repeatError, type Schedule, type ScheduleInput, type ScheduleStatus } from '../shared/schedules'
 import { capabilitiesOf, missingChatgptModel, resolveModel } from './ai'
@@ -129,6 +129,7 @@ export async function draftSchedule(env: Env, db: D1Database, owner: string, inp
 
   const model = has(value, 'model') ? (value.model ?? '') : keep('model', '')
   if (typeof model !== 'string' || (has(value, 'model') && model && !(await resolveModel(env, owner, model)))) return 'Unknown model.'
+  if (parseClaudeAgentModelId(model)) return CLAUDE_AGENT_ONLY_CHATS
   const wanted = has(value, 'effort') ? effortNamed(String(value.effort ?? '')) : keep('effort', '')
   let effort = wanted === DEFAULT_EFFORT ? '' : wanted
   if (effort && !isEffortLevel(effort)) return 'Unknown thinking level.'

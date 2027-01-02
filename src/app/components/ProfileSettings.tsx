@@ -3,8 +3,9 @@ import { useEffect, useRef, useState } from 'react'
 import { PROFILE_QUESTIONS, type ProfileChanges, type ProfileQuestion } from '../../shared/profile'
 import { useMe } from '../lib/api'
 import { cx } from '../lib/cx'
-import { isPhone } from '../lib/platform'
+import { byComputer } from '../lib/platform'
 import { useProfile, useSaveProfile } from '../lib/profile'
+import { inPhone, noComputer } from '../lib/transport'
 import { Switch } from './McpView'
 import { Choices } from './ProfileAnswer'
 import { ProfileCard } from './ProfileCard'
@@ -40,7 +41,7 @@ function TextAnswer({ question, value, onSave }: { question: Extract<ProfileQues
 }
 
 export function ProfileSettings() {
-  return isPhone() ? <PhoneProfile /> : <OwnProfile />
+  return byComputer() ? <PhoneProfile /> : <OwnProfile />
 }
 
 /** A phone shows its computer's profile; it is changed there. */
@@ -69,7 +70,7 @@ function OwnProfile() {
   return (
     <>
       <section>
-        <SettingsIntro title="Profile" description="Your picture and names. Click one to change it." action={<Badge>On this computer</Badge>} />
+        <SettingsIntro title="Profile" description="Your picture and names. Click one to change it." action={<Badge>{inPhone() ? 'On this phone' : noComputer() ? 'In the cloud' : 'On this computer'}</Badge>} />
         <div className="mt-3 rounded-card border border-line/70 bg-surface px-4 py-7 shadow-card">
           <ProfileCard profile={profile} onSave={save} />
         </div>

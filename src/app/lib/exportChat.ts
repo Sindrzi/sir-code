@@ -84,8 +84,8 @@ export function chatToMarkdown(page: ConversationPage): string {
 
 /** Hands over a file to keep; false when the person changed their mind. */
 export async function saveFile(name: string, content: Blob): Promise<boolean> {
-  const { saveText } = platform()
-  if (saveText) return saveText(name, await content.text())
+  const save = platform().saveFile
+  if (save) return save(name, content)
   const url = URL.createObjectURL(content)
   const link = document.createElement('a')
   link.href = url

@@ -7,6 +7,7 @@ import { isPictureName, isVideoName, openAttachmentPreview, readMention, type Me
 import { cx } from '../lib/cx'
 import { desktop } from '../lib/desktop'
 import { keptMentionId, useKeptPicture } from '../lib/keptPictures'
+import { ShownImage, ShownVideo } from './Shown'
 import { useToast } from './ui'
 
 /** An address only the message renderer makes; it never leaves the page. */
@@ -168,7 +169,7 @@ function Thumbnail({ mention, onOpen }: { mention: Mention; onOpen: () => void }
     >
       {video ? (
         <>
-          <video src={data.url} preload="metadata" muted className="h-full w-auto object-cover" />
+          <ShownVideo src={data.url} preload="metadata" muted className="h-full w-auto object-cover" />
           <span className="absolute inset-0 grid place-items-center">
             <span className="grid size-8 place-items-center rounded-full bg-black/60 text-white">
               <Play className="size-4 translate-x-px fill-current" />
@@ -176,7 +177,7 @@ function Thumbnail({ mention, onOpen }: { mention: Mention; onOpen: () => void }
           </span>
         </>
       ) : (
-        <img src={data.url} alt={mention.label} loading="lazy" className="h-full w-auto min-w-12 object-cover" />
+        <ShownImage src={data.url} alt={mention.label} loading="lazy" className="h-full w-auto min-w-12 object-cover" />
       )}
     </button>
   )

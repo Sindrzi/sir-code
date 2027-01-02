@@ -21,6 +21,10 @@ export function chatFixture({ away = false, single = false, files = '', efforts 
   let failing = false
   /** What it was asked for a name, and its answer: a name, or the status of a failure. */
   const names = { asked: [] as string[], answer: async (): Promise<string | number> => 'A title' }
+  /** The requests to sum the chat up, whole, and what the model writes then. */
+  const summaries = { asked: [] as { model: string; messages: { role: string; content: unknown }[]; tools?: unknown[] }[], answer: async (): Promise<string | number> => 'RECAP' }
+  /** What the model answers next, before its usual "one two": a delta, or the message of a refusal. */
+  const script: (object | string)[] = []
   /** What the app asked it for, in the order it sent that: two connections may arrive the other way round. */
   const order: ('reply' | 'name')[] = []
   /** The model and the effort each reply was asked with. */
@@ -45,8 +49,19 @@ export function chatFixture({ away = false, single = false, files = '', efforts 
     fetch: async (request) => {
       if (request.method === 'GET') return Response.json({ data: [{ id: DEFAULT_MODEL, modalities, ...(efforts ? { capabilities: { reasoning: { effort: efforts } } } : {}) }, { id: SUMMARY_MODEL, modalities, capabilities: { streaming: false } }] })
       const body = (await request.json()) as { model: string; reasoning_effort?: string; stream?: boolean; messages: { role: string; content: unknown }[] }
+      if (body.stream && String(body.messages.at(-1)?.content).startsWith('# Compact this conversation')) {
+        summaries.asked.push(body)
+        const written = await summaries.answer()
+        if (typeof written === 'number') return Response.json({ error: { message: 'no' } }, { status: written })
+        return new Response(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: written } }] })}\n\ndata: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 1000, completion_tokens: 50 } })}\n\ndata: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream' } })
+      }
       if (body.stream) prompts.push(body.messages)
       if (body.stream) asked.push({ model: body.model, effort: body.reasoning_effort })
+      if (body.stream && script.length) {
+        const next = script.shift()!
+        if (typeof next === 'string') return Response.json({ error: { message: next } }, { status: 400 })
+        return new Response(`data: ${JSON.stringify({ choices: [{ index: 0, delta: next }] })}\n\ndata: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream' } })
+      }
       const release = await turn(request)
       if (!body.stream) {
         names.asked.push(JSON.stringify(body.messages.at(-1)!.content))
@@ -90,6 +105,8 @@ export function chatFixture({ away = false, single = false, files = '', efforts 
     db,
     env,
     names,
+    summaries,
+    script,
     order,
     prompts,
     asked,

@@ -57,7 +57,7 @@ beforeEach(async () => {
   await chat('unset', '/work', '')
 })
 
-const me = (more: Partial<Reach> = {}): Reach => ({ conversationId: 'me', folder: '/work', approvals: 'auto', unattended: false, ...more })
+const me = (more: Partial<Reach> = {}): Reach => ({ conversationId: 'me', folder: '/work', approvals: 'auto', chatOnly: false, unattended: false, ...more })
 const look = async (from: Reach, name: string, input: object) => {
   const found = await checkReach(db, OWNER, from, name, input)
   return found === null ? 'free' : 'refusal' in found ? 'refused' : 'asks'

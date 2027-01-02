@@ -1,7 +1,7 @@
 // The system's own key manager, as the desktop service, the Worker and
 // Settings speak of it.
 
-export type KeyStoreKind = 'windows' | 'macos' | 'linux' | 'none'
+export type KeyStoreKind = 'windows' | 'macos' | 'linux' | 'cloud' | 'phone' | 'none'
 /** Where keys go. With a `reason` they cannot go there now; with kind 'none' there is no such place. */
 export type KeyStoreStatus = { kind: KeyStoreKind; reason?: string }
 
@@ -16,8 +16,16 @@ export const STORE_NAME: Record<KeyStoreKind, string> = {
   windows: 'Credential Manager',
   macos: 'Keychain',
   linux: "this system's keyring",
+  cloud: 'Sir Code’s service',
+  phone: 'this phone',
   none: "the system's key manager",
 }
+
+/** What a person should know before they give a key to the agent in the cloud. */
+export const KEYS_IN_CLOUD = 'Sir Code’s service keeps your keys encrypted. It uses them and can read your chats, because the agent works there.'
+
+/** The same on a phone that works by itself. */
+export const KEYS_IN_PHONE = 'Your keys are kept encrypted on this phone. They go only to the provider they belong to.'
 
 /** Why a request to the key manager failed. Only the code goes over the private channel. */
 export type KeyStoreCode = 'browser' | 'missing' | 'forgets' | 'broken' | 'closed' | 'waiting' | 'busy' | 'failed' | 'damaged' | 'offline'

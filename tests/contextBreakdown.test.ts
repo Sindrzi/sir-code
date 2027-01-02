@@ -140,7 +140,7 @@ test('the chosen size is the whole request, tools included', () => {
 test('a small model window sets the limit and keeps a buffer', () => {
   const result = contextBreakdown(input({ window: 32_000, compactTokens: 64_000 }))
   expect(result.limit).toBe(32_000)
-  expect(result.compactAt).toBe(32_000 - 2_560)
+  expect(result.compactAt).toBe(32_000 - 6_400)
 })
 
 test('an unknown window falls back to the setting', () => {

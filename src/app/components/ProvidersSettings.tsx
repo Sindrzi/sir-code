@@ -7,6 +7,8 @@ import type { ChatGptStatus, OpenCodeStatus, ProviderConnection } from '../../sh
 import { api, lookAgain } from '../lib/api'
 import { cx } from '../lib/cx'
 import { desktop } from '../lib/desktop'
+import { inPhone, noComputer } from '../lib/transport'
+import { ClaudeAgentCard } from './ClaudeAgentCard'
 import { ChatGptNames, ChatGptUnread } from './ChatGptModels'
 import { KeysPlaceLine } from './KeysPlaceLine'
 import { OpenCodeSignIn } from './OpenCodeSignIn'
@@ -50,6 +52,7 @@ export function ProvidersSettings() {
   const client = useQueryClient()
   const toast = useToast()
   const bridge = desktop()?.chatgpt
+  const cloud = noComputer()
   const { data, isLoading } = useQuery({ queryKey: ['providers'], queryFn: () => api<ProvidersPage>('/providers'), staleTime: 15_000, refetchInterval: (query) => lookAgain(query.state.data?.chatgpt.list) })
   const [adding, setAdding] = useState(false)
   const [draft, setDraft] = useState(() => draftFor('openai'))
@@ -182,13 +185,13 @@ export function ProvidersSettings() {
       <SettingsIntro
         Icon={Server}
         title="AI providers"
-        description="Chat model access needs one of these: an OpenCode account, your ChatGPT plan, or an API key from any supported provider. Images work without a key through a built-in default, and a connected image API offers other models. No account is needed to use the app."
+        description={cloud ? `Chat model access needs an OpenCode account or an API key from any supported provider. ${inPhone() ? 'This is for the agent on this phone' : 'This is for the agent in the cloud'}; your computers have their own.` : 'Chat model access needs one of these: an OpenCode account, your ChatGPT plan, or an API key from any supported provider. Images work without a key through a built-in default, and a connected image API offers other models. No account is needed to use the app.'}
       />
 
       <KeysPlaceLine onChange={refresh} />
 
       {/* The built-in API, so the list is complete. */}
-      <div className="rounded-card border border-line bg-surface p-4 shadow-card">
+      {!cloud && <div className="rounded-card border border-line bg-surface p-4 shadow-card">
         <div className="flex items-start gap-3">
           <span className="grid size-9 shrink-0 place-items-center rounded-tile bg-surface-2 text-fg">
             <Server className="size-4" />
@@ -204,12 +207,12 @@ export function ProvidersSettings() {
             </p>
           </div>
         </div>
-      </div>
+      </div>}
 
       <OpenCodeSignIn status={data?.opencode} onChange={refresh} />
 
       {/* Sign in with ChatGPT. */}
-      <div className="rounded-card border border-line bg-surface p-4 shadow-card">
+      {!cloud && <div className="rounded-card border border-line bg-surface p-4 shadow-card">
         <div className="flex items-start gap-3">
           <span className="grid size-9 shrink-0 place-items-center rounded-tile bg-surface-2 text-fg">
             <MessageSquare className="size-4" />
@@ -267,14 +270,16 @@ export function ProvidersSettings() {
             </div>
           </div>
         </div>
-      </div>
+      </div>}
+
+      {!cloud && <ClaudeAgentCard onChange={refresh} />}
 
       {/* Connected APIs. */}
       <div className="rounded-card border border-line bg-surface shadow-card">
         <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
           <div>
             <h3 className="text-[14px] font-semibold">Your APIs</h3>
-            <p className="text-[12px] text-muted">Keys stay on this computer and are never sent back to this page.</p>
+            <p className="text-[12px] text-muted">{inPhone() ? 'Once saved, a key is not shown again.' : cloud ? 'Keys are never sent back to this phone.' : 'Keys stay on this computer and are never sent back to this page.'}</p>
           </div>
           <Button size="sm" onClick={() => setAdding((value) => !value)}>
             <Plus /> Add API
@@ -286,7 +291,7 @@ export function ProvidersSettings() {
             <Loader2 className="size-5 animate-spin text-faint" />
           </div>
         ) : !items.length ? (
-          <p className="px-4 py-6 text-[13px] text-muted">No APIs connected yet. Add Claude, OpenAI, OpenRouter, Groq, a local server, or another compatible API.</p>
+          <p className="px-4 py-6 text-[13px] text-muted">No APIs connected yet. Add Claude, OpenAI, OpenRouter, Groq{cloud ? '' : ', a local server'}, or another compatible API.</p>
         ) : (
           <ul className="divide-y divide-line">
             {items.map((connection) => (
@@ -382,7 +387,7 @@ export function ProvidersSettings() {
                 type="password"
                 autoComplete="off"
                 value={draft.apiKey}
-                placeholder={preset.keyPlaceholder}
+                placeholder={cloud && draft.provider === 'custom' ? 'API key' : preset.keyPlaceholder}
                 onChange={(event) => {
                   setCatalog(null)
                   setDraft({ ...draft, apiKey: event.target.value })

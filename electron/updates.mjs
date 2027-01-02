@@ -49,18 +49,21 @@ const reasonOf = (error) => {
 }
 
 /**
- * @param updater electron-updater's autoUpdater, or null when this copy was not installed: it then only says what is new
+ * @param updater electron-updater's autoUpdater, or null when this copy cannot replace itself: it then only says what is new
+ * @param why without one: 'source' for a copy run from its source folder, 'place' for one that stands where it cannot be replaced
+ * @param onQuit whether quitting may install: not where the system asks for a password
  * @param tell gets the state after each change
  * @param beforeInstall runs before the app closes for the installer
+ * @param notInstalled runs when it then does not close, because the person said no
  */
-export function createUpdates({ version, updater = null, file, tell = () => {}, fetch: ask = fetch, beforeInstall = async () => {}, every = EVERY }) {
+export function createUpdates({ version, updater = null, why = updater ? null : 'source', onQuit = true, file, tell = () => {}, fetch: ask = fetch, beforeInstall = async () => {}, notInstalled = () => {}, every = EVERY }) {
   let auto = true
   try {
     auto = JSON.parse(readFileSync(file, 'utf8')).auto !== false
   } catch {
     /* on until someone turns it off */
   }
-  let state = { version, installed: Boolean(updater), auto, status: 'idle', latest: null, notes: '', percent: 0, checkedAt: 0, error: '' }
+  let state = { version, installed: Boolean(updater), why, onQuit, auto, status: 'idle', latest: null, notes: '', percent: 0, checkedAt: 0, error: '' }
   const set = (changes) => {
     state = { ...state, ...changes }
     tell(state)
@@ -68,16 +71,17 @@ export function createUpdates({ version, updater = null, file, tell = () => {}, 
   let checking = null
   let downloading = null
   let timer = null
+  let problem = null
 
   if (updater) {
     updater.autoDownload = false
-    updater.autoInstallOnAppQuit = auto
+    updater.autoInstallOnAppQuit = auto && onQuit
     updater.allowDowngrade = false
     // An alpha would look for a file of its own; every release has latest.yml.
     updater.allowPrerelease = false
     updater.on('download-progress', ({ percent }) => state.status === 'downloading' && set({ percent: Math.floor(percent) }))
     // Every failure also rejects the call it belongs to; without a listener it would end the app.
-    updater.on('error', () => {})
+    updater.on('error', (error) => (problem = error ?? true))
   }
 
   const look = async () => {
@@ -137,7 +141,7 @@ export function createUpdates({ version, updater = null, file, tell = () => {}, 
     setAuto(on) {
       mkdirSync(path.dirname(file), { recursive: true })
       writeFileSync(file, JSON.stringify({ auto: on === true }))
-      if (updater) updater.autoInstallOnAppQuit = on === true
+      if (updater) updater.autoInstallOnAppQuit = on === true && onQuit
       set({ auto: on === true })
       if (on === true && state.status === 'available') void download()
       return state
@@ -146,8 +150,12 @@ export function createUpdates({ version, updater = null, file, tell = () => {}, 
     async install() {
       if (!updater || state.status !== 'ready') return false
       await beforeInstall()
+      problem = null
       updater.quitAndInstall(true, true)
-      return true
+      if (!problem) return true
+      set({ status: 'error', error: 'The update was not installed. Download it again to try once more.' })
+      notInstalled()
+      return false
     },
     start() {
       void check()

@@ -343,6 +343,33 @@ async function exaSearch(entry, query, max, fetchImpl, depth = 'auto') {
     .slice(0, max)
 }
 
+/**
+ * A search without a key: Exa lets anyone try its own up to a limit it does not
+ * name (docs.exa.ai, “Keyless”). For where there is no other.
+ */
+export async function searchFree(query, { max = 6, fetchImpl = fetch } = {}) {
+  const response = await fetchImpl('https://mcp.exa.ai/mcp', {
+    method: 'POST',
+    headers: { accept: 'application/json, text/event-stream', 'content-type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'web_search_exa', arguments: { query, numResults: Math.min(10, max) } } }),
+    signal: AbortSignal.timeout(SEARCH_TIMEOUT),
+  })
+  const text = await response.text()
+  // One event, or the same as plain JSON.
+  const said = JSON.parse((/^data: *(\{.*)$/m.exec(text)?.[1] ?? text).trim() || '{}')
+  const found = said.result?.content?.find?.((part) => part?.type === 'text')?.text
+  if (!response.ok || said.error || said.result?.isError || typeof found !== 'string') throw Object.assign(new Error(`Exa returned HTTP ${response.status}.`), { limit: response.status === 429 || /rate limit/i.test(text) })
+  return found
+    .split(/\n+---\n+(?=Title: )/)
+    .map((entry) => {
+      const field = (name) => new RegExp(`^${name}: *(.*)$`, 'm').exec(entry)?.[1] ?? ''
+      const words = /^(?:Highlights|Text): *\n?([\s\S]*)$/m.exec(entry)?.[1]?.trim() ?? ''
+      return result(field('Title'), field('URL'), words, words ? [words] : [])
+    })
+    .filter((item) => /^https?:\/\//i.test(item.url))
+    .slice(0, max)
+}
+
 /** Asks one provider. `cx` is the search engine Google needs. Throws when there is no result. */
 export async function searchWith(provider, key, query, { cx, max = 6, depth = 'auto', fetchImpl = fetch } = {}) {
   const { name, run } = SEARCH_PROVIDERS[provider]

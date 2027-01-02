@@ -12,7 +12,8 @@
 // its output goes: back into its own transcript, and its last answer into the
 // parent's hands.
 
-import {
+import { DEFAULT_COMPACT_TOKENS,
+  CLAUDE_AGENT_ONLY_CHATS,
   DEFAULT_MODEL,
   DEFAULT_SUBAGENT_LIMIT,
   UNLIMITED_SUBAGENTS,
@@ -22,6 +23,7 @@ import {
   effortLabel,
   effortNamed,
   isEffortLevel,
+  parseClaudeAgentModelId,
   type ApprovalMode,
   type ModelId,
   worksAlone,
@@ -30,9 +32,11 @@ import type { RuleOffer } from '../shared/rules'
 import type { Subagent, SubagentDetail, SubagentMessage, SubagentStatus, TokenUsage, ToolCall } from '../shared/types'
 import { availableModels, capabilitiesOf, complete, isModelId, missingChatgptModel, resolveModel, type ChatMessage, type ModelTarget } from './ai'
 import { AiError, rejection, toldAgent, unusableCalls } from './modelStream'
+import { compactPoint, contextSize, longestSummary, rebuilt, reserveOf, sizeOf, squeezed, worthwhile, writeSummary } from './compact'
 import { messageNeedsApproval, runMessageTool } from './agentMessages'
 import { whyInAuto } from './chatMode'
 import { levelsOf, takesLevel } from './modelCatalog'
+import { envFor, kindOf, kindOfChat } from './chatTools'
 import { chatPlace, judgeCall } from './rules'
 import { checkSecrets, planSecrets, USES_SECRETS, type SecretUse } from './secrets'
 import { loadProjectMemory, openChatFolders, projectMemoryPrompt } from './projectMemory'
@@ -55,10 +59,14 @@ import { buildSubagentPrompt, importedPrompt, importedTask } from './prompt'
 import { planAllows, planRefusal, planTools, withoutPlanTool } from './planMode'
 import { isScheduleTool } from './scheduleTools'
 import { toolImageParts } from './mentions'
-import { ALL_TOOLS, runTool, type ToolImage, type ToolOutcome } from './tools'
+import { runTool, type ToolImage, type ToolOutcome } from './tools'
+import { defaultTimeoutMs } from './callOptions'
+import { runPhoneTool } from './phoneJobs'
 import { parseToolQuery, toolSearchSemantic } from './toolSearch'
+import { availableTools, notHere } from './available'
 import { catalogPrompt, META_TOOLS, openToolsResult, searchToolsResult } from './catalogPrompt'
 import { scoped } from './scope'
+import { waitedCall } from './waitCall'
 import {
   activeTools,
   enableTools,
@@ -459,7 +467,7 @@ const runCatalogTool = async (ctx: RunContext, name: string, input: unknown): Pr
     const parsed = parseToolQuery(input)
     await ctx.mcp.prepare()
     const semantic = 'error' in parsed ? null : await toolSearchSemantic(ctx.env, parsed, ctx.smartToolSearch, [...skillDocs(ctx.skills.skills), ...ctx.mcp.docs])
-    const found = searchToolsResult(input, ctx.toolState.order, { hidden: ctx.hidden, semantic, skills: ctx.skills.skills, mcp: ctx.mcp })
+    const found = searchToolsResult(input, ctx.toolState.order, { hidden: ctx.hidden, semantic, skills: ctx.skills.skills, mcp: ctx.mcp, env: ctx.env })
     await saveToolState(ctx, enableTools(ctx.toolState, found.tools, ctx.mcp.categories))
     return found.error ? { error: found.error } : { output: found.output }
   }
@@ -476,6 +484,7 @@ const runCatalogTool = async (ctx: RunContext, name: string, input: unknown): Pr
   const opened = openToolsResult(requested, {
     skills: ctx.skills.skills,
     mcp: ctx.mcp,
+    env: ctx.env,
     unavailable: (id) =>
       HELPER_BLOCKED(id)
         ? 'Helpers cannot manage chats or scheduled tasks.'
@@ -586,14 +595,14 @@ const runOneTool = async (ctx: RunContext, name: string, input: unknown, secretU
           .first<{ path: string }>()
       : null,
     ctx.db
-      .prepare(`SELECT workdir FROM conversations WHERE owner_sub = ? AND id = ?`)
+      .prepare(`SELECT workdir, kind FROM conversations WHERE owner_sub = ? AND id = ?`)
       .bind(ctx.owner, ctx.row.conversation_id)
-      .first<{ workdir: string | null }>(),
+      .first<{ workdir: string | null; kind: string }>(),
   ])
   // The same folder rule as the chat: its own, else the project's, else the
   // whole computer. A helper cannot ask the person, so outside Auto a path beyond it is a
   // refusal it has to report.
-  const workdir = (typeof chat?.workdir === 'string' && chat.workdir.trim() ? chat.workdir.trim() : '') || project?.path?.trim() || null
+  const workdir = kindOf(chat?.kind) === 'chat' ? null : (typeof chat?.workdir === 'string' && chat.workdir.trim() ? chat.workdir.trim() : '') || project?.path?.trim() || null
   const depths = await maxDepth(ctx.db, ctx.owner)
   const target: TaskTarget = {
     env: ctx.env,
@@ -620,7 +629,8 @@ const runOneTool = async (ctx: RunContext, name: string, input: unknown, secretU
       (await runHistoryTool(ctx.db, ctx.owner, ctx.row.conversation_id, name, input)) ??
       (await runChatSearchTool(ctx.db, ctx.owner, ctx.row.conversation_id, name, input)) ??
       (await runUsageTool(ctx.db, ctx.owner, name, input, { env: ctx.env, conversationId: ctx.row.conversation_id })) ??
-      (await runSubagentTool({ ...nested, released }, name, input))
+      (await runSubagentTool({ ...nested, released }, name, input)) ??
+      (await runPhoneTool(ctx.env, name, input, { chat: ctx.row.conversation_id, timeoutMs: timeoutMs ?? defaultTimeoutMs(name), signal: ctx.controller.signal }))
     if (local) return local
     const outcome = await runTool(ctx.env, name, input, workdir ?? undefined, ctx.owner, { chat: ctx.row.conversation_id, fullAccess: !workdir, ...(auto ? { allowOutside: everywhere ? true : ('auto' as const), auto } : {}), full, timeoutMs, memoryKey: ctx.row.id, checkpoint: ctx.checkpoint, saving, ...(USES_SECRETS.has(name) ? { secretUse } : {}) })
     return outcome.outside ? { error: refused(outcome.outside, outcome.outsideKeys) } : outcome
@@ -684,11 +694,12 @@ async function systemPrompt(env: Env, db: D1Database, owner: string, row: Subage
           .bind(owner, row.project_id)
           .first<{ name: string; path: string; instructions: string }>()
       : null,
-    db.prepare(`SELECT workdir FROM conversations WHERE owner_sub = ? AND id = ?`).bind(owner, row.conversation_id).first<{ workdir: string | null }>(),
+    db.prepare(`SELECT workdir, kind FROM conversations WHERE owner_sub = ? AND id = ?`).bind(owner, row.conversation_id).first<{ workdir: string | null; kind: string }>(),
   ])
-  const own = typeof chat?.workdir === 'string' && chat.workdir.trim() ? chat.workdir.trim() : ''
-  const folder = own || project?.path?.trim() || ''
-  const open = await openChatFolders(env, { project: project?.path?.trim() || null, own: own || null })
+  const chatOnly = kindOf(chat?.kind) === 'chat'
+  const own = !chatOnly && typeof chat?.workdir === 'string' && chat.workdir.trim() ? chat.workdir.trim() : ''
+  const folder = own || (chatOnly ? '' : project?.path?.trim()) || ''
+  const open = await openChatFolders(env, { project: (!chatOnly && project?.path?.trim()) || null, own: own || null })
   const [memory, skills, mcp] = await Promise.all([loadProjectMemory(env, open.root, { ...open, reply: row.id }), loadSkills(env, db, owner, folder || null), loadConnected(env, folder || null)])
   const target = row.model ? await resolveModel(env, owner, row.model) : null
   const text = buildSubagentPrompt({
@@ -701,7 +712,8 @@ async function systemPrompt(env: Env, db: D1Database, owner: string, row: Subage
     projectMemory: projectMemoryPrompt(memory),
     chat: row.conversation_id,
     workdir: folder ? { path: folder, source: own ? 'chat' : 'project' } : null,
-    catalog: catalogPrompt(order, { hidden: hiddenFor(Number(row.depth) || 1, max), mcp: mcp.categories }),
+    catalog: catalogPrompt(order, { hidden: hiddenFor(Number(row.depth) || 1, max), mcp: mcp.categories, env }),
+    env,
     skills: skills.skills,
   })
   return { text, skills, mcp }
@@ -755,16 +767,17 @@ async function startFailed(runtime: TaskRuntime, subagentId: string, error: unkn
   await finishTask(runtime, task, { status: 'error', output: said })
 }
 
-async function runToEnd(env: Env, db: D1Database, owner: string, subagentId: string, waitUntil: (promise: Promise<unknown>) => void, controller: AbortController): Promise<void> {
+async function runToEnd(app: Env, db: D1Database, owner: string, subagentId: string, waitUntil: (promise: Promise<unknown>) => void, controller: AbortController): Promise<void> {
   const row = await loadRow(db, owner, subagentId)
   if (!row || row.status !== 'running') {
     controllers.delete(subagentId)
     return
   }
+  const env = envFor(app, await kindOfChat(db, owner, row.conversation_id), row.conversation_id)
   const pinnedRow = await db
-    .prepare(`SELECT pinned_tools, smart_tool_search FROM user_settings WHERE owner_sub = ?`)
+    .prepare(`SELECT pinned_tools, smart_tool_search, compact_at FROM user_settings WHERE owner_sub = ?`)
     .bind(owner)
-    .first<{ pinned_tools: string; smart_tool_search: number }>()
+    .first<{ pinned_tools: string; smart_tool_search: number; compact_at: number }>()
   const ctx: RunContext = {
     db,
     env,
@@ -856,15 +869,70 @@ async function runToEnd(env: Env, db: D1Database, owner: string, subagentId: str
     ]
 
     const unusable = unusableCalls(abilities?.name ?? model.model)
+    // As in a chat: before the window is full, the helper's model sums up its own work and goes on from there.
+    const window = abilities?.context ?? 0
+    const limit = compactPoint(Number(pinnedRow?.compact_at) || DEFAULT_COMPACT_TOKENS, window)
+    const size = contextSize(() => helperTools(ctx))
+    /** The newest message with work for it, which stays word for word, as directions do. */
+    let task = messages.findLast((message) => message.role === 'user')
+    const said = new Set<ChatMessage>()
+    let compactAgainAt = 0
+    let refusedFull = false
+    const compact = async (full = false): Promise<boolean> => {
+      const tokens = size.now(messages)
+      if (!full && (tokens <= limit || tokens < compactAgainAt)) return false
+      const front = messages.slice(0, messages.findIndex((message) => message.role !== 'system'))
+      const turn = task && messages.includes(task) ? [task] : []
+      if (!turn.length || sizeOf(messages) - sizeOf(front) - sizeOf(turn) < (full ? 200 : worthwhile(limit))) return false
+      await setActivity(db, owner, subagentId, 'Compacting its context…')
+      try {
+        const text = await writeSummary(env, {
+          model, messages, tools: helperTools(ctx), effort: ctx.row.effort || undefined, session: subagentId, signal: controller.signal,
+          room: window && Math.round((window - Math.min(20_000, Math.round(reserveOf(window) * 0.6))) * (full ? 0.8 : 1)),
+          longest: longestSummary(limit),
+          inputOf: (name) => inputOf(name, [...availableTools(ctx.env), ...META_TOOLS], ctx.mcp),
+          spent: ctx.spent,
+        })
+        messages.splice(0, Infinity, ...rebuilt({ messages, lead: front, summary: { role: 'user', content: `# Your work so far\nA summary of what was said and done before the messages below.\n\n${text}` }, turn, said, room: Math.round(limit / 4) }))
+      } catch (error) {
+        await halt(db, owner, subagentId)
+        compactAgainAt = tokens + worthwhile(limit)
+        if (!full && !(window && tokens > window - 2_000)) return false
+        const less = squeezed(messages, Math.round(Math.min(tokens, window || tokens) * 0.6))
+        if (sizeOf(less) >= sizeOf(messages)) return false
+        messages.splice(0, Infinity, ...less, ...(less.some((message) => message.content === task!.content) ? [] : turn))
+        size.reset()
+        return true
+      }
+      size.reset()
+      compactAgainAt = size.now(messages) + worthwhile(limit)
+      return true
+    }
     for (let round = 0; round < MAX_ROUNDS; round++) {
       await halt(db, owner, subagentId)
       await setActivity(db, owner, subagentId, 'Thinking…')
-      for (const content of await takeQueue(db, owner, subagentId, 'steer')) messages.push(directionMessage(content))
+      for (const content of await takeQueue(db, owner, subagentId, 'steer')) {
+        const direction = directionMessage(content)
+        said.add(direction)
+        messages.push(direction)
+      }
+      await compact()
+      await halt(db, owner, subagentId)
 
       ctx.partial = ''
       let text = ''
       let calls: Awaited<ReturnType<typeof collectRound>>['calls'] = []
-      const result = await collectRound(ctx, model, messages)
+      let result: Awaited<ReturnType<typeof collectRound>>
+      try {
+        result = await collectRound(ctx, model, messages)
+      } catch (error) {
+        if (!(error instanceof AiError && error.code === 'context_full') || ctx.partial.trim() || refusedFull) throw error
+        refusedFull = true
+        if (!(await compact(true))) throw error
+        continue
+      }
+      refusedFull = false
+      if (result.usage) size.counted(result.usage, messages)
       text = result.text
       calls = result.calls
       const { wire } = result
@@ -891,15 +959,17 @@ async function runToEnd(env: Env, db: D1Database, owner: string, subagentId: str
           const call = { ...asked, input: ctx.mcp.callInput(asked.name, asked.input) }
           await halt(db, owner, subagentId)
           const offLimits = isOwnMaker(call.name) || call.name === 'test_own_tool' || call.name === 'list_own_tools'
-          if (offLimits || (ctx.row.approvals === 'plan' && !planAllows(call.name, call.input, ctx.mcp.readers))) {
-            const error = offLimits ? "Helpers use the person's own tools but do not make, test or list them. Report what is needed; the chat that started you can do it." : planRefusal(call.name, call.input, ctx.mcp.readers)
+          const missing = notHere(env, call.name)
+          if (missing || offLimits || (ctx.row.approvals === 'plan' && !planAllows(call.name, call.input, ctx.mcp.readers))) {
+            const error = missing ?? (offLimits ? "Helpers use the person's own tools but do not make, test or list them. Report what is needed; the chat that started you can do it." : planRefusal(call.name, call.input, ctx.mcp.readers))
             ctx.toolsUsed.push({ name: call.name, status: 'error', error })
             messages.push({ role: 'tool', tool_call_id: call.id, content: `Error: ${error}`, failed: true })
             continue
           }
           const place = await chatPlace(db, owner, row.conversation_id)
           const secretPlace = { chat: row.conversation_id, project: place.projectId }
-          const own = ctx.mcp.ownAction(call.name, call.input)
+          const waited = waitedCall(call.name, call.input)
+          const own = ctx.mcp.ownAction(waited?.name ?? call.name, waited?.input ?? call.input)
           const me = { kind: 'subagent' as const, id: subagentId, conversationId: ctx.row.conversation_id }
           const judge = async () => {
             const mode = await takeMode(ctx)
@@ -921,7 +991,7 @@ async function runToEnd(env: Env, db: D1Database, owner: string, subagentId: str
               card: {
                 always: always ? JSON.stringify(always) : '',
                 secrets: wanted?.names.length ? JSON.stringify(wanted.names) : '',
-                auto: mode === 'auto' ? whyInAuto({ name: call.name, secrets: wanted }) : '',
+                auto: mode === 'auto' ? whyInAuto({ name: waited?.name ?? call.name, secrets: wanted }) : '',
               },
             }
           }
@@ -1017,7 +1087,8 @@ async function runToEnd(env: Env, db: D1Database, owner: string, subagentId: str
         // was a draft of the old direction: keep it as work and answer again.
         const late = (await takeQueue(db, owner, subagentId, 'steer')).map(directionMessage)
         // Work queued for later starts a new stretch of the same session.
-        if (!late.length) for (const content of await takeQueue(db, owner, subagentId, 'queue')) late.push({ role: 'user', content })
+        if (!late.length) for (const content of await takeQueue(db, owner, subagentId, 'queue')) late.push((task = { role: 'user', content }))
+        for (const message of late) said.add(message)
         messages.push(...late)
         behind = late.length > 0
         if (behind) break
@@ -1077,18 +1148,23 @@ async function runToEnd(env: Env, db: D1Database, owner: string, subagentId: str
   }
 }
 
+function helperTools(ctx: RunContext) {
+  // Only the chat presents a plan, so no helper is offered present_plan.
+  const active = withoutPlanTool(activeTools(ctx.toolState, ctx.pinned, availableTools(ctx.env), META_TOOLS, ctx.mcp))
+  return ctx.row.approvals === 'plan' ? planTools(active, ctx.mcp.readers) : active
+}
+
 /** One model round, with its text and the tools it asked for. */
 async function collectRound(ctx: RunContext, model: ModelTarget, messages: ChatMessage[]) {
-  // Only the chat presents a plan, so no helper is offered present_plan.
-  const active = withoutPlanTool(activeTools(ctx.toolState, ctx.pinned, ALL_TOOLS, META_TOOLS, ctx.mcp))
-  const tools = ctx.row.approvals === 'plan' ? planTools(active, ctx.mcp.readers) : active
+  const tools = helperTools(ctx)
   let text = ''
   const calls: ToolCall[] = []
   let wire: unknown[] | undefined
+  let usage: TokenUsage | undefined
   const { signal } = ctx.controller
   let [sent, counted] = [false, false]
   // A stop ends the request, and this goes on until it has said what it used.
-  const pieces = complete(ctx.env, { model, messages, tools, signal, session: ctx.row.id, effort: ctx.row.effort || undefined, speed: ctx.speed, onSent: () => void (sent = true), onRefused: () => void (sent = false), inputOf: (name) => inputOf(name, [...ALL_TOOLS, ...META_TOOLS], ctx.mcp) })
+  const pieces = complete(ctx.env, { model, messages, tools, signal, session: ctx.row.id, effort: ctx.row.effort || undefined, speed: ctx.speed, onSent: () => void (sent = true), onRefused: () => void (sent = false), inputOf: (name) => inputOf(name, [...availableTools(ctx.env), ...META_TOOLS], ctx.mcp) })
   try {
     for await (const piece of pieces) {
       if (piece.kind === 'text') {
@@ -1099,18 +1175,19 @@ async function collectRound(ctx: RunContext, model: ModelTarget, messages: ChatM
       else if (piece.kind === 'wire') wire = piece.content
       else if (piece.kind === 'usage') {
         counted = true
+        usage = piece.usage
         await ctx.spent(piece.usage)
       }
       // Its model did not take the level, so the rest of this run does not ask for it again.
       else if (piece.kind === 'notice') {
-        ctx.row.effort = ''
+        if (piece.about === 'level') ctx.row.effort = ''
         await addMessage(ctx.db, ctx.owner, ctx.row.id, 'assistant', '', { note: piece.text })
       }
     }
   } finally {
     if (signal.aborted && sent && !counted) await ctx.spent(null)
   }
-  return { text, calls, wire }
+  return { text, calls, wire, usage }
 }
 
 type ToolContext = {
@@ -1195,6 +1272,7 @@ export async function runSubagentTool(ctx: ToolContext, name: string, input: unk
       const gone = wanted ? null : await missingChatgptModel(ctx.env, ctx.owner, requestedModel)
       if (gone) return { error: gone }
       const model = wanted?.id ?? ctx.model
+      if (parseClaudeAgentModelId(model)) return { error: CLAUDE_AGENT_ONLY_CHATS }
       const requestedEffort = field(input, 'effort')
       const level = typeof requestedEffort === 'string' ? effortNamed(requestedEffort) : ctx.effort
       const target = wanted ?? (await resolveModel(ctx.env, ctx.owner, model))

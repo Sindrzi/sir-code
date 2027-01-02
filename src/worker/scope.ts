@@ -16,12 +16,20 @@ export const currentScope = (): Scope | null => storage.getStore() ?? null
 
 export const runInScope = <T>(scope: Scope, work: () => T): T => storage.run(scope, work)
 
+let required = false
+/** From now on state outside every scope is refused. For the cloud, where it would be shared by strangers. */
+export const requireScopes = () => void (required = true)
+
 /** A single value per scope, for what would be a module's `let`. Made on first use, like `scoped`. */
 export function scopedValue<T>(make: () => T): { get(): T; set(value: T): void } {
   // Weak, so a scope that goes away takes its state with it.
   const values = new WeakMap<Scope, { value: T }>()
   const outside: Scope = { id: '' }
-  const here = () => currentScope() ?? outside
+  const here = () => {
+    const scope = currentScope()
+    if (!scope && required) throw new Error('State of an account was used outside its scope.')
+    return scope ?? outside
+  }
   return {
     get() {
       let kept = values.get(here())

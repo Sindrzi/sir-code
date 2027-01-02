@@ -2,7 +2,7 @@
 // ended, a message from another chat or helper, or the state of the goal. It is a record, so it has
 // none of a message's actions.
 
-import { Bot, Check, ChevronDown, CircleStop, Mail, MessageSquare, Target, Terminal, XCircle } from 'lucide-react'
+import { Bot, Check, ChevronDown, CircleStop, Clock, Infinity as Endless, Mail, MessageSquare, Play, Target, Terminal, XCircle } from 'lucide-react'
 import { useState } from 'react'
 
 import { undeliveredText } from '../../shared/taskNotice'
@@ -21,12 +21,12 @@ export function TaskNoticeCard({ message, className = 'pl-10 max-md:pl-0' }: { m
   const failed = task?.status === 'failed'
   const stopped = task?.status === 'stopped'
 
-  const Icon = message.kind === 'goal' ? Target : message.kind === 'message' ? Mail : task?.kind === 'subagent' ? Bot : task?.kind === 'chat' ? MessageSquare : task?.kind === 'tool' ? metaFor(task.title).icon : Terminal
+  const Icon = message.kind === 'goal' ? Target : message.kind === 'message' ? Mail : task?.kind === 'subagent' ? Bot : task?.kind === 'chat' ? MessageSquare : task?.kind === 'tool' ? metaFor(task.title).icon : task?.kind === 'wait' ? Clock : task?.kind === 'persistent' ? Endless : task?.kind === 'resumed' ? Play : Terminal
   // The reason stands on its own at the end, where a long title cannot cut it off.
   const reason = undelivered ? undeliveredText(undelivered) : ''
   const title = reason ? noticeTitle(message).slice(0, -` · ${reason}`.length) : noticeTitle(message)
   // "Command finished · npm test · exit 0": what happened, then to what.
-  const at = task?.kind === 'command' || task?.kind === 'tool' ? title.indexOf(' · ') : -1
+  const at = task?.kind === 'command' || task?.kind === 'tool' || task?.kind === 'wait' ? title.indexOf(' · ') : -1
   const label = at < 0 ? title : title.slice(0, at)
   const detail = at < 0 ? '' : title.slice(at + 3)
 

@@ -149,6 +149,20 @@ async function change(paths, act, after) {
   return inTurn(paths, () => recorder.around(paths, act, after))
 }
 
+/** Notes a change that another program makes to a file from now until the function it gives is called. */
+export async function changing(file) {
+  const target = await canonical(file)
+  let over
+  const until = new Promise((resolve) => (over = resolve))
+  return new Promise((ready, fail) => {
+    const noted = change([target], () => {
+      ready(() => (over(), noted))
+      return until
+    })
+    noted.catch(fail)
+  })
+}
+
 export async function writeFile(file, data, options) {
   if (!current.getStore()) return fs.writeFile(file, data, options)
   const target = await canonical(file, true)

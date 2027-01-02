@@ -10,6 +10,7 @@ import { COMMAND_MODES, MAX_COMMANDS } from '../shared/commandList'
 import { EFFORT_LEVELS } from '../shared/config'
 import type { ChatLaunch, ChatsChanged, MessageAttachment } from '../shared/types'
 import { runApiTool } from './apiTools'
+import { notHere } from './available'
 import type { CheckpointRef } from './checkpoints'
 import { BROWSER_TOOLS } from './browserTools'
 import { defaultTimeoutMs } from './callOptions'
@@ -37,6 +38,8 @@ const secretsProp = {
   items: { type: 'string' },
   description: 'Names of saved secrets the program gets as environment variables, e.g. ["OPENAI_API_KEY"]. The person is asked. Read them as variables in the program; never write a value into the command.',
 }
+
+export const NEEDS_COMPUTER = 'This tool needs a computer, and this chat works without one.'
 
 export const ALL_TOOLS: ToolDef[] = [
   {
@@ -270,7 +273,7 @@ export const ALL_TOOLS: ToolDef[] = [
     function: {
       name: 'file_info',
       description:
-        'Reports a file or folder without reading its contents into context: exact size in bytes, created and modified times, permissions, MIME type, and for files a SHA-256 checksum. Text files also get line, word and character counts. Use it to verify a generated asset, compare builds, or check that a file exists and changed.',
+        'Reports a file or folder without reading its contents into context: exact size in bytes, created and modified times, permissions, MIME type, and for files a SHA-256 checksum. A picture, video or sound also gets its dimensions, its length and when it was taken, where the file says so. Text files also get line, word and character counts. Use it to verify a generated asset, compare builds, or check that a file exists and changed.',
       parameters: { type: 'object', properties: { path: pathProp }, required: ['path'] },
     },
   },
@@ -1308,20 +1311,21 @@ export const ALL_TOOLS: ToolDef[] = [
     function: {
       name: 'read_history',
       description:
-        'Reads this chat\'s messages word for word. Without a query it returns the newest X messages; set order "oldest" for chronological reading. A query uses ranked search by default (terms, quoted phrases, all/any) and can be narrowed by role, dates, quick literal mode or exact mode. Every message includes a [msg:id] citation. Use messageId to fetch exactly one message, optionally with context messages on each side. This tool reads only the current chat; use search_chats and read_chat for other chats.',
+        'Reads this chat\'s messages word for word. Without a query it returns the newest X messages; set order "oldest" for chronological reading. A query uses ranked search by default (terms, quoted phrases, all/any) and can be narrowed by role, dates, quick literal mode or exact mode. For everything the person asked, use role "user" with view "list": one dated line each, up to 200 at once. Every message includes a [msg:id] citation. Use messageId to fetch exactly one message, optionally with context messages on each side; a long one comes in parts, by offset. This tool reads only the current chat; use search_chats and read_chat for other chats.',
       parameters: {
         type: 'object',
         properties: {
           query: { type: 'string', description: 'Words or a quoted phrase to find. Leave it out to read the newest messages.' },
           mode: { type: 'string', enum: ['ranked', 'quick', 'exact'], description: 'ranked (default) weighs terms and relevance; quick is a literal substring; exact requires the whole phrase.' },
           match: { type: 'string', enum: ['all', 'any'], description: 'In ranked mode, require all terms (default) or any term.' },
-          role: { type: 'string', enum: ['user', 'assistant'], description: 'Only messages written by this side.' },
-          from: { type: 'string', description: 'Only messages on or after this date/time (ISO date or epoch milliseconds).' },
-          to: { type: 'string', description: 'Only messages on or before this date/time (ISO date or epoch milliseconds).' },
+          role: { type: 'string', enum: ['user', 'assistant', 'app'], description: 'user: only what the person wrote; assistant: only replies; app: notices of the app and messages from other agents.' },
+          from: { type: 'string', description: 'From this day or time on, on the person\'s clock: 2026-12-31, 2026-12 or 2026-12-31T18:30.' },
+          to: { type: 'string', description: 'Up to this day or time. A day counts whole: for one day, give it as from and to.' },
+          view: { type: 'string', enum: ['full', 'list'], description: 'full (default) shows the text; list shows one short dated line per message.' },
           messageId: { type: 'string', description: 'Return exactly this message by id, ignoring the query and paging.' },
           context: { type: 'integer', minimum: 0, maximum: 10, description: 'With messageId, also return this many messages before and after it. Default 0.' },
-          limit: { type: 'integer', minimum: 1, maximum: 50, description: 'How many messages to return. Default 20.' },
-          offset: { type: 'integer', minimum: 0, description: 'How many matching messages to skip. Default 0.' },
+          limit: { type: 'integer', minimum: 1, maximum: 200, description: 'How many messages to return: up to 50, default 20; in a list up to 200, default 100.' },
+          offset: { type: 'integer', minimum: 0, description: 'How many matching messages to skip; with messageId, the character to go on from. Default 0.' },
           order: { type: 'string', enum: ['ranked', 'newest', 'oldest'], description: 'Result order. Default ranked for a query, newest when browsing.' },
         },
         required: [],
@@ -1333,18 +1337,22 @@ export const ALL_TOOLS: ToolDef[] = [
     function: {
       name: 'search_chats',
       description:
-        'Searches the person\'s entire chat history, including other chats. Use ranked mode for broad questions (terms are weighted with title matches and recency), quick for a literal phrase, and exact for one exact phrase. Results include a short snippet plus [chat:id msg:id] citations. Narrow with conversationId, role, from/to and match "all"/"any"; page with offset. Use read_chat to open a full message or its surrounding context.',
+        'Searches the person\'s entire chat history, including other chats. Use ranked mode for broad questions (terms are weighted with title matches and recency), quick for a literal phrase, and exact for one exact phrase. Results include a short snippet plus [chat:id msg:id] citations. Narrow with conversationId, project, role, from/to and match "all"/"any"; page with offset. Set in to "work" to search what was done instead of what was said: tool calls with their files, commands and results. For a list of prompts over some days, leave query out and use role "user" with view "list". Use read_chat to open a full message or its surrounding context.',
       parameters: {
         type: 'object',
         properties: {
           query: { type: 'string', description: 'Words or a quoted phrase to find. Leave empty for the newest messages across chats.' },
           mode: { type: 'string', enum: ['ranked', 'quick', 'exact'], description: 'ranked (default) weighs terms and relevance; quick is a literal substring; exact requires the whole phrase.' },
           match: { type: 'string', enum: ['all', 'any'], description: 'In ranked mode, require all terms (default) or any term.' },
-          conversationId: { type: 'string', description: 'Only search this chat. Omit to search every chat.' },
-          role: { type: 'string', enum: ['user', 'assistant'], description: 'Only messages written by this side.' },
-          from: { type: 'string', description: 'Only messages on or after this date/time (ISO date or epoch milliseconds).' },
-          to: { type: 'string', description: 'Only messages on or before this date/time (ISO date or epoch milliseconds).' },
-          limit: { type: 'integer', minimum: 1, maximum: 30, description: 'Results per page. Default 12.' },
+          conversationId: { type: 'string', description: 'Only search this chat; "this" is the current one. Omit to search every chat.' },
+          project: { type: 'string', description: 'Only chats of this project, by name or id.' },
+          in: { type: 'string', enum: ['messages', 'work'], description: 'messages (default), or work: the tool calls of the replies.' },
+          order: { type: 'string', enum: ['ranked', 'newest', 'oldest'], description: 'Default ranked for a query, newest without one.' },
+          view: { type: 'string', enum: ['full', 'list'], description: 'full (default) shows the text; list shows one short dated line per message.' },
+          role: { type: 'string', enum: ['user', 'assistant', 'app'], description: 'user: only what the person wrote; assistant: only replies; app: notices of the app and messages from other agents.' },
+          from: { type: 'string', description: 'From this day or time on, on the person\'s clock: 2026-12-31, 2026-12 or 2026-12-31T18:30.' },
+          to: { type: 'string', description: 'Up to this day or time. A day counts whole: for one day, give it as from and to.' },
+          limit: { type: 'integer', minimum: 1, maximum: 200, description: 'Results per page: up to 30, default 12; in a list up to 200, default 100.' },
           offset: { type: 'integer', minimum: 0, description: 'How many ranked results to skip.' },
         },
         required: [],
@@ -1356,7 +1364,7 @@ export const ALL_TOOLS: ToolDef[] = [
     function: {
       name: 'read_chat',
       description:
-        'Reads exact messages from one chat: by messageIds for precise quotes, around a message for its surrounding context, or with query/limit/offset for a page. Without id it reads the current chat. Every message is returned with its [msg:id] citation and timestamp. Use after search_chats when the snippet is not enough.',
+        'Reads exact messages from one chat: by messageIds for precise quotes, around a message for its surrounding context, or a page, with query, role, dates and order. Set work to see the tool calls of the replies too. Without id it reads the current chat. Every message is returned with its [msg:id] citation and timestamp. Use after search_chats when the snippet is not enough.',
       parameters: {
         type: 'object',
         properties: {
@@ -1364,10 +1372,15 @@ export const ALL_TOOLS: ToolDef[] = [
           messageIds: { type: 'array', items: { type: 'string' }, description: 'Up to 10 exact message ids to return.' },
           around: { type: 'string', description: 'Return this message and the messages before/after it.' },
           query: { type: 'string', description: 'Only messages in that chat containing this phrase.' },
-          before: { type: 'integer', minimum: 1, maximum: 20, description: 'Messages before the around message. Default 4.' },
-          after: { type: 'integer', minimum: 1, maximum: 20, description: 'Messages after the around message. Default 4.' },
+          role: { type: 'string', enum: ['user', 'assistant', 'app'], description: 'For a page: whose messages.' },
+          from: { type: 'string', description: 'For a page: from this day or time on, on the person\'s clock.' },
+          to: { type: 'string', description: 'For a page: up to this day or time; a day counts whole.' },
+          order: { type: 'string', enum: ['newest', 'oldest'], description: 'For a page. Default newest.' },
+          work: { type: 'boolean', description: 'Also show the tool calls of each reply: input and result.' },
+          before: { type: 'integer', minimum: 0, maximum: 20, description: 'Messages before the around message. Default 4.' },
+          after: { type: 'integer', minimum: 0, maximum: 20, description: 'Messages after the around message. Default 4.' },
           limit: { type: 'integer', minimum: 1, maximum: 40, description: 'Page size for query or newest messages. Default 20.' },
-          offset: { type: 'integer', minimum: 0, description: 'How many matching messages to skip.' },
+          offset: { type: 'integer', minimum: 0, description: 'How many matching messages to skip; with one messageIds entry, the character to go on from.' },
         },
         required: [],
       },
@@ -1838,6 +1851,28 @@ export const ALL_TOOLS: ToolDef[] = [
   {
     type: 'function',
     function: {
+      name: 'wait_for',
+      description:
+        'Waits for something to happen and wakes you in this chat when it does. Use it whenever the next step depends on an event you do not control: the person asks for something "when" or "once" it happens, they must first do something in an app, or another program must write, finish or come back. Not for your own background tasks (you are told anyway), a server ready in seconds (wait_for_http) or a clock time (schedule_task). Give a path to watch a file or folder, or a tool with its input: the app repeats that call until its answer is what you wait for. It returns at once (or says that it is so already); the wait is a background task, needs no model meanwhile, and ends by itself after timeout_seconds; it is lost when the app closes. For example, the person ending Play mode in Roblox Studio is the Studio connector\'s tool that tells the mode, until its answer matches the edit mode. The repeated call must only look and change nothing.',
+      parameters: {
+        type: 'object',
+        properties: {
+          what: { type: 'string', description: 'What you wait for, in a few words the person understands, e.g. "Play mode in Roblox Studio is off".' },
+          path: { ...pathProp, description: 'The file or folder to watch. Leave it out when you give a tool.' },
+          tool: { type: 'string', description: 'The tool to repeat: run_command, git, process_list, port_check, http_request, fetch_url, grep, terminal_read, web_text and others that look, or the full name of a connector tool.' },
+          input: { type: 'object', description: 'The input of that tool. For run_command one command.' },
+          until: { type: 'string', enum: ['created', 'changed', 'deleted', 'new_line', 'matches', 'not_matches', 'succeeds', 'fails'], description: 'For a path: created, changed, deleted, new_line (a line written from now on matches pattern) or matches (any line does). For a tool: its answer matches, not_matches (the pattern) or changed, or the call succeeds or fails. Default: matches with a pattern, else changed.' },
+          pattern: { type: 'string', description: 'A regular expression, whatever the case.' },
+          every_seconds: { type: 'integer', description: 'How often to look. Default 2 for a path, 5 for a tool; more for a slow or outside service.' },
+          timeout_seconds: { type: 'integer', description: 'Give up after this many seconds. Default 7200, at most 86400.' },
+        },
+        required: ['what'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'task_output',
       description:
         'Returns the status and output of a background task. By default it waits for the task to finish, up to timeout_seconds; pass block: false to look without waiting. You are notified when a task ends anyway, so use it only when your next step needs the result now.',
@@ -1864,7 +1899,7 @@ export const ALL_TOOLS: ToolDef[] = [
     type: 'function',
     function: {
       name: 'list_tasks',
-      description: 'Lists this chat’s background tasks, running ones first: commands, tools, helpers and chats, with their ids and how they ended.',
+      description: 'Lists this chat’s background tasks, running ones first: commands, tools, waits, helpers and chats, with their ids and how they ended.',
       parameters: { type: 'object', properties: {}, required: [] },
     },
   },
@@ -1930,6 +1965,8 @@ export async function runTool(
   /** chat is whose browser page and preview the call uses. startedBy marks a command, see tasks.mjs. secretUse says which secrets the call may use; saving marks the app's own copy of a result. memoryKey names the reply, so a subfolder's SIR.md is shown to it once; checkpoint is where its file changes are kept. auto says the call runs in Auto, whatever was allowed. */
   access: { chat?: string; fullAccess?: boolean; allowOutside?: AllowOutside; auto?: boolean; full?: boolean; timeoutMs?: number; memoryKey?: string; checkpoint?: CheckpointRef; startedBy?: string; secretUse?: SecretUse; saving?: boolean } = {},
 ): Promise<ToolOutcome> {
+  const missing = notHere(env, name)
+  if (missing) return { error: missing }
   if (!TOOLS.some((tool) => tool.function.name === name)) return { error: `There is no tool called ${name}.` }
   // A chat with no folder has the whole computer, but the places of the app only with a yes.
   const allowOutside: AllowOutside = access.allowOutside === true || ((access.fullAccess || access.allowOutside === 'auto') && 'auto')

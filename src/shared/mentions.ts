@@ -11,6 +11,8 @@
 // N-th file of an earlier message, or local-… when it only travels inside the
 // message itself. The composer shows the long forms as @[label].
 
+import type { FileFacts } from './fileFacts'
+
 export type MentionKind = 'chat' | 'file' | 'folder' | 'attachment' | 'artifact'
 
 export type MentionTarget = { kind: MentionKind; ref: string; label: string }
@@ -40,6 +42,7 @@ export type MentionPreview = {
   name: string
   path?: string
   bytes?: number
+  facts?: FileFacts
   mediaType?: string
   url?: string
   downloadUrl?: string

@@ -5,6 +5,7 @@ import type { ConversationUsage } from '../../shared/types'
 import { api, useModels } from '../lib/api'
 import { cx } from '../lib/cx'
 import { tokenCount } from '../lib/format'
+import { between } from '../lib/transport'
 import { onTurnFinished, onTurnStopped } from '../lib/turn'
 import { contextShare, meterLabel, meterTitle, usageSections } from '../lib/usageMeter'
 import { hottestLimit, shareLabel } from '../lib/usageReport'
@@ -34,7 +35,7 @@ export function ChatUsage({
     queryKey: ['conversation-usage', id],
     queryFn: () => api<ConversationUsage>(`/conversations/${id}/usage`),
     staleTime: 0,
-    refetchInterval: streaming ? 4_000 : false,
+    refetchInterval: streaming ? between(4_000) : false,
   })
   const models = useModels().data?.items
   const hot = hottestLimit(usePlanLimits().data ?? null)

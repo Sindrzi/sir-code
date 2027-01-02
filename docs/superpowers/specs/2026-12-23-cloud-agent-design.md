@@ -156,3 +156,40 @@ czy przejść na plan za 5 $, czy na inną usługę.
 
 Darmowego konta Cloudflare z tokenem do pomiaru, później GitHub App i telefonu
 z Androidem do prób.
+
+## Zmiana z 1 stycznia 2027: na telefonie najpierw sam czat
+
+Decyzja właściciela. Ma pierwszeństwo przed wcześniejszym tekstem, gdy się różnią.
+
+- Telefon bez komputera ma na razie tylko czat z narzędziami, które nie potrzebują VM. Tryb Code w VM dojdzie później.
+- Narzędzia: szukanie w internecie i w historii czatów, krótkie pliki Pythona (hasze, obliczenia), artefakty i strony HTML, tworzenie i czytanie obrazów, wideo i dźwięku (narzędziami i programowo), wykresy, czytanie i tworzenie docx, pdf i arkuszy, OCR, oraz nasze pozostałe narzędzia niewymagające VM.
+
+Propozycja wykonania (nie jest decyzją właściciela):
+
+- Python działa w telefonie (Pyodide, w odizolowanym wątku), nie na serwerze. Usługa wysyła zadanie do połączonego telefonu i dostaje wynik z plikami. Gdy telefonu nie ma, zadanie czeka tak jak pytanie o zgodę.
+- Obróbka wideo wymaga sprawdzenia pamięci telefonu, zanim zostanie obiecana.
+
+Jak zbudowane (1 stycznia 2027), razem z moimi rozstrzygnięciami:
+
+- Python: tylko w telefonie. Czat w trybie Chat na komputerze go nie ma, bo okno komputera nie ma jeszcze ramki bez sieci i plików. Koszt pomyłki: na komputerze model liczy bez programu albo prosi o tryb Code.
+- Program dostaje kopie plików czatu (do 30 MB) i nic więcej: żadnej sieci, kluczy ani innych czatów. Pakiety pobiera aplikacja i sprawdza ich skrót. Koszt pomyłki: pakietu spoza listy nie da się użyć.
+- OCR: przez OCR.space, Cloudflare albo Mistral z kluczem użytkownika, bo Tesseract wymaga komputera.
+- Wideo: bez ffmpeg. Pewne są animacje GIF i WebP.
+- PDF: telefon zapisuje go i otwiera w innej aplikacji, bo WebView nie ma podglądu PDF.
+- Strona od agenta działa w ramce bez dostępu do aplikacji. Pliki, które leżą obok niej, są wklejane do środka, najwyżej 40 plików i 15 MB.
+- Klucze dostawców i ustawienia są osobne w chmurze i na każdym komputerze. Koszt pomyłki: klucz trzeba dodać dwa razy.
+- Nie ma jeszcze w chmurze: strony Artifacts (artefakty są w swoich czatach), własnych umiejętności i komend z plików, SIR.md, konektorów, zadań zaplanowanych.
+
+## Tryb Chat na komputerze i synchronizacja czatów (1 stycznia 2027)
+
+Decyzja właściciela:
+
+- Na komputerze też jest tryb Chat. Chat albo Code wybiera się przed rozpoczęciem czatu.
+- Synchronizacja czatów przez chmurę, jeśli się da. Na razie przez podpięcie własnej chmury, także w Connectors. Później dojdzie taka, za którą płaci właściciel.
+
+Propozycja wykonania (nie jest decyzją właściciela):
+
+- Tryb jest zapisany przy czacie i nie zmienia się po pierwszej wiadomości. Czaty sprzed zmiany są w trybie Code.
+- Chat ma te same narzędzia co czat w telefonie: bez terminala, bez folderu projektu i bez sterowania komputerem.
+- Synchronizacja zaczyna od WebDAV i magazynów zgodnych z S3. Google Drive i OneDrive wymagają rejestracji aplikacji, więc później.
+- Czaty i ich pliki są szyfrowane na urządzeniu hasłem, którego magazyn nie zna. Klucze API, hasła i sekrety nie są synchronizowane.

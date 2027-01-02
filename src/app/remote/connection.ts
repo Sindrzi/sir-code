@@ -22,6 +22,10 @@ export type RemoteConnection = {
   /** The app is on screen again, or the network is back: look now, not at the next turn. */
   wake(): void
   close(): void
+  /** Why an agent in this phone does not work, for the person. */
+  readonly problem?: string
+  /** Deletes what is there, chats and keys. Only for an agent in this phone. */
+  forget?(): Promise<void>
 }
 
 export const TIMES = {

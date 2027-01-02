@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 
 import {
-  DAILY_MESSAGE_LIMIT,
+  CLAUDE_AGENT_ONLY_CHATS,
   DEFAULT_COMPACT_TOKENS,
   DEFAULT_SUBAGENT_DEPTH,
   DEFAULT_SUBAGENT_LIMIT,
@@ -13,15 +13,17 @@ import {
   NOT_READY,
   isSubagentLimit,
   normalizeProviderId,
+  parseClaudeAgentModelId,
 } from '../../shared/config'
 import { callName, readProfileChanges, shortName } from '../../shared/profile'
 import type { Me } from '../../shared/types'
+import { claudeStatus } from '../claudeAgent'
 import { aiConfigured, chatgptAccount, chatgptHasPlanUse, resolveModel } from '../ai'
 import { privateJson } from '../auth'
 import { listedModels, refreshModels } from '../modelList'
 import { CATEGORIES, toolsIn } from '../toolCatalog'
 import { normalizePinned } from '../toolState'
-import { now, repliesToday, utcDay } from '../db'
+import { dailyReplies, now, repliesToday, utcDay } from '../db'
 import { forgetChatFiles } from '../chatFolders'
 import { dropTasks } from '../backgroundTasks'
 import type { AppContext } from '../env'
@@ -42,8 +44,8 @@ account.get('/me', async (c) => {
     const statements = [
       // Two windows opened at once both get here, so nothing may be written twice.
       db.prepare(`INSERT OR IGNORE INTO users (owner_sub, created_at) VALUES (?, ?)`).bind(user.sub, now()),
-      // The local single-user profile starts with a sample conversation.
-      ...seedStatements(db, user.sub),
+      // The local single-user profile starts with a sample conversation; an account only with its own.
+      ...(c.env.CLOUD ? [] : seedStatements(db, user.sub)),
     ]
     await db.batch(statements)
   }
@@ -54,10 +56,10 @@ account.get('/me', async (c) => {
     user: { sub: user.sub, name: callName(profile) || user.name, shortName: shortName(profile.fullName), email: user.email, picture: profile.picture || user.picture },
     welcome: !asked,
     capabilities: {
-      ai: aiConfigured(c.env) || connections.results.some(({ provider }) => !NOT_READY[normalizeProviderId(provider)]) || Boolean(chatgpt && chatgptHasPlanUse(chatgpt)),
+      ai: aiConfigured(c.env) || connections.results.some(({ provider }) => !NOT_READY[normalizeProviderId(provider)]) || Boolean(chatgpt && chatgptHasPlanUse(chatgpt)) || (await claudeStatus(c.env)).state === 'ready',
       database: true,
     },
-    usage: { used: await repliesToday(db, user.sub), limit: DAILY_MESSAGE_LIMIT, resetsAt: utcDay().end },
+    usage: { used: await repliesToday(db, user.sub), limit: dailyReplies(c.env), resetsAt: utcDay().end },
   }
   return privateJson(c, body)
 })
@@ -83,7 +85,7 @@ account.put('/profile', async (c) => {
 // Settings, and added to the system prompt of every reply.
 type SettingsRow = {
   instructions: string
-  compact_tokens: number
+  compact_at: number
   subagent_depth: number
   subagent_limit: number
   pinned_tools: string
@@ -91,12 +93,12 @@ type SettingsRow = {
   goal_model: string
   share_location: number
 }
-const SETTINGS_COLUMNS = 'instructions, compact_tokens, subagent_depth, subagent_limit, pinned_tools, smart_tool_search, goal_model, share_location'
+const SETTINGS_COLUMNS = 'instructions, compact_at, subagent_depth, subagent_limit, pinned_tools, smart_tool_search, goal_model, share_location'
 
 const settingsOf = (row: Partial<SettingsRow> | null) => ({
   instructions: row?.instructions ?? '',
   limit: MAX_INSTRUCTIONS_CHARS,
-  compactTokens: Number(row?.compact_tokens) || DEFAULT_COMPACT_TOKENS,
+  compactTokens: Number(row?.compact_at) || DEFAULT_COMPACT_TOKENS,
   subagentDepth: Math.min(
     MAX_SUBAGENT_DEPTH,
     Math.max(MIN_SUBAGENT_DEPTH, Number(row?.subagent_depth ?? DEFAULT_SUBAGENT_DEPTH) || 0),
@@ -182,10 +184,11 @@ account.put('/settings', async (c) => {
   }
   // '' is the model of the chat.
   if (input.goalModel !== undefined && input.goalModel !== '' && !(await resolveModel(c.env, c.get('user').sub, input.goalModel))) return c.json({ error: 'Unknown model.' }, 400)
+  if (parseClaudeAgentModelId(input.goalModel)) return c.json({ error: CLAUDE_AGENT_ONLY_CHATS }, 400)
   // Only what was sent is written over, so two saves at once keep both.
   const changes = Object.entries({
     instructions,
-    compact_tokens: compactTokens,
+    compact_at: compactTokens,
     subagent_depth: subagentDepth,
     subagent_limit: subagentLimit,
     pinned_tools: pinnedTools && JSON.stringify(pinnedTools),
@@ -196,7 +199,7 @@ account.put('/settings', async (c) => {
   const first = settingsOf(null)
   const row: Record<string, string | number> = {
     instructions: first.instructions,
-    compact_tokens: first.compactTokens,
+    compact_at: 0,
     subagent_depth: first.subagentDepth,
     subagent_limit: first.subagentLimit,
     pinned_tools: JSON.stringify(first.pinnedTools),
@@ -226,9 +229,9 @@ account.get('/tool-catalog', (c) =>
       id: category.id,
       name: category.name,
       description: category.description,
-      count: toolsIn(category.id).length,
+      count: toolsIn(category.id).filter((tool) => !c.env.TOOLS || c.env.TOOLS.has(tool)).length,
       parent: category.parent ?? null,
-    })),
+    })).filter((category) => category.count > 0),
   }),
 )
 
@@ -251,6 +254,7 @@ account.delete('/account/conversations', async (c) => {
     db.prepare(`DELETE FROM side_usage WHERE owner_sub = ?`).bind(owner),
     db.prepare(`DELETE FROM messages WHERE owner_sub = ?`).bind(owner),
     db.prepare(`DELETE FROM reply_drafts WHERE owner_sub = ?`).bind(owner),
+    db.prepare(`DELETE FROM claude_turns WHERE owner_sub = ?`).bind(owner),
     db.prepare(`DELETE FROM conversation_marks WHERE owner_sub = ?`).bind(owner),
     db.prepare(`DELETE FROM chat_pictures WHERE owner_sub = ?`).bind(owner),
     // An import that is being written sees that its row is gone, and stops.

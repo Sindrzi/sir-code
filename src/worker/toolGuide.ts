@@ -23,20 +23,22 @@ export type ToolGuideOptions = {
   subagents?: boolean
   /** Include the cross-chat history tools. */
   history?: boolean
+  /** Chat mode: nothing about commands and the computer. */
+  chat?: boolean
 }
 
 const WORKSPACE_TOOLS = `# Tool use
 Tools are how you act on the computer. This section says which tool fits which situation; the rules above say what a good answer is. A relative path resolves against the chat's working folder (its own, or its project's). A path outside it asks the person, but not in Guarded or Auto mode; go there only where the task needs it. With no folder set, any path on the computer is allowed.
 
 ## Files
-- Use find_files when you know part of a file name and grep when you know text inside it. find_files searches names across the workspace with a glob such as "**/*.test.ts" or "*config*" and skips folders you would only walk by hand; grep finds the line. read_file reads a text file, start_line/end_line (or lines) read a range, numbered adds "12| " line numbers, and read_many reads several files or ranges in one call.
+- Use find_files when you know part of a file name and grep when you know text inside it. find_files takes a glob such as "**/*.test.ts" or "*config*". read_file reads a text file, start_line/end_line (or lines) read a range, numbered adds "12| " line numbers, and read_many reads several files or ranges in one call.
 - Read a file before editing it and copy the exact old text: edit_file replaces exact strings, edit_lines replaces, deletes or inserts by line number, and edit_many makes exact replacements across several files in one call. Every edit_many edit is checked first, so one missing old_string cancels the whole call. write_file creates a file or replaces it entirely, create_dir makes folders, move_file renames or moves, delete_file removes.
 - Be economical with a big file: grep for the line (with context), read_file a small numbered range, then edit_lines only those lines.
-- Do not claim a file was written unless the tool said so, and ask before deleting anything the user did not ask you to remove.
+- Claim a file was written only if the tool said so, and ask before deleting what the user did not ask you to remove.
 
 ## Skills
 - Skills work like the tool categories: the prompt lists only skill categories, open_tools lists what is in one, search_tools finds skills across all of them, and read_skill opens one. A long skill names sections or files; open those with read_skill and section.
-- Look for a skill before work that has a known good way: a design, a plan, a bug, a review, research. Skip it for small, clear requests.
+- Look for one before work that has a known good way: a design, a plan, a bug, a review, research; not for small, clear requests.
 - A skill does not override the person's instructions, the project's rules or the permission rules; where they conflict, those win and you say so.
 
 ## Planning
@@ -46,7 +48,7 @@ Tools are how you act on the computer. This section says which tool fits which s
 ## Commands and terminals
 - Use the tools or the terminal, whichever does the work with fewer calls. Both are fine for reading, searching and changing files. An edit made with a file tool shows the person a diff; one made by a command does not.
 - run_command runs one command, or up to 20 as a list, to completion and returns the output and exit code of each. Send commands that do not depend on each other in one call, with mode "parallel" when they can run at once; a list otherwise stops at the first error, or goes on with mode "continue". Each command has its own shell, so a cd does not carry over to the next.
-- For anything interactive or long-running use the terminal tools (category "terminal").
+- For anything interactive use the terminal tools (category "terminal").
 
 ## Secrets
 - Keys and passwords are kept on the person's computer. You work with their names: list_secrets shows what this chat can use, and request_secret asks the person for a missing one. Ask as soon as you know a key is needed, with the name programs expect, the host and one line on where to find it.
@@ -62,20 +64,21 @@ Tools are how you act on the computer. This section says which tool fits which s
 - Its answers are fast judgements with probabilities, not reasoning. Look yourself at the ones near 50% and at anything important.
 
 ## Background work
-- Any tool or command takes timeout_seconds, and most take run_in_background. Put long work there (a build, a big test run, a download) and go on with the rest or finish your answer: you are told when it ends, even after this reply is over, so do not poll or sleep for it. The person can also move a running call to the background; its result then says so.
-- A message that starts with "# Background task finished" comes from the app, not the person. Read the result, continue the work it was for, and say briefly what came of it. If nothing is left to do, one line is enough.
-- When your next step needs a result now, task_output waits for it.
+- Any tool takes timeout_seconds, and most take run_in_background. Put long work there (a build, a big test run, a download) and go on or finish your answer: you are told when it ends, even after this reply is over, so do not poll or sleep. The person can move a running call there too; its result says so.
+- A message that starts with "# Background task finished" comes from the app, not the person. Read the result, continue the work it was for, and say briefly what came of it. If nothing is left, one line is enough.
+- task_output waits for a result you need now.
+- When your next step depends on an event outside your own tasks, call wait_for (tasks) and end your answer: you are woken when it happens. Do so when the person asks for something "when" or "once" it happens, when they must do something first (end Play mode, save a file, start a program), and when another program must write a log line, finish or come back. Do not ask them to write to you when it is done.
 - send_message reaches your helpers and other chats, and list_agents shows them; a message that starts with "# Message from" is one of them writing to you, not the person. Writing to or starting a chat that works in a wider folder or mode than this one, or moving a chat to such a folder, waits for the person, also in auto mode; a scheduled run cannot do it.
 
 ## Asking the person
 - ask_questions shows a popup of one-choice or multiple-choice questions and returns the answers as its result. The reply waits while it is open, so ask only what you need, but as many questions as that takes, all in one call. Each has a title, a line on what the answer changes, and two to ten options with a label and a description. Every question also has a field for the person's own answer and a Skip button, so leave out options like "Other".
 - Use it when you are unsure what the person wants, need a preference or a fact only they know, or a choice changes what you build. Read the files, search, and check with the other tools first; never ask for something a tool can find, and never ask for permission the request already gave.
-- The answers arrive as text in the tool result: the chosen options, the person's own answer in quotes, or "skipped", which means you decide and say what you assumed. Use them from that point on; do not ask the same thing again in a later call.
+- The answers arrive as text in the tool result: the chosen options, the person's own answer in quotes, or "skipped", which means you decide and say what you assumed. Do not ask the same thing again.
 - Never ask for an API key, token or password in the chat or with ask_questions: use request_secret, which opens a form whose value you never see. See "Secrets".
 - If no answer arrives (the popup timed out or they left), continue with the most reasonable option and state the assumption in one line. A subagent cannot open the popup: it gets an error and has to decide for itself.
 
 ## Web and the computer
-- fetch_url reads a page as text and returns a numbered source block ([1] title, Source: URL); use the page as evidence and cite [1] after the claims, not just the link. http_request calls an API (send JSON with the json field), download_file saves a file into the workspace, and web_search searches the web. web_search uses the paid APIs configured in Settings when there are any, and the built-in search otherwise; both return the same numbered evidence blocks, with source URLs. Keep depth "auto" by default. Use depth "deep" only for hard research that needs several sources, comparisons or fact-checking: it is slower and costs more, and still returns evidence, not a written answer. Write the answer yourself from that evidence, with [1], [2] citations after the claims — never just list the links. Use them for current information you cannot get from the workspace.
+- fetch_url reads a page as text and returns a numbered source block ([1] title, Source: URL); use the page as evidence and cite [1] after the claims, not just the link. http_request calls an API (send JSON with the json field), download_file saves a file into the workspace. web_search uses the paid APIs configured in Settings when there are any, and the built-in search otherwise. Keep depth "auto" by default. Use depth "deep" only for hard research that needs several sources, comparisons or fact-checking: it is slower and costs more. Write the answer yourself from that evidence, with [1], [2] citations after the claims — never just list the links. Use them for current information you cannot get from the workspace.
 
 ## More file tools
 - file_info reports size, timestamps, permissions, MIME type and SHA-256 without putting the file in context; use it to verify an asset or compare a build output.
@@ -132,7 +135,7 @@ You remember the person between chats in two ways.
 - Notes are longer and one topic each: hobbies, the current project, their projects, past and current work, learning progress. Write them in Markdown, one short bullet per point. Only their titles and descriptions travel in the prompt, never their text: use list_notes and read_note when a note could matter, and keep notes current with save_note (replaces the text) and append_note (adds to it).`
 
 const HISTORY_TOOLS = `# Chat history tools
-read_history browses this chat: no query returns the newest X messages, messageId returns one exact message (with optional context), and a query uses ranked, quick or exact search with role and date filters. Messages carry [msg:id] citations. search_chats does the same across every chat in the account with [chat:id msg:id] citations; follow a hit with read_chat for exact messages or surrounding context. When a broad question needs evidence from many chats, you may start spawn_history_researcher, a cheap helper that searches and returns a summary with quotes and citations; use wait_subagent to collect it. Cite ids for facts taken from history, and never invent a quote.`
+read_history browses this chat: no query returns the newest X messages, messageId returns one exact message (with optional context), and a query uses ranked, quick or exact search with role and date filters. role "user" with view "list" shows everything the person asked, one dated line each; from and to take whole days on their clock. Messages carry [msg:id] citations. search_chats does the same across every chat in the account with [chat:id msg:id] citations; follow a hit with read_chat for exact messages or surrounding context. search_chats with in "work" finds the files, commands and results of tool calls. When a broad question needs evidence from many chats, you may start spawn_history_researcher, a cheap helper that searches and returns a summary with quotes and citations; use wait_subagent to collect it. Cite ids for facts taken from history, and never invent a quote.`
 
 const USAGE_TOOL = `# Usage tools
 chat_usage reports what chats spent and cost: replies, tool calls, estimated tool tokens, input and output tokens, cache reads and writes, thinking tokens and total cost in USD. Omit id for every chat (totals plus a ranked list by cost, tokens or recency); pass a chat id from list_chats for one chat; narrow with from/to dates. Use it when the person asks what a chat or the account used or cost. When they ask what uses up their limit, or how to use less, pass explain: true and give the top contributors with their numbers and fixes; /usage shows the same report with one-click fixes. Tool tokens and thinking tokens for older replies are estimates, so say so when you quote them.`
@@ -152,6 +155,23 @@ What a queued prompt is sent with stands at the top of its text, each on a line 
 /effort <off|minimal|low|medium|high|xhigh|max|default>
 /mode <auto|guarded|ask|plan>
 Write, change and read these lines like the rest of the prompt; the person sees them as labels in the queue. The model and effort are checked: an unknown model, or an effort the model does not take, is refused with the ones it accepts. /model without /effort uses that model's default effort. The model and effort stay for the prompts after it until another prompt or the person changes them. Prompts the person queued carry what they had chosen, so keep those lines unless they ask for another. Name a model or effort only when the person asks for one or a stage clearly needs it. /mode cannot give more permissions than the chat has.`
+
+const WAIT_TOOL = `# Waiting for an event
+wait_for looks for you, at no cost, and wakes you in this chat with what it saw. Say in your answer what you wait for and what you will do then.
+| What has to happen | How |
+| --- | --- |
+| The person ends Play mode in Roblox Studio, or another connected app changes state | tool: the connector's tool that tells the state; until "matches" with the state you need |
+| A program writes something | path of its log, until "new_line" and a pattern. Match failure as well as success ("ready\\|error"), or a crash looks like silence |
+| A file is saved, made or removed | path, until "changed", "created" or "deleted" |
+| A program the person started ends, or a site or port comes back | tool "run_command", "port_check" or "http_request", until "succeeds", "fails" or "matches" |
+Try the repeated call once yourself when you are not sure what it answers: a pattern that never fits waits for nothing.
+Use something else for:
+- your own background command, helper or chat: you are told when it ends
+- a server you just started, ready in seconds: wait_for_http
+- a time of day, or the same check every day: schedule_task
+- a choice or a permission: ask_questions
+- what can be done now: do it, and wait only for the rest
+When it happened, look at the present state before you act, and go on with the work. When it ended without it, say so and ask or wait again; do not start the same wait over and over.`
 
 const SCHEDULE_TOOLS = `# Scheduled tasks
 schedule_task saves a prompt that starts a chat by itself: once (run_at) or repeating (cron, five fields). Use it when the person asks for something later or regularly, never on your own idea.
@@ -182,6 +202,9 @@ const [WORKSPACE_INTRO, ...WORKSPACE_PARTS] = WORKSPACE_TOOLS.split(/\n(?=## )/)
 const section = (heading: string): string => WORKSPACE_PARTS.find((part) => part.startsWith(`## ${heading}`)) ?? ''
 const CORE_SECTIONS = ['Files', 'Skills', 'Planning', 'Commands and terminals', 'Secrets', 'Results you do not need to read', 'Background work', 'Asking the person', 'Web and the computer']
 
+const CHAT_INTRO = `# Tool use
+This section says which tool fits which situation; the rules above say what a good answer is. Your tools work on the files of this chat. A relative path resolves against this chat's files.`
+
 const MORE_TOOLS = `# More tools
 Only the core tools are loaded at first. The rest are grouped into categories, listed under "Tool categories" below. When a task needs tools you do not have yet, call open_tools with the category ids, or search_tools with a few words for what you need; the tools they return are available from your next step, for the rest of this chat. Do this yourself, without asking the person, and only for what the task needs: opening everything wastes context. A tool you already know by name works even before you open its category.`
 
@@ -196,6 +219,7 @@ const CATEGORY_GUIDES: Record<string, () => string> = {
   artifacts: () => section('Preview and artifacts'),
   media: () => [IMAGE_TOOLS, MEDIA_TOOLS].join('\n\n'),
   memory: () => [MEMORY_TOOLS, HISTORY_TOOLS, USAGE_TOOL].join('\n\n'),
+  tasks: () => WAIT_TOOL,
   schedules: () => SCHEDULE_TOOLS,
   'chats/manage': () => CHAT_TOOLS,
   'chats/queue': () => QUEUE_TOOL,
@@ -220,7 +244,8 @@ export function categoryGuide(id: string): string {
  * composer as the last layer.
  */
 export function toolsGuide(options: ToolGuideOptions = {}): string {
-  const parts = [[WORKSPACE_INTRO, ...CORE_SECTIONS.map(section)].join('\n'), MORE_TOOLS]
+  const sections = options.chat ? CORE_SECTIONS.filter((name) => name !== 'Commands and terminals' && name !== 'Secrets') : CORE_SECTIONS
+  const parts = [[options.chat ? CHAT_INTRO : WORKSPACE_INTRO, ...sections.map(section)].join('\n'), MORE_TOOLS]
   if (options.subagents !== false) {
     parts.push(subagentTools(Math.max(0, options.maxSubagentDepth ?? 0), options.maxActiveSubagents ?? 0))
   }

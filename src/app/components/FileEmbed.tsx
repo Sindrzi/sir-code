@@ -1,12 +1,17 @@
-import { ArrowUpRight, ChevronDown, FileCode2, FileText, Loader2, Maximize2, MoreHorizontal, Play, RotateCw, Square, SquareTerminal, X } from 'lucide-react'
+import { ArrowUpRight, ChevronDown, Download, FileCode2, FileText, Loader2, Maximize2, MoreHorizontal, Play, RotateCw, Square, SquareTerminal, X } from 'lucide-react'
 import { createContext, useContext, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 
 import { openAttachmentPreview } from '../lib/attachmentPreview'
+import type { MediaFile } from '../../shared/toolMedia'
 import { cx } from '../lib/cx'
+import { findCloudFile, isCloudFile, useShownUrl } from '../lib/cloudFiles'
 import { desktop, type EmbeddedFile } from '../lib/desktop'
 import { answerRun, commandOf, plainOutput, startRun, stopRun, useRun } from '../lib/fileRuns'
+import { isPhone } from '../lib/platform'
+import { noComputer } from '../lib/transport'
 import { FileBase, FileChat, useOpenPath } from './FileLink'
+import { PageFrame, SaveLink } from './Shown'
 import { useToast } from './ui'
 
 // A reply shows a file with @path: a picture, a player, a small page, or a card
@@ -18,6 +23,9 @@ export const Embeds = createContext(false)
 const sizeOf = (bytes: number) => (bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`)
 const nameOf = (path: string) => path.split(/[\\/]/).at(-1) || path
 
+/** `source` is where a file in the cloud is, of which `url` shows a copy. */
+type Shown = EmbeddedFile & { source?: string }
+
 const iconButton = 'grid size-7 shrink-0 cursor-pointer place-items-center rounded-[8px] text-faint transition-colors hover:bg-surface-2 hover:text-fg [&_svg]:size-3.5'
 const box = 'my-2.5 block max-w-[540px] overflow-hidden rounded-tile border border-line bg-surface text-left font-sans not-italic'
 
@@ -25,50 +33,89 @@ export function FileEmbed({ file, written }: { file: string; written: string }) 
   const shows = useContext(Embeds)
   const base = useContext(FileBase)
   const chat = useContext(FileChat)
+  const cloud = noComputer()
   const [found, setFound] = useState<{ file: string; embed: EmbeddedFile | null } | null>(null)
   useEffect(() => {
     if (!shows) return
     let live = true
-    void Promise.resolve(desktop()?.files?.embed?.(file, base, chat) ?? null)
+    void Promise.resolve(cloud ? findCloudFile(chat, file) : (desktop()?.files?.embed?.(file, base, chat) ?? null))
       .catch(() => null)
       .then((embed) => live && setFound({ file, embed }))
     return () => {
       live = false
     }
-  }, [shows, file, base, chat])
+  }, [shows, file, base, chat, cloud])
   const embed = found?.file === file ? found.embed : null
   if (!embed) return <>{written}</>
   return <Embed key={embed.path} embed={embed} />
 }
 
-function Embed({ embed }: { embed: EmbeddedFile }) {
+/**
+ * The files of a tool call that can be shown, each found at its very place.
+ * Empty until the disk has answered, and on a phone that shows a computer.
+ */
+export function useToolMedia(files: MediaFile[]): EmbeddedFile[] {
+  const base = useContext(FileBase)
+  const chat = useContext(FileChat)
+  const key = files.map(({ file }) => file).join('\n')
+  const [found, setFound] = useState<{ key: string; embeds: EmbeddedFile[] }>({ key: '', embeds: [] })
+  useEffect(() => {
+    const embed = noComputer() ? (file: string) => findCloudFile(chat, file) : desktop()?.files?.embed
+    if (!key || !embed) return
+    let live = true
+    void Promise.all(key.split('\n').map((file) => embed(file, base, chat, true).catch(() => null))).then((all) => {
+      const embeds = all.filter((each): each is EmbeddedFile => Boolean(each?.url && each.size > 0 && ['image', 'video', 'audio'].includes(each.kind)))
+      if (live) setFound({ key, embeds: [...new Map(embeds.map((each) => [each.path, each])).values()] })
+    })
+    return () => {
+      live = false
+    }
+  }, [key, base, chat])
+  return found.key === key ? found.embeds : []
+}
+
+/** What a tool looked at or made. A file that turns out not to be a picture, a film or a sound is reported and not drawn. */
+export function ToolMedia({ embeds, onBroken }: { embeds: EmbeddedFile[]; onBroken: (path: string) => void }) {
+  return (
+    <div className={cx('grid gap-2', embeds.length > 1 && 'sm:grid-cols-2')}>
+      {embeds.map((embed) => (
+        <Embed key={embed.path} embed={embed} small onBroken={() => onBroken(embed.path)} />
+      ))}
+    </div>
+  )
+}
+
+function Embed({ embed: given, small = false, onBroken }: { embed: EmbeddedFile; small?: boolean; onBroken?: () => void }) {
   const [broken, setBroken] = useState(false)
+  const isPage = given.kind === 'page'
+  const shown = useShownUrl(isPage ? null : given.url)
+  const embed = { ...given, url: isPage ? given.url : (shown ?? null), source: given.url ?? undefined }
   const name = nameOf(embed.path)
   if (embed.kind === 'page') return <PageEmbed embed={embed} />
   if (embed.url && !broken) {
-    const failed = () => setBroken(true)
+    const failed = () => (onBroken ? onBroken() : setBroken(true))
     if (embed.kind === 'image')
       return (
-        <Framed embed={embed}>
+        <Framed embed={embed} small={small}>
           <button
             type="button"
             title={`Enlarge ${name}`}
-            onClick={() => openAttachmentPreview([{ label: name, ready: { type: 'image', name, bytes: embed.size, url: embed.url!, downloadUrl: `${embed.url}&download=1` } }])}
+            onClick={() => openAttachmentPreview([{ label: name, ready: { type: 'image', name, bytes: embed.size, url: embed.url!, downloadUrl: isCloudFile(given.url) ? given.url : `${embed.url}&download=1` } }])}
             className="block w-full cursor-zoom-in bg-surface-2"
           >
-            <img src={embed.url} alt={name} onError={failed} className="mx-auto block max-h-[380px] max-w-full object-contain" />
+            <img src={embed.url} alt={name} onError={failed} className={cx('mx-auto block max-w-full object-contain', small ? 'max-h-[240px]' : 'max-h-[380px]')} />
           </button>
         </Framed>
       )
     if (embed.kind === 'video')
       return (
-        <Framed embed={embed}>
-          <video src={embed.url} controls preload="metadata" onError={failed} className="block max-h-[380px] w-full bg-black" />
+        <Framed embed={embed} small={small}>
+          <video src={embed.url} controls preload="metadata" onError={failed} className={cx('block w-full bg-black', small ? 'max-h-[240px]' : 'max-h-[380px]')} />
         </Framed>
       )
     if (embed.kind === 'audio')
       return (
-        <Framed embed={embed}>
+        <Framed embed={embed} small={small}>
           <span className="block p-3">
             <audio src={embed.url} controls preload="metadata" onError={failed} className="block h-10 w-full" />
           </span>
@@ -79,39 +126,54 @@ function Embed({ embed }: { embed: EmbeddedFile }) {
 }
 
 /** The line under a picture, a player or a page: its name, which opens the side panel, and the menu of the file. */
-function Framed({ embed, extra, children }: { embed: EmbeddedFile; extra?: ReactNode; children: ReactNode }) {
+function Framed({ embed, extra, small = false, children }: { embed: Shown; extra?: ReactNode; small?: boolean; children: ReactNode }) {
   const openPath = useOpenPath()
   const menu = (event: MouseEvent) => {
     event.preventDefault()
     void openPath(embed.path, 'menu')
   }
   return (
-    <span className={box} onContextMenu={menu}>
+    <span className={cx(box, small && 'my-0 w-full')} onContextMenu={menu}>
       {children}
       <span className="flex items-center gap-1 border-t border-line py-1 pl-3 pr-1.5">
         <button type="button" onClick={() => void openPath(embed.path)} title={`Open ${embed.path} in the side panel`} className="min-w-0 flex-1 cursor-pointer truncate text-left text-[12px] text-muted transition-colors hover:text-fg">
           {nameOf(embed.path)}
         </button>
         {extra}
-        <button type="button" onClick={menu} aria-label="More for this file" title="More" className={iconButton}>
-          <MoreHorizontal />
-        </button>
+        <More embed={embed} onMenu={menu} />
       </span>
     </span>
   )
 }
 
-/** A page is laid out as in a window of this size and then made small. */
-const PAGE = { width: 1280, height: 800 }
-const SANDBOX = 'allow-scripts allow-forms allow-modals allow-popups allow-pointer-lock'
+/** The menu of a file belongs to the computer; in the cloud there is the one thing to do with it. */
+function More({ embed, onMenu }: { embed: Shown; onMenu: (event: MouseEvent) => void }) {
+  const name = nameOf(embed.path)
+  if (noComputer())
+    return embed.source ? (
+      <SaveLink href={embed.source} name={name} label={`Save ${name}`} className={iconButton}>
+        <Download />
+      </SaveLink>
+    ) : null
+  return (
+    <button type="button" onClick={onMenu} aria-label="More for this file" title="More" className={iconButton}>
+      <MoreHorizontal />
+    </button>
+  )
+}
 
-function PageEmbed({ embed }: { embed: EmbeddedFile }) {
+/** A page is laid out as in a window of this size and then made small. On a phone it opens as wide as the phone. */
+const PAGE = { width: 1280, height: 800 }
+const PAGE_ON_PHONE = { width: 420, height: 262.5 }
+
+function PageEmbed({ embed }: { embed: Shown }) {
   const toast = useToast()
   const [url, setUrl] = useState(embed.url)
   const [large, setLarge] = useState(false)
   const [width, setWidth] = useState(0)
   const frame = useRef<HTMLSpanElement>(null)
   const name = nameOf(embed.path)
+  const page = isPhone() ? PAGE_ON_PHONE : PAGE
   useEffect(() => {
     const element = frame.current
     if (!element) return
@@ -140,14 +202,13 @@ function PageEmbed({ embed }: { embed: EmbeddedFile }) {
       <span ref={frame} className="group/page relative block aspect-[16/10] w-full overflow-hidden bg-white">
         {/* One page at a time: the small one would go on with its sound behind the large one. */}
         {url && !large && width > 0 && (
-          <iframe
+          <PageFrame
             src={url}
             title={name}
-            sandbox={SANDBOX}
             loading="lazy"
             tabIndex={-1}
             scrolling="no"
-            style={{ width: PAGE.width, height: PAGE.height, transform: `scale(${width / PAGE.width})` }}
+            style={{ ...page, transform: `scale(${width / page.width})` }}
             className="pointer-events-none absolute left-0 top-0 max-w-none origin-top-left border-0 bg-white"
           />
         )}
@@ -196,14 +257,14 @@ function LargePage({ url, name, onClose }: { url: string; name: string; onClose:
           <X />
         </button>
       </div>
-      <iframe ref={page} key={reload} src={url} title={name} sandbox={SANDBOX} className="min-h-0 w-full flex-1 border-0 bg-white" />
+      <PageFrame ref={page} key={reload} src={url} title={name} className="min-h-0 w-full flex-1 border-0 bg-white" />
     </div>,
     document.body,
   )
 }
 
 /** A program or any other file: what it is on the left, and play on the right when it runs. */
-function FileCard({ embed }: { embed: EmbeddedFile }) {
+function FileCard({ embed }: { embed: Shown }) {
   const openPath = useOpenPath()
   const run = useRun(embed.path)
   const command = commandOf(embed.path, embed.plan)
@@ -262,9 +323,7 @@ function FileCard({ embed }: { embed: EmbeddedFile }) {
             {run?.state === 'starting' ? <Loader2 className="animate-spin" /> : live ? <Square className="fill-current" /> : <Play className="translate-x-px fill-current" />}
           </button>
         ) : (
-          <button type="button" onClick={menu} aria-label="More for this file" title="More" className={iconButton}>
-            <MoreHorizontal />
-          </button>
+          <More embed={embed} onMenu={menu} />
         )}
       </span>
       {run && open && <Output path={embed.path} output={run.output} live={run.state === 'running'} />}

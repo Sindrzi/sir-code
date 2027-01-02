@@ -3,9 +3,12 @@ import { createContext, Fragment, useContext, useEffect, useMemo, useState, type
 
 import { likelyEnd, pathPieces, wholePath } from '../../shared/pathText'
 import { looksLikeFile } from '../../shared/fileKinds'
+import { openAttachmentPreview } from '../lib/attachmentPreview'
 import { chatOnScreen } from '../lib/chatTabs'
+import { findCloudFile } from '../lib/cloudFiles'
 import { cx } from '../lib/cx'
 import { desktop, type ServerPlan, type ServerStart } from '../lib/desktop'
+import { noComputer } from '../lib/transport'
 import { useToast } from './ui'
 
 /** The folder that paths of this chat are read from. Null for a chat without one. */
@@ -29,15 +32,20 @@ export function filePathFromHref(href?: string): string | null {
 
 type Found = { length: number; dir: boolean } | null
 const KEPT = 15_000
+/** Each look is a request to the service. */
+const KEPT_CLOUD = 5 * 60_000
 const asked = new Map<string, { at: number; answer: Promise<Found> }>()
 function findPath(text: string, base: string | null, chat: string): Promise<Found> {
   const files = desktop()?.files
-  if (!files?.find) return Promise.resolve(null)
+  const cloud = noComputer()
+  if (!files?.find && !cloud) return Promise.resolve(null)
   const key = `${chat}\n${base ?? ''}\n${text}`
   const known = asked.get(key)
-  if (known && Date.now() - known.at < KEPT) return known.answer
+  if (known && Date.now() - known.at < (cloud ? KEPT_CLOUD : KEPT)) return known.answer
   if (asked.size > 2_000) asked.clear()
-  const answer = files.find(text, base, chat).catch(() => null)
+  const answer: Promise<Found> = cloud
+    ? findCloudFile(chat, text.slice(0, likelyEnd(text))).then((found) => found && { length: likelyEnd(text), dir: false }, () => null)
+    : files!.find!(text, base, chat).catch(() => null)
   asked.set(key, { at: Date.now(), answer })
   return answer
 }
@@ -94,6 +102,7 @@ export function useOpenPath() {
   const chat = useContext(FileChat)
   const toast = useToast()
   return async (path: string, how: 'open' | 'menu' = 'open') => {
+    if (noComputer()) return openAttachmentPreview([{ label: path.split('/').at(-1) || path, mention: { kind: 'file', ref: path, place: { conversationId: chat } } }])
     const files = desktop()?.files
     if (!files) return toast('Open this file in the desktop app.', 'danger')
     try {
@@ -162,7 +171,7 @@ export function FileLink({ path, children }: { path: string; children: ReactNode
         onAuxClick={(event) => event.button === 1 && on('open')(event)}
         onContextMenu={on('menu')}
         draggable={false}
-        title={`Open ${path} in the side panel · right click for more`}
+        title={noComputer() ? `Open ${path}` : `Open ${path} in the side panel · right click for more`}
         className="cursor-pointer break-words rounded-[3px] font-medium text-accent underline decoration-accent/40 decoration-1 underline-offset-2 transition-colors hover:bg-accent-soft/60 hover:decoration-accent"
       >
         {children}

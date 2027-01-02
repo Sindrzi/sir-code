@@ -8,11 +8,13 @@ import { privateJson } from '../auth'
 import { savedChatgptModels } from '../chatgpt'
 import { accountAccess, accountStatus, connectModels, endAtOpenCode, pollSignIn, signOut, startSignIn } from '../opencodeAccount'
 import { checkOpenCodeKey, type KeyCheck } from '../opencodeApi'
+import { claudeStatus } from '../claudeAgent'
 import { now } from '../db'
 import { whenFree } from '../dbLock'
 import { askProvider, modelIds, storedModels } from '../modelList'
 import { isCloudflare } from '../cloudflareAi'
 import type { AppContext } from '../env'
+import { callService } from '../service'
 import { KeyStoreError, connectionRef, deleteSignIn, dropWithRow, enterTokens, goneRefs, keepKey, keyStore, keysPlace, moveKeys, mustClean, readKey, removeAllKeys } from '../keyStore'
 
 export const providers = new Hono<AppContext>()
@@ -85,6 +87,16 @@ providers.get('/', async (c) => {
   return privateJson(c, { items: rows.results.map((row) => toConnection(row, gone)), chatgpt, opencode, builtin: aiConfigured(c.env) })
 })
 
+/** Claude Agent: whether the person's Claude Code is there, signed in and new enough. */
+providers.get('/claude', async (c) => privateJson(c, await claudeStatus(c.env, c.req.query('again') === '1')))
+providers.put('/claude', async (c) => {
+  const { path } = await c.req.json<{ path?: unknown }>().catch(() => ({ path: undefined }))
+  if (typeof path !== 'string' || path.length > 1_000) return c.json({ error: 'Enter the path of the program.' }, 400)
+  const response = await callService(c.env, '/claude-agent/settings', { json: { path } }).catch(() => null)
+  if (!response?.ok) return c.json({ error: 'The Sir Code desktop app does not answer.' }, 503)
+  return privateJson(c, await response.json())
+})
+
 /** Lists a provider's models before anything is saved, so the form can offer them. */
 providers.post('/catalog', async (c) => {
   const input = await c.req.json<Record<string, unknown>>().catch(() => ({}) as Record<string, unknown>)
@@ -92,6 +104,8 @@ providers.post('/catalog', async (c) => {
   const preset = AI_PROVIDERS.find((entry) => entry.id === provider)
   const baseUrl = cleanBaseUrl(input.baseUrl) ?? cleanBaseUrl(preset?.baseUrl)
   if (!baseUrl) return c.json({ error: 'Enter the API base URL.' }, 400)
+  const refused = c.env.CLOUD?.refuse(baseUrl)
+  if (refused) return c.json({ error: refused }, 400)
   const apiKey = typeof input.apiKey === 'string' ? input.apiKey.trim() : ''
   try {
     const known = await checkOpenCodeKey(provider, baseUrl, apiKey)
@@ -111,6 +125,8 @@ providers.post('/', async (c) => {
   const preset = AI_PROVIDERS.find((entry) => entry.id === provider)
   const baseUrl = cleanBaseUrl(input.baseUrl) ?? cleanBaseUrl(preset?.baseUrl)
   if (!baseUrl) return c.json({ error: 'Enter the API base URL.' }, 400)
+  const refused = c.env.CLOUD?.refuse(baseUrl)
+  if (refused) return c.json({ error: refused }, 400)
   if (baseUrl.includes('ACCOUNT_ID')) return c.json({ error: 'Enter your Cloudflare Account ID.' }, 400)
   const apiKey = typeof input.apiKey === 'string' ? input.apiKey.trim() : ''
   if (apiKey.length > MAX_KEY || /\s/.test(apiKey)) return c.json({ error: 'That API key is not valid.' }, 400)

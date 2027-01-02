@@ -316,7 +316,7 @@ test('each error has a true sentence', async () => {
     [() => refused(403, 'permission_error', 'Not in this workspace.'), 'forbidden', 'Anthropic refused this request: Not in this workspace.'],
     [() => refused(404, 'not_found_error', 'model: x'), 'model_unavailable', 'Claude Opus 5.6 is not available to this key. Choose another model.'],
     [() => refused(413, 'request_too_large', 'Too large'), 'too_large', 'This request is too large for Claude. Send fewer or smaller pictures, or start a new chat.'],
-    [() => refused(400, 'invalid_request_error', 'prompt is too long: 1000500 tokens > 1000000 maximum'), 'refused', 'The request was refused: prompt is too long: 1000500 tokens > 1000000 maximum'],
+    [() => refused(400, 'invalid_request_error', 'prompt is too long: 1000500 tokens > 1000000 maximum'), 'context_full', 'This chat has filled what Claude Opus 5.6 can read at once. Use /compact, or start a new chat. (prompt is too long: 1000500 tokens > 1000000 maximum)'],
     [() => refused(500, 'api_error', 'Oops', { headers: NO }), 'unavailable', 'The model is unavailable right now. Try again shortly.'],
     [() => refused(504, 'timeout_error', 'Slow', { headers: NO }), 'timeout', 'The model took too long to answer.'],
     // An error can also come in the middle, with HTTP 200.
@@ -382,7 +382,7 @@ test('a level that is refused is left out once, and said', async () => {
   server.answers = [() => refused(400, 'invalid_request_error', 'effort is not supported'), say()]
   const { pieces, text } = await ask({ effort: 'max' })
   expect(text).toBe('Hello')
-  expect(pieces[0]).toEqual({ kind: 'notice', text: 'Claude Opus 5.6 refused the thinking level Max, so this reply uses its default.' })
+  expect(pieces[0]).toEqual({ kind: 'notice', about: 'level', text: 'Claude Opus 5.6 refused the thinking level Max, so this reply uses its default.' })
   expect(server.asked[1]!.body).not.toHaveProperty('output_config')
 })
 

@@ -5,6 +5,7 @@
 import type { ChatLaunch } from '../shared/types'
 import type { TaskRuntime } from './backgroundTasks'
 import type { Env } from './env'
+import { ownRequest } from './ownRequest'
 import { scopedValue } from './scope'
 
 const ORIGIN = 'http://sircode.internal'
@@ -19,9 +20,9 @@ const token = scopedValue(() => crypto.randomUUID() + crypto.randomUUID())
 export const isInternal = (headers: Headers): boolean => headers.get(HEADER) === token.get()
 
 const headlessRequest = (body: unknown): Request =>
-  new Request(`${ORIGIN}/api/chat`, {
+  ownRequest(ORIGIN, '/api/chat', {
     method: 'POST',
-    headers: { 'content-type': 'application/json', origin: ORIGIN, [HEADER]: token.get() },
+    headers: { 'content-type': 'application/json', [HEADER]: token.get() },
     body: JSON.stringify(body),
   })
 

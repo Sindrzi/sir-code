@@ -10,8 +10,9 @@ import { useChatDrop } from '../lib/chatDrag'
 import type { ChatState } from '../lib/chatState'
 import { cx } from '../lib/cx'
 import { useNewChatReplaces } from '../lib/newChats'
-import { isPhone } from '../lib/platform'
+import { byComputer } from '../lib/platform'
 import { chatCount, closedProjects, projectChats, projectsByActivity, setProjectClosed, sidebarChats } from '../lib/projects'
+import { noComputer } from '../lib/transport'
 import { ConversationRow } from './ConversationRow'
 import { useProjectDialogs } from './ProjectDialogs'
 import { Button, Menu, useToast } from './ui'
@@ -42,8 +43,8 @@ export function useProjectMenu(project: Project) {
   return [
     { label: 'Open', icon: <FolderOpen />, onSelect: () => navigate(`/projects/${project.id}`) },
     newChat,
-    { label: isPhone() ? 'Rename' : 'Edit', icon: <Pencil />, onSelect: () => edit(project) },
-    ...(isPhone() ? [] : [{ label: 'Delete', icon: <Trash2 />, danger: true, onSelect: () => remove(project) }]),
+    { label: byComputer() ? 'Rename' : 'Edit', icon: <Pencil />, onSelect: () => edit(project) },
+    ...(byComputer() ? [] : [{ label: 'Delete', icon: <Trash2 />, danger: true, onSelect: () => remove(project) }]),
   ]
 }
 
@@ -144,7 +145,7 @@ export function ProjectGroups({ projects, conversations, stateOf }: { projects: 
           All {sorted.length} projects
         </Link>
       )}
-      {projects?.length === 0 && <p className="px-3 pb-1 text-[12.5px] leading-snug text-faint">Chats that share a folder, instructions and secrets.</p>}
+      {projects?.length === 0 && <p className="px-3 pb-1 text-[12.5px] leading-snug text-faint">{noComputer() ? 'Chats that share instructions, files and memory.' : 'Chats that share a folder, instructions and secrets.'}</p>}
     </section>
   )
 }

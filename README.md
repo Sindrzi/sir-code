@@ -34,25 +34,42 @@ source or a terminal. The `.msi` runs the `.exe` without questions, for tools th
 install many computers. Neither is signed with a paid certificate, so Windows
 shows "unknown publisher" at the first start.
 
-- `bun run package` on Windows builds both into `release/out`; `--dir` stops at the
-  unpacked app on any system. `scripts/package.mjs` puts together what the app needs,
+On a Mac with Apple's own chip (M1 or later) it is the `.dmg`: drag the app to
+Applications. It has no paid Apple certificate either, so macOS stops the first
+start: open System Settings, Privacy & Security, and press "Open Anyway". After an
+update macOS may ask again for the microphone, screen recording or the keychain.
+There is no version for Intel Macs, because the library behind search by meaning
+has none.
+
+On Linux (64-bit Intel or AMD) `Sir-Code.AppImage` runs without installing: allow
+it to run as a program (`chmod +x`) and start it; it puts itself in the menu. The
+`.deb` is for Debian, Ubuntu and their relatives: `sudo apt install ./Sir-Code-x.y.z.deb`.
+
+- `bun run package` builds what the system it runs on installs, into `release/out`;
+  `--dir` stops at the unpacked app. `scripts/package.mjs` puts together what the app needs,
   `build/electron-builder.mjs` describes the installers and `build/installer.nsh` has
   their own pages: a desktop shortcut, "Update automatically", and what to keep when uninstalling.
 - To release: raise `version` in `package.json`, write its part in `CHANGELOG.md` and
   merge into `main`. `.github/workflows/installers.yml` builds, tries everything on a
-  real Windows (`scripts/tryInstaller.mjs`) and publishes the release.
+  real Windows (`scripts/tryInstaller.mjs`), macOS and Linux (`scripts/tryUnix.mjs`)
+  and publishes the release.
 - An installed copy runs the built Worker itself (`electron/server.mjs`) at
-  `localhost:41730` and keeps its database in `%APPDATA%\Sir Code\data`; an `.env`
+  `localhost:41730` and keeps its database in `%APPDATA%\Sir Code\data` (`~/Library/Application Support/Sir Code/data`
+  on a Mac, `~/.config/Sir Code/data` on Linux); an `.env`
   for model keys may stand in `%APPDATA%\Sir Code`. At the first start it offers the
   chats of a copy that ran from its source folder (`electron/moveData.mjs`), which
   stay there too. Before a new version opens the database, it keeps one copy in
   `data\backup`.
 - `electron/updates.mjs` looks for a new release at the start and every six hours.
-  With automatic updates it also downloads, and installs when the app quits.
+  With automatic updates it also downloads, and installs when the app quits. macOS
+  updates only apps with a paid certificate, so there `electron/macUpdater.mjs`
+  downloads, checks and swaps the app itself. The `.deb` is installed only from
+  "Restart and install", because the system asks for the password.
 - Closing the window leaves the app in the tray (`electron/background.mjs`): replies,
   scheduled tasks, the phone and a voice conversation go on. `--hidden` starts it
   without its window, `--quit` ends the one that runs; the start with the computer and the installer use them.
-- Uninstalling keeps everything unless the person clears a box
+- On a Mac and on Linux, Settings, Data, "Uninstall" removes the app
+  (`electron/uninstallApp.mjs`). Uninstalling keeps everything unless the person clears a box
   (`electron/uninstallData.mjs`). Files in the workspace are never removed.
 
 ## Model providers
@@ -92,6 +109,22 @@ whether a key is configured.
 `OPENAI_BASE_URL` optionally points the built-in API at another
 OpenAI-compatible endpoint. Do not add a `.dev.vars` file: when one exists,
 Wrangler stops reading `.env` and `.env.local`.
+
+### Claude Agent
+
+Claude Code, installed and signed in by the person, can write the replies of a
+chat. Sir Code starts it through the Claude Agent SDK, shows its steps, and asks
+for its tools by its own modes and rules. It is not part of the installers, and
+Sir Code never opens its sign-in or keeps a token of it. Until Anthropic's
+permission for other apps is settled it is off; `SIRCODE_CLAUDE_AGENT=1` or
+`{"enabled":true}` in `~/.sircode/claude-agent.json` turns it on for yourself.
+
+- `electron/claude-agent.mjs` finds and runs it, `src/worker/claudeAgent.ts` is
+  the reply. `claude_turns` links a message to its place in Claude Code's record.
+- "In Claude's cloud" (`electron/claude-cloud.mjs`) runs `claude --cloud` in a
+  pseudo terminal to start a session, and `claude -p … --cloud=<id>` to write to
+  it. Answers stay on Claude's page: there is no documented way to read them.
+- Tests use the real program with a stand-in API, and never an account.
 
 ### Voice and quick decisions
 
@@ -232,9 +265,53 @@ Plugins → Skills hides it from the agent. The files are read by
 
 ## Your phone
 
-The phone app shows the same Sir Code that runs on your computer: the same
-chats, tools and most settings. Nothing runs on the phone, and it is off until you
-turn it on.
+The phone app works in three ways, and Settings → Where it works changes between
+them. Each has its own chats, keys and settings.
+
+### On the phone itself, as a guest
+
+No account and no computer: the whole agent runs in the app, with your own key of an
+AI provider. Chats, projects, memory, web search, pictures, documents, charts, web
+pages and short Python programs work; commands and folders of code do not. Your
+messages go to your provider and to nobody else, and what the agent looks for on the
+web to Exa, or to the search API you add in Settings → Search.
+
+- The chats and keys are only on the phone. Deleting the app or losing the phone
+  loses them; they are not in Android's backup. A chat can be exported. All files of
+  the chats together may take 500 MB.
+- The keys are encrypted, and what opens them is in the Android Keystore.
+- Android puts an app to sleep soon after you leave it. A reply then pauses and goes
+  on when you open the app.
+- Who signs in later can bring the chats along (`src/app/remote/bring.ts`): a copy
+  goes into the account, with pictures, files and projects. Keys, memory and settings
+  stay with the guest. It can be done again at any time. Nothing in the account is
+  lost: a chat that went on in both is kept twice.
+
+It is the same code as in the cloud and on the computer (`src/worker/`), in a worker
+of the page with SQLite in the page's own storage: `mobile/src/engine.ts` and
+`src/worker/phone/`. Android can empty that storage when the phone is almost full, so
+a second copy of the database is in the app's own files.
+
+### In the cloud, with an account
+
+The agent works at the service: chats, web search, pictures,
+documents, charts and web pages, but no commands and no folders of code. You add
+the keys of your AI providers on the phone; the service keeps them encrypted, uses
+them, and can read the chats it answers. Replies go on for two minutes after the
+app is closed, and then when it is open again.
+
+In both, short Python programs run on the phone (`src/app/remote/python.ts`), in a frame
+without an origin and without network that gets only copies of the chat's files.
+Python comes with the app; a package such as pandas or python-docx is downloaded
+once, and used only when its hash is the one the app knows. There are no other
+programs there, so no ffmpeg.
+
+The service is `src/worker/cloud/`, and `cloud/README.md` says how to run it.
+
+### With your computer
+
+The phone shows the same Sir Code that runs on your computer: the same
+chats, tools and most settings. It is off until you turn it on.
 
 1. In the desktop app open Settings → Phone and turn it on.
 2. Choose Connect a phone and scan the code with the phone app. The code works
@@ -264,6 +341,56 @@ shows the phone's screens.
 `electron/remote/` is the computer's end, and `routes.mjs` there lists what a
 phone may ask for; `tests/remoteRoutes.test.ts` fails when a route of the server
 is not on it. `tests/remoteEndToEnd.test.ts` goes from pairing to removal.
+
+## Account and sync
+
+At the first start you go on as a guest or make an account. As a guest everything
+works as it did: the chats are on this computer, and nothing of them is anywhere
+else. An account can be made at any time, in Settings → Account.
+
+The same chats on several computers, one place at a time (Settings → Sync):
+
+| Place | Who can read the chats there |
+| --- | --- |
+| Your account: signing in with Google, Apple or a code by e-mail | The chats are encrypted, but the service has the key. Whoever runs it could read them. |
+| Wi-Fi: one computer keeps them, the others enter its code | Only computers with the code. It works while both are on, in the same network, on port 4321. |
+| A folder, also one that Google Drive, OneDrive, iCloud or Dropbox keeps the same | Only who has your password for the chats. |
+| WebDAV, as in Nextcloud | Only who has your password for the chats. |
+| S3 storage, as Cloudflare R2 | Only who has your password for the chats. |
+
+- Messages with their pictures, titles, the model, pins, the archive and the name of
+  the project go along. API keys, secrets, connections, permissions, folders and
+  the files of your projects do not.
+- A round runs every minute, every five while the window is hidden. A chat that
+  works waits.
+- A chat continued on two computers at once is kept twice; the copy has the name of
+  the other computer. A deleted chat is deleted everywhere, unless someone wrote
+  in it after that.
+- Nobody can bring the password back. The chats on your computers stay.
+
+`electron/sync/` has all of it: `engine.mjs` and `fuller.mjs` compare and decide, `stores.mjs`,
+`lan.mjs` and `account.mjs` are the places, `seal.mjs` encrypts. The service behind
+the accounts is `src/worker/cloud/`; `cloud/README.md` says how to run your own.
+A build knows its address from `service` in package.json. While that is empty, the
+app says that accounts are not open yet.
+
+## Chat and Code
+
+A new chat is one of two kinds, chosen above its first message. It keeps its kind.
+
+- **Code** works as the rest of this page says: in a folder or on the whole
+  computer, with commands, terminals, the browser and git.
+- **Chat** has files, web search, pages and documents, pictures, OCR, speech,
+  your history, notes and helpers. It has no commands, programs, browser or
+  control of the computer. Its files are in `chats/<chat id>` in the workspace
+  and nothing else is open to it, in every mode and whatever it is told by a page
+  it reads; the file service itself refuses the rest. Writing its own files does
+  not ask. In a project it has the instructions and memory, not the folder or its
+  `SIR.md`. Your MCP servers and own tools are there too, with their usual
+  questions: those do what they do on your computer.
+
+Chats that an agent makes are of its own kind. Giving work from a Chat to a Code
+chat asks you. Claude Agent needs Code.
 
 ## Modes
 
@@ -443,7 +570,7 @@ for it; `bun run preview` does that when it starts.
 
 Every `/api/*` route is scoped by `owner_sub`, which is the local user unless an
 optional session is present; mutations must also be same-origin. The Worker refuses
-any model that is not allowed, caps messages at `MAX_MESSAGE_CHARS`, summarises
-history past `MAX_CONTEXT_MESSAGES` instead of dropping it, and allows
-`DAILY_MESSAGE_LIMIT` replies per UTC day. Personalised responses are
+any model that is not allowed, caps messages at `MAX_MESSAGE_CHARS`, has the
+chat's model sum up a conversation before its window is full (`compact.ts`), and allows
+`DAILY_MESSAGE_LIMIT` replies per UTC day (none for a guest on the phone). Personalised responses are
 `Cache-Control: private, no-store`.

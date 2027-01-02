@@ -7,60 +7,26 @@
 // [msg:id], so a later read can ask for it exactly.
 
 import { fold } from '../shared/fold'
+import { authorAsked, authorOf, authorSql, clean, clipped, field, line, occurrences, parseTerms, part, period, when, whole, zoneNow, type Terms } from './historyQuery'
 import { holds } from './textMatch'
 import type { ToolOutcome } from './tools'
 
 const MAX_LIMIT = 50
+const MAX_LISTED = 200
 const CANDIDATES = 600
 const OUTPUT_CHARS = 24_000
-const MESSAGE_CHARS = 4_000
+/** A message of a person fits whole. */
+const MESSAGE_CHARS = 8_000
+const LINE_CHARS = 200
 
-const clean = (value: unknown, max: number) => (typeof value === 'string' ? value.replace(/\r\n?/g, '\n').trim().slice(0, max) : '')
-const field = (input: unknown, key: string) => (input && typeof input === 'object' ? (input as Record<string, unknown>)[key] : undefined)
-const lower = fold
-const when = (at: number) => new Date(at).toISOString().slice(0, 16).replace('T', ' ')
+type Row = { id: string; role: string; kind: string; content: string; created_at: number }
 
-const occurrences = (haystack: string, needle: string) => {
-  if (!needle) return 0
-  let count = 0
-  let at = 0
-  while ((at = haystack.indexOf(needle, at)) !== -1) {
-    count++
-    at += needle.length
-    if (count > 20) break
-  }
-  return count
-}
-
-const bounds = (value: unknown): number | undefined => {
-  if (typeof value === 'number' && Number.isFinite(value)) return value
-  if (typeof value === 'string' && value.trim()) {
-    const parsed = Date.parse(value)
-    if (Number.isFinite(parsed)) return parsed
-  }
-  return undefined
-}
-
-type Terms = { phrase: string; terms: string[] }
-
-/** Quoted parts stay together; the remaining words are the ranked terms. */
-const parseTerms = (query: string): Terms => {
-  const quoted = [...query.matchAll(/"([^"]{2,160})"/g)].map((match) => lower(match[1].trim()))
-  const phrase = quoted[0] ?? ''
-  const rest = query.replace(/"[^"]*"/g, ' ')
-  const terms = [...new Set(rest.split(/\s+/).map((term) => lower(term.trim())).filter((term) => term.length >= 2))].slice(0, 8)
-  return { phrase, terms }
-}
-
-type Row = { id: string; role: string; content: string; created_at: number }
-
-const block = (row: Row) => {
-  const body = row.content.length > MESSAGE_CHARS ? `${row.content.slice(0, MESSAGE_CHARS).trimEnd()}…` : row.content.trim()
-  return `${row.role === 'user' ? 'User' : 'Assistant'} (${when(Number(row.created_at))}) [msg:${row.id}]:\n${body}`
-}
+const head = (row: Row, zone: string) => `${authorOf(row)} (${when(Number(row.created_at), zone)}) [msg:${row.id}]`
+const block = (row: Row, zone: string) => `${head(row, zone)}:\n${clipped(row.content, MESSAGE_CHARS)}`
+const listed = (row: Row, zone: string) => `- ${head(row, zone)} ${line(row.content, LINE_CHARS)}`
 
 function score(row: Row, terms: Terms, mode: 'ranked' | 'quick' | 'exact', match: 'all' | 'any'): number | null {
-  const body = lower(row.content)
+  const body = fold(row.content)
   if (mode !== 'quick' && terms.terms.length) {
     const present = terms.terms.filter((term) => body.includes(term)).length
     if (match === 'all' ? present !== terms.terms.length : present === 0) return null
@@ -80,14 +46,16 @@ async function exactMessage(
   conversationId: string,
   messageId: string,
   context: number,
+  offset: number,
+  zone: string,
 ): Promise<ToolOutcome> {
   if (!context) {
     const row = await db
-      .prepare(`SELECT id, role, content, created_at FROM messages WHERE owner_sub = ? AND conversation_id = ? AND id = ?`)
+      .prepare(`SELECT id, role, kind, content, created_at FROM messages WHERE owner_sub = ? AND conversation_id = ? AND id = ?`)
       .bind(owner, conversationId, messageId)
       .first<Row>()
     if (!row) return { output: `No message with id ${messageId} is in this chat. Use search_chats or read_history to find its id.` }
-    return { output: `Exact message from this chat:\n\n${block(row)}` }
+    return { output: `Exact message from this chat:\n\n${head(row, zone)}:\n${part(row.content, offset, OUTPUT_CHARS)}` }
   }
 
   const target = await db
@@ -98,7 +66,7 @@ async function exactMessage(
   const before = (
     await db
       .prepare(
-        `SELECT id, role, content, created_at, rowid AS rid FROM messages
+        `SELECT id, role, kind, content, created_at, rowid AS rid FROM messages
          WHERE owner_sub = ? AND conversation_id = ? AND content <> ''
            AND (created_at < ? OR (created_at = ? AND rowid <= ?))
          ORDER BY created_at DESC, rowid DESC LIMIT ?`,
@@ -109,7 +77,7 @@ async function exactMessage(
   const after = (
     await db
       .prepare(
-        `SELECT id, role, content, created_at, rowid AS rid FROM messages
+        `SELECT id, role, kind, content, created_at, rowid AS rid FROM messages
          WHERE owner_sub = ? AND conversation_id = ? AND content <> ''
            AND (created_at > ? OR (created_at = ? AND rowid > ?))
          ORDER BY created_at ASC, rowid ASC LIMIT ?`,
@@ -119,18 +87,18 @@ async function exactMessage(
   ).results ?? []
   const rows = [...before.reverse(), ...after]
   return {
-    output: `Message ${messageId} with ${context} message${context === 1 ? '' : 's'} of context on each side:\n\n${rows.map(block).join('\n\n')}`,
+    output: `Message ${messageId} with ${context} message${context === 1 ? '' : 's'} of context on each side:\n\n${rows.map((row) => block(row, zone)).join('\n\n')}`,
   }
 }
 
 export async function runHistoryTool(db: D1Database, owner: string, conversationId: string, name: string, input: unknown): Promise<ToolOutcome | null> {
   if (name !== 'read_history') return null
+  const zone = zoneNow()
+  const offset = whole(field(input, 'offset'), 0, Number.MAX_SAFE_INTEGER, 0)
 
   const messageId = clean(field(input, 'messageId'), 100)
   if (messageId) {
-    const askedContext = Number(field(input, 'context'))
-    const context = Number.isFinite(askedContext) ? Math.min(10, Math.max(0, Math.trunc(askedContext))) : 0
-    return exactMessage(db, owner, conversationId, messageId, context)
+    return exactMessage(db, owner, conversationId, messageId, whole(field(input, 'context'), 0, 10, 0), offset, zone)
   }
 
   const query = clean(field(input, 'query'), 300)
@@ -138,10 +106,10 @@ export async function runHistoryTool(db: D1Database, owner: string, conversation
   const mode: 'ranked' | 'quick' | 'exact' =
     requestedMode === 'quick' || requestedMode === 'exact' ? requestedMode : 'ranked'
   const match = field(input, 'match') === 'any' ? 'any' : 'all'
-  const requestedRole = field(input, 'role')
-  const role = requestedRole === 'user' || requestedRole === 'assistant' ? requestedRole : ''
-  const from = bounds(field(input, 'from'))
-  const to = bounds(field(input, 'to'))
+  const author = authorAsked(field(input, 'role'))
+  const within = period(input, zone)
+  if ('error' in within) return within
+  const { from, to } = within
   const requestedOrder = field(input, 'order')
   const order: 'ranked' | 'newest' | 'oldest' =
     requestedOrder === 'newest' || requestedOrder === 'oldest' || requestedOrder === 'ranked'
@@ -149,20 +117,15 @@ export async function runHistoryTool(db: D1Database, owner: string, conversation
       : query
         ? 'ranked'
         : 'newest'
-  const askedLimit = Number(field(input, 'limit'))
-  const limit = Number.isFinite(askedLimit) ? Math.min(MAX_LIMIT, Math.max(1, Math.trunc(askedLimit))) : 20
-  const askedOffset = Number(field(input, 'offset'))
-  const offset = Number.isFinite(askedOffset) ? Math.max(0, Math.trunc(askedOffset)) : 0
+  const list = field(input, 'view') === 'list'
+  const limit = whole(field(input, 'limit'), 1, list ? MAX_LISTED : MAX_LIMIT, list ? 100 : 20)
   if (mode === 'exact' && !query) return { error: 'Exact search needs a phrase in query.' }
 
   const parsed = parseTerms(query)
   const exactNeedle = parsed.phrase || query.replace(/^"|"$/g, '')
   const where = [`owner_sub = ?`, `conversation_id = ?`, `content <> ''`]
   const bindings: unknown[] = [owner, conversationId]
-  if (role) {
-    where.push('role = ?')
-    bindings.push(role)
-  }
+  if (author) where.push(authorSql(author))
   if (from !== undefined) {
     where.push('created_at >= ?')
     bindings.push(from)
@@ -179,52 +142,59 @@ export async function runHistoryTool(db: D1Database, owner: string, conversation
   }
   if (mode === 'quick') where.push(wanted(query))
   else if (mode === 'exact') where.push(wanted(exactNeedle))
-  else if (candidates.length) where.push(`(${candidates.map(wanted).join(' OR ')})`)
+  else if (candidates.length) where.push(`(${candidates.map(wanted).join(match === 'all' ? ' AND ' : ' OR ')})`)
 
-  const rows = await db
-    .prepare(
-      `SELECT id, role, content, created_at FROM messages
-       WHERE ${where.join(' AND ')}
-       ORDER BY created_at DESC, rowid DESC LIMIT ?`,
-    )
-    .bind(...bindings, CANDIDATES)
-    .all<Row>()
+  // Without a query every message counts, so the database counts and turns the pages.
+  const paged = !query
+  const direction = order === 'oldest' ? 'ASC' : 'DESC'
+  const rows =
+    (
+      await db
+        .prepare(
+          `SELECT id, role, kind, content, created_at FROM messages
+           WHERE ${where.join(' AND ')}
+           ORDER BY created_at ${direction}, rowid ${direction} LIMIT ? OFFSET ?`,
+        )
+        .bind(...bindings, paged ? limit : CANDIDATES, paged ? offset : 0)
+        .all<Row>()
+    ).results ?? []
   const scored: Array<{ row: Row; score: number }> = []
-  for (const row of rows.results ?? []) {
+  for (const row of rows) {
     const value = query ? score(row, parsed, mode, match) : 1
     if (value === null) continue
     scored.push({ row, score: value })
   }
   if (order === 'ranked') scored.sort((a, b) => b.score - a.score || Number(b.row.created_at) - Number(a.row.created_at))
-  else if (order === 'oldest') scored.sort((a, b) => Number(a.row.created_at) - Number(b.row.created_at))
-  else scored.sort((a, b) => Number(b.row.created_at) - Number(a.row.created_at))
+  const total = paged
+    ? Number((await db.prepare(`SELECT COUNT(*) AS n FROM messages WHERE ${where.join(' AND ')}`).bind(...bindings).first<{ n: number }>())?.n ?? 0)
+    : scored.length
 
-  if (!scored.length) {
+  if (!total) {
     return {
       output: query
         ? `No message in this chat matched ${mode === 'exact' ? 'the exact phrase' : 'the query'} “${query}”. Try mode "quick", match "any", or a shorter phrase.`
-        : 'There are no earlier messages in this chat.',
+        : author || from !== undefined || to !== undefined ? 'No message in this chat fits that role and time.' : 'There are no earlier messages in this chat.',
     }
   }
-  const page = scored.slice(offset, offset + limit)
+  const page = paged ? scored : scored.slice(offset, offset + limit)
   if (!page.length) {
-    return { output: `Only ${scored.length} matching message${scored.length === 1 ? '' : 's'} were found; offset ${offset} is past the end.` }
+    return { output: `Only ${total} matching message${total === 1 ? '' : 's'} were found; offset ${offset} is past the end.` }
   }
   const blocks: string[] = []
   let size = 0
   for (const item of page) {
-    const next = block(item.row)
+    const next = list ? listed(item.row, zone) : block(item.row, zone)
     if (blocks.length && size + next.length > OUTPUT_CHARS) break
     blocks.push(next)
     size += next.length
   }
   const shown = offset + blocks.length
-  const left = scored.length - shown
+  const left = total - shown
   const orderLabel = order === 'ranked' ? 'best match first' : order === 'newest' ? 'newest first' : 'oldest first'
-  const scanning = (rows.results?.length ?? 0) >= CANDIDATES ? ` Scanned the newest ${CANDIDATES} matching messages; narrow the query for older material.` : ''
+  const scanning = !paged && rows.length >= CANDIDATES ? ` Scanned the ${order === 'oldest' ? 'oldest' : 'newest'} ${CANDIDATES} matching messages; narrow the query or the dates for the rest.` : ''
   const header = query
-    ? `${scored.length} message${scored.length === 1 ? '' : 's'} in this chat matched “${query}” (${mode}${mode === 'ranked' ? `, ${match} terms` : ''}). Showing ${offset + 1}–${shown}, ${orderLabel}.${scanning}`
-    : `${scored.length} message${scored.length === 1 ? '' : 's'} in this chat. Showing ${offset + 1}–${shown}, ${orderLabel}.${scanning}`
+    ? `${total} message${total === 1 ? '' : 's'} in this chat matched “${query}” (${mode}${mode === 'ranked' ? `, ${match} terms` : ''}). Showing ${offset + 1}–${shown}, ${orderLabel}.${scanning}`
+    : `${total} message${total === 1 ? '' : 's'} in this chat. Showing ${offset + 1}–${shown}, ${orderLabel}. Times are ${zone}.${scanning}`
   const footer = left > 0 ? `\n\n${left} more: call read_history again with offset ${shown}.` : ''
-  return { output: `${header}\n\n${blocks.join('\n\n')}${footer}` }
+  return { output: `${header}\n\n${blocks.join(list ? '\n' : '\n\n')}${footer}` }
 }

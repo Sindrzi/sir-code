@@ -240,6 +240,8 @@ export function createKeyStore({ platform = process.platform, load = loadKeyring
     /** Every entry of the app, when it is uninstalled and the person wants none kept. */
     clearAll: () =>
       inTurn(async () => {
+        // One that hangs would keep the uninstalling from ending.
+        await usable()
         const { findCredentialsAsync } = await keyring()
         for (const { account } of await findCredentialsAsync(SERVICE)) await drop(account)
       }),

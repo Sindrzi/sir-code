@@ -19,6 +19,7 @@ import {
   isOpenCode,
   normalizeProviderId,
   parseChatgptModelId,
+  parseClaudeAgentModelId,
   parseProviderModelId,
   paysFromBalance,
   type EffortLevel,
@@ -29,14 +30,17 @@ import type { ChatGptList, ChatGptModel, ToolCall, TokenUsage } from '../shared/
 import { MODEL_REFUSED, SIGN_IN_ENDED, chatgptBody, chatgptError, chatgptFailure, readChatgptModels, savedChatgptModels, storedChatgptModels } from './chatgpt'
 import type { Env } from './env'
 import { MESSAGES_HEADERS, messagesBody, readMessages } from './messagesApi'
-import { NO_THINKING, RETRY_AFTER, catalogOf, readModelList, takesLevel, type Capabilities, type MultiplierRule, type Price, type Thinking } from './modelCatalog'
+import { NO_THINKING, RETRY_AFTER, catalogOf, readModelList, takesLevel, type Capabilities, type FastMode, type MultiplierRule, type Price, type Thinking } from './modelCatalog'
 import { claudeComplete } from './claude'
+import { claudeTarget } from './claudeAgent'
 import { claudeCapabilities } from './claudeModels'
-import { AiError, DEADLINE, cutOff, jsonEvents, notRun, toToolCall, type Signals } from './modelStream'
+import { AiError, DEADLINE, contextFull, cutOff, isTooLong, jsonEvents, notRun, toToolCall, type Signals } from './modelStream'
 import { isHeld, takeLock } from './dbLock'
 import { KeyStoreError, WAIT_FOR_RENEWAL, readKey, readTokens, renewedTokens, storeRenewed } from './keyStore'
 import { accountAccess } from './opencodeAccount'
 import { reasonOf, type Asked } from './providerReason'
+import { isFastTier, modesOf } from './modes'
+import { persistentRound, type Persistent } from './persistent'
 import { readResponses, responsesBody } from './responsesApi'
 import { scoped } from './scope'
 import { applyThinking, endpointOf } from './thinking'
@@ -69,10 +73,10 @@ export type Piece =
   | { kind: 'reasoning'; text: string }
   | { kind: 'tool'; tool: ToolCall }
   /** What this round spent, sent once at the end when the API reports it. */
-  /** `partial`: the reply ended before its last counts came. */
-  | { kind: 'usage'; usage: TokenUsage; partial?: true }
-  /** Something the person should know about this reply, such as a level the model refused. */
-  | { kind: 'notice'; text: string }
+  /** `partial`: the reply ended before its last counts came. `served`: the tier or speed it was served at, as the API calls it. */
+  | { kind: 'usage'; usage: TokenUsage; partial?: true; served?: string }
+  /** Something the person should know about this reply: a level or Fast that was refused, which the rest of the reply goes without. */
+  | { kind: 'notice'; text: string; about: 'level' | 'fast' | 'persistent' }
   /** The blocks of Claude's answer exactly as they came, once at the end of a round. */
   | { kind: 'wire'; content: unknown[] }
 
@@ -94,7 +98,8 @@ export type ModelTarget = {
   model: string
   /** What people call it, when the account's own list says. */
   name?: string
-  kind: 'builtin' | 'compatible' | 'chatgpt' | 'anthropic'
+  /** 'agent': the person's own Claude Code, which takes whole replies and no single requests (claudeAgent.ts). */
+  kind: 'builtin' | 'compatible' | 'chatgpt' | 'anthropic' | 'agent'
   /** What the model can do, when the connection keeps that itself. */
   known?: Capabilities
   /** What the person calls the connection. */
@@ -138,7 +143,7 @@ export const builtinTarget = (env: Env, model: string): ModelTarget => ({
 })
 
 /**
- * What writes titles and summaries: the cheap built-in model, or the chat's own
+ * What writes titles: the cheap built-in model, or the chat's own
  * when the built-in API has no key, as after signing in with OpenCode only.
  */
 export const upkeepModel = (env: Env, own: ModelTarget): ModelTarget => (env.OPENAI_API_KEY ? builtinTarget(env, SUMMARY_MODEL) : own)
@@ -283,6 +288,7 @@ export async function missingChatgptModel(env: Env, owner: string, value: unknow
 export async function resolveModel(env: Env, owner: string, value: unknown): Promise<ModelTarget | null> {
   if (typeof value !== 'string' || !value) return null
   if (isModelId(value)) return builtinTarget(env, value)
+  if (parseClaudeAgentModelId(value)) return claudeTarget(env, value)
   const provider = parseProviderModelId(value)
   if (provider) {
     if (!env.DB) return null
@@ -395,7 +401,9 @@ export type Described = Pick<ModelTarget, 'kind' | 'provider' | 'account' | 'bas
 
 /** The capabilities of a resolved model: from its provider's list, or from models.dev. */
 export async function capabilitiesOf(env: Env, target: Described): Promise<Capabilities | undefined> {
-  const known = await listedCapabilities(env, target)
+  const listed = await listedCapabilities(env, target)
+  const { fast: _, ...rest } = listed ?? ({} as Capabilities)
+  const known = listed && { ...rest, ...(await modesOf(env, target, listed)) }
   return known?.thinking?.off && keepsThinking(target) ? { ...known, thinking: { ...known.thinking, off: null } } : known
 }
 
@@ -414,7 +422,7 @@ async function listedCapabilities(env: Env, target: Described): Promise<Capabili
   return target.kind === 'chatgpt' ? { ...known, ...named, cost: { input: 0, cached: 0, output: 0 }, priced: false } : known
 }
 
-const headers = (target: ModelTarget, session?: string): HeadersInit => {
+export const requestHeaders = (target: ModelTarget, session?: string): HeadersInit => {
   if (!target.apiKey && target.kind !== 'compatible') {
     throw new AiError(
       'not_configured',
@@ -480,6 +488,11 @@ export function costOf(price: Price, usage: TokenUsage, factor = 1): number {
   const written = price.cacheWrite === undefined ? 0 : Math.min(Math.max(0, usage.cacheWrite ?? 0), usage.prompt - cached)
   const fresh = Math.max(0, usage.prompt - cached - written)
   return ((fresh * price.input + written * (price.cacheWrite ?? 0) + cached * price.cached + usage.completion * price.output) / 1_000_000) * factor
+}
+
+/** Dollars for one request, at the speed it was served at. */
+export function requestCost({ cost, fast, multipliers }: Pick<Capabilities, 'cost' | 'fast' | 'multipliers'>, usage: TokenUsage): number {
+  return costOf((usage.fast && fast?.price) || cost, usage, multiplierAt(multipliers))
 }
 
 type ApiUsage = {
@@ -589,7 +602,7 @@ export type Sending = { once?: boolean; onSent?: () => void; onRefused?: () => v
  * a dropped connection — with a short backoff. Retrying is only safe before the
  * answer starts streaming, which is exactly where this sits.
  */
-async function send(
+export async function send(
   target: ModelTarget,
   url: string,
   body: Record<string, unknown>,
@@ -598,7 +611,7 @@ async function send(
 ): Promise<Response | null> {
   const attempts = signals.once ? 1 : ATTEMPTS
   // Outside the tries: a missing key is no connection that failed, and trying again does not help.
-  const head = { ...headers(target, signals.session), ...extra }
+  const head = { ...requestHeaders(target, signals.session), ...extra }
   let last: AiError | null = null
   for (let attempt = 1; attempt <= attempts; attempt++) {
     if (attempt > 1) await sleep(400 * (attempt - 1) ** 2)
@@ -671,7 +684,7 @@ const isKeyOff = (code: string, said: string) =>
 const isAboutApp = (said: string) => !said || /\b(?:clients?|apps?)\b|\b(?:only|within|inside|use|through)\b.*\bopencode\b/i.test(said)
 
 /** Turns an API failure into something safe to show. Never includes the key. */
-async function failure(response: Response, target: ModelTarget, capabilities?: Capabilities): Promise<AiError> {
+export async function failure(response: Response, target: ModelTarget, capabilities?: Capabilities): Promise<AiError> {
   let code = ''
   let detail = ''
   let usedUp = false
@@ -704,6 +717,7 @@ async function failure(response: Response, target: ModelTarget, capabilities?: C
   // Waiting a moment does not help here, unlike with too many requests at once.
   if (status === 429 && usedUp) return new AiError('plan_limit', 'The usage limit of this model’s plan is reached.', 429)
   if (status === 429) return new AiError('busy', 'The model is busy. Try again in a moment.', 429)
+  if (status === 413 || ((status === 400 || status === 422) && isTooLong(code, detail))) return contextFull(capabilities?.name ?? target.name ?? target.model, detail)
   if (status === 400 || status === 422) return new AiError('refused', detail ? `The request was refused: ${detail}` : 'The request was refused.', 400)
   return new AiError('unavailable', 'The model is unavailable right now. Try again shortly.', 503)
 }
@@ -715,10 +729,12 @@ async function* chatgptComplete(
   input: { messages: ChatMessage[]; tools?: ToolDef[]; signal?: AbortSignal } & Sending,
   level: EffortLevel | undefined,
   thinking: Thinking | undefined,
+  fast: FastMode | undefined,
 ): AsyncGenerator<Piece, ToolCall[]> {
   const { owner } = target
   const body = chatgptBody(target.model, input.messages, input.tools)
   applyThinking(body, target, thinking, level, 'responses')
+  Object.assign(body, fast?.body)
   try {
     const response = await sendChatgpt(env, target, body, input)
     // A long thought has no deadline: OpenAI ends what takes too long.
@@ -807,7 +823,13 @@ export async function* complete(env: Env, input: ModelCall): AsyncGenerator<Piec
   }
 }
 
-export type ModelCall = { model: ModelId | ModelTarget; messages: ChatMessage[]; tools?: ToolDef[]; signal?: AbortSignal; session?: string; effort?: string } & Sending
+export type ModelCall = { model: ModelId | ModelTarget; messages: ChatMessage[]; tools?: ToolDef[]; signal?: AbortSignal; session?: string; effort?: string; /** Asks for Fast, where the model has it. */ fast?: boolean; /** The run this is a step of. */ persistent?: Persistent } & Sending
+
+/** What an API said about a request it refused, to stand in a sentence. */
+const reasonIn = ({ message }: AiError) => {
+  const said = /^The request was refused: (.+?)\.?$/s.exec(message)?.[1]
+  return said ? ` (${said})` : ''
+}
 
 async function* answer(env: Env, input: ModelCall): AsyncGenerator<Piece, ToolCall[]> {
   let target = typeof input.model === 'string' ? builtinTarget(env, input.model) : input.model
@@ -830,32 +852,55 @@ async function* answer(env: Env, input: ModelCall): AsyncGenerator<Piece, ToolCa
   // The default stop sends nothing and leaves the choice to the model.
   const wanted = input.effort && input.effort !== DEFAULT_EFFORT && isEffortLevel(input.effort) ? input.effort : undefined
   const level = wanted && takesLevel(capabilities?.thinking, wanted) && !(wanted === 'none' && keepsThinking(target)) ? wanted : undefined
-  let round = request(env, target, input, capabilities, level)
-  let step: IteratorResult<Piece, ToolCall[]>
-  let refused = false
-  try {
-    step = await round.next()
-  } catch (error) {
-    if (!level || !(error instanceof AiError) || error.code !== 'refused') throw error
-    // Perhaps it is the level it does not want. Once without it; an error of its own then says what is wrong.
-    round = request(env, target, input, capabilities, undefined)
-    step = await round.next()
-    refused = true
+  const { persistent } = input
+  if (persistent && capabilities?.persistent) {
+    try {
+      return yield* persistentRound(target, { ...input, tools: capabilities.tools === false ? undefined : input.tools }, capabilities, persistent)
+    } catch (error) {
+      // Nothing was begun: this key may not have it, which should not keep the person from an answer.
+      if (!(error instanceof AiError) || error.code !== 'refused' || persistent.run.responses.length) throw error
+      yield { kind: 'notice', about: 'persistent', text: `Persistent mode was refused${reasonIn(error)}, so this is an ordinary reply.` }
+    }
   }
+  const fast = input.fast ? capabilities?.fast : undefined
+  const name = capabilities?.name ?? target.model
+  /** How else to ask when it is turned away: at the usual speed, then without the level. */
+  const others = [...(fast ? [{ level, fast: undefined }] : []), ...(level ? [{ level: undefined, fast: undefined }] : [])]
+  let asked: { level: EffortLevel | undefined; fast: FastMode | undefined } = { level, fast }
+  let round = request(env, target, input, capabilities, level, fast)
+  let step: IteratorResult<Piece, ToolCall[]>
+  let noFast = ''
+  for (;;) {
+    try {
+      step = await round.next()
+      break
+    } catch (error) {
+      const next = others.shift()
+      // Perhaps it is the level or the speed it does not want; an error without them says what is wrong.
+      // Fast has a limit of its own, so the usual speed may be free when it is not.
+      if (!next || !(error instanceof AiError) || !(error.code === 'refused' || (asked.fast && error.code === 'busy'))) throw error
+      if (asked.fast) noFast = error.code === 'busy' ? 'Fast is at its limit right now' : `Fast was refused${reasonIn(error)}`
+      asked = next
+      round = request(env, target, input, capabilities, next.level, next.fast)
+    }
+  }
+  const refused = Boolean(level && !asked.level)
   try {
-    if (refused) yield { kind: 'notice', text: `${capabilities?.name ?? target.model} refused the thinking level ${effortLabel(level!)}, so this reply uses its default.` }
+    if (noFast) yield { kind: 'notice', about: 'fast', text: `${noFast}, so the rest of this reply is written at the usual speed and price.` }
+    if (refused) yield { kind: 'notice', about: 'level', text: `${name} refused the thinking level ${effortLabel(level!)}, so this reply uses its default.` }
     // Real words or counted tokens only: some servers send an empty thought.
     let thought = false
     while (!step.done) {
       const piece = step.value
       thought ||= piece.kind === 'reasoning' ? Boolean(piece.text.trim()) : piece.kind === 'usage' && Boolean(piece.usage.reasoning)
-      yield piece
+      // An API that does not say took what it was asked for, and its price.
+      yield piece.kind === 'usage' && asked.fast ? { ...piece, usage: { ...piece.usage, fast: piece.served === undefined || isFastTier(piece.served) } } : piece
       step = await round.next()
     }
     // What Claude writes between two tools comes as a thought, and is none.
     if (level === 'none' && !refused && thought && !keepsThinking(target) && capabilities?.thinking?.off !== 'between_tools') {
       rememberThinking(target)
-      yield { kind: 'notice', text: `${capabilities?.name ?? target.model} kept thinking although Off was chosen. For replies without thinking, choose another model.` }
+      yield { kind: 'notice', about: 'level', text: `${name} kept thinking although Off was chosen. For replies without thinking, choose another model.` }
     }
     return step.value
   } finally {
@@ -871,14 +916,17 @@ async function* request(
   input: { messages: ChatMessage[]; tools?: ToolDef[]; signal?: AbortSignal; session?: string } & Sending,
   capabilities: Capabilities | undefined,
   level: EffortLevel | undefined,
+  fast: FastMode | undefined,
   endpoint = endpointOf(target, capabilities, level),
 ): AsyncGenerator<Piece, ToolCall[]> {
   // A model that cannot call tools still answers; sending them would refuse
   // the whole request.
   const tools = input.tools?.length && capabilities?.tools !== false ? input.tools : undefined
   // The ChatGPT account has tokens to rotate and errors of its own.
-  if (target.kind === 'chatgpt') return yield* chatgptComplete(env, target, { ...input, tools }, level, capabilities?.thinking)
-  if (target.kind === 'anthropic') return yield* claudeComplete(env, target, { ...input, tools, level })
+  if (target.kind === 'chatgpt') return yield* chatgptComplete(env, target, { ...input, tools }, level, capabilities?.thinking, fast)
+  // Claude Code takes whole replies only (claudeAgent.ts).
+  if (target.kind === 'agent') throw new AiError('refused', 'Claude Agent only writes replies in its own chats. Choose another model for this.', 400)
+  if (target.kind === 'anthropic') return yield* claudeComplete(env, target, { ...input, tools, level, fast })
   const timeout = AbortSignal.timeout(DEADLINE)
   const signal = input.signal ? AbortSignal.any([input.signal, timeout]) : timeout
   const signals = { signal, client: input.signal, timeout, asked: askedOf(target), session: input.session, once: input.once, onSent: input.onSent, onRefused: input.onRefused, name: capabilities?.name ?? target.name ?? target.model, wrote: input.speed?.wrote, arrived: input.speed?.arrived }
@@ -888,6 +936,7 @@ async function* request(
     const messages = endpoint === 'messages'
     const body = messages ? messagesBody(target.model, input.messages, tools, capabilities?.output) : { ...responsesBody(target.model, input.messages, tools, true), store: false }
     applyThinking(body, target, capabilities?.thinking, level, endpoint)
+    if (!messages) Object.assign(body, fast?.body)
     const ask = () => send(target, messages ? `${capabilities!.messagesUrl}/messages` : `${base}/responses`, body, signals, messages ? MESSAGES_HEADERS : undefined)
     let response = await ask()
     // OpenAI shows its thinking to verified organizations only. The level is not what it refuses then.
@@ -898,7 +947,7 @@ async function* request(
     }
     if (!response) return []
     // The usual endpoint may still serve the model when this one is not there.
-    if (response.status === 404 && !level) return yield* request(env, target, input, capabilities, undefined, 'chat')
+    if (response.status === 404 && !level) return yield* request(env, target, input, capabilities, undefined, fast, 'chat')
     if (response.status === 404) throw new AiError('refused', 'This model is not available right now. Try another.', 503)
     if (!response.ok) throw await failure(response, target, capabilities)
     return yield* messages ? readMessages(response, { ...signals, longest: Number(body.max_tokens) }) : readResponses(response, signals)
@@ -918,6 +967,7 @@ async function* request(
   // Ask for the token counts in the last chunk of the stream.
   if (stream) body.stream_options = { include_usage: true }
   applyThinking(body, target, capabilities?.thinking, level)
+  Object.assign(body, fast?.body)
 
   const response = await send(target, `${base}/chat/completions`, body, signals)
   if (!response) return []
@@ -936,6 +986,7 @@ async function* request(
         }
       }[]
       usage?: ApiUsage
+      service_tier?: string | null
     }
     const message = payload.choices?.[0]?.message
     const said = readContent(message?.content)
@@ -950,7 +1001,7 @@ async function* request(
     for (const tool of calls) yield { kind: 'tool', tool }
     if (text) yield { kind: 'text', text }
     const usage = toUsage(payload.usage)
-    if (usage) yield { kind: 'usage', usage }
+    if (usage) yield { kind: 'usage', usage, ...(payload.service_tier ? { served: payload.service_tier } : {}) }
     if (cut && !calls.length) throw cutOff(signals.name, Boolean(text.trim()))
     return calls
   }
@@ -998,6 +1049,8 @@ type Chunk = {
     }
   }[]
   usage?: ApiUsage
+  /** What the request was served at. */
+  service_tier?: string | null
   error?: { message?: string }
 }
 
@@ -1006,10 +1059,13 @@ async function* readSse(response: Response, signals: Signals, pending: Map<numbe
   // Some servers repeat a running count in every chunk; the last one is the total.
   let usage: TokenUsage | null = null
   let partial = false
+  let served: string | undefined
   const end = { cut: false, said: false }
   for await (const chunk of jsonEvents<Chunk>(response, signals)) {
+    if (isTooLong(undefined, chunk.error?.message)) throw contextFull()
     if (chunk.error) throw new AiError('unavailable', 'The model stopped unexpectedly.', 502)
     const counted = toUsage(chunk.usage)
+    served = chunk.service_tier ?? served
     usage = counted ?? usage
     if (counted) partial = false
     end.cut ||= chunk.choices?.[0]?.finish_reason === 'length'
@@ -1047,6 +1103,6 @@ async function* readSse(response: Response, signals: Signals, pending: Map<numbe
       yield { kind: 'text', text: said.text }
     }
   }
-  if (usage) yield { kind: 'usage', usage, ...(partial ? { partial } : {}) }
+  if (usage) yield { kind: 'usage', usage, ...(partial ? { partial } : {}), ...(served ? { served } : {}) }
   return end
 }

@@ -2,12 +2,12 @@ import { Check, ChevronDown, RefreshCw, Search, Star } from 'lucide-react'
 import { memo, useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router'
 
-import { MODELS, parseChatgptModelId } from '../../shared/config'
+import { MODELS, parseClaudeAgentModelId } from '../../shared/config'
 import type { ModelInfo } from '../../shared/types'
 import { useModels, useRefreshModels } from '../lib/api'
-import { isPhone } from '../lib/platform'
+import { byComputer } from '../lib/platform'
 import { cx } from '../lib/cx'
-import { modelProviders, pickerSections, providerKindOf, remembered, whyNot } from '../lib/modelGroups'
+import { bareModelName, modelProviders, pickerSections, providerKindOf, remembered, whyNot } from '../lib/modelGroups'
 import { usePhone } from '../lib/phoneLayout'
 import { ChatGptUnread } from './ChatGptModels'
 import { ProviderMark } from './ProviderMark'
@@ -120,6 +120,7 @@ export function ModelPicker({
   onChange,
   disabled,
   up,
+  noAgent,
   align = 'start',
   open: openProp,
   onOpenChange,
@@ -129,6 +130,8 @@ export function ModelPicker({
   disabled?: boolean
   /** Opens above the trigger, for a picker that sits at the bottom of the window. */
   up?: boolean
+  /** Leaves Claude Agent out, for work that it does not do. */
+  noAgent?: boolean
   align?: 'start' | 'end'
   /** Controlled open state, so a slash command can open the list. */
   open?: boolean
@@ -151,12 +154,13 @@ export function ModelPicker({
   const [recent, setRecent] = useState(() => readIds(RECENT_KEY))
   const [active, setActive] = useState(-1)
   const refresh = useRefreshModels()
-  const models = data?.items ?? FALLBACK_MODELS
+  const listed = data?.items ?? FALLBACK_MODELS
+  const models = useMemo(() => (noAgent ? listed.filter((model) => !parseClaudeAgentModelId(model.id)) : listed), [listed, noAgent])
   const providers = useMemo(() => modelProviders(models), [models])
   const placeOf = (model: ModelInfo) => providers.find((group) => group.id === providerKindOf(model).id)?.name
   const sections = useMemo(() => (open ? pickerSections(models, { query: wanted, favourites, recent }) : []), [open, models, wanted, favourites, recent])
   const rows = useMemo(() => sections.flatMap((section) => section.models.filter((model) => model.available).map((model) => ({ id: optionId(listId, section.id, model.id), model: model.id }))), [sections, listId])
-  const current = models.find((model) => model.id === value) ?? (parseChatgptModelId(value) ? undefined : models[0])
+  const current = models.find((model) => model.id === value) ?? (bareModelName(value) ? undefined : models[0])
 
   const refreshMutate = refresh.mutate
   useEffect(() => {
@@ -225,7 +229,7 @@ export function ModelPicker({
         onClick={() => setOpen(!open)}
         className="inline-flex h-8 min-w-0 max-w-full items-center gap-1.5 rounded-tile px-2.5 text-[13px] font-medium text-muted transition-colors hover:bg-surface-2 hover:text-fg disabled:opacity-50"
       >
-        <span className="min-w-0 truncate">{current?.name ?? parseChatgptModelId(value) ?? value}</span>
+        <span className="min-w-0 truncate">{current?.name ?? bareModelName(value) ?? value}</span>
         <ChevronDown className="size-3.5 shrink-0 text-faint" />
       </button>
       <Popover
@@ -309,7 +313,7 @@ export function ModelPicker({
           <Link to="/models" onClick={() => setOpen(false)} className="text-[11.5px] font-medium text-muted underline-offset-2 max-md:inline-flex max-md:min-h-11 max-md:items-center max-md:text-[13px] hover:text-fg hover:underline">
             All models
           </Link>
-          {!isPhone() && <Link to="/settings?tab=providers" onClick={() => setOpen(false)} className="text-[11.5px] font-medium text-muted underline-offset-2 max-md:inline-flex max-md:min-h-11 max-md:items-center max-md:text-[13px] hover:text-fg hover:underline">
+          {!byComputer() && <Link to="/settings?tab=providers" onClick={() => setOpen(false)} className="text-[11.5px] font-medium text-muted underline-offset-2 max-md:inline-flex max-md:min-h-11 max-md:items-center max-md:text-[13px] hover:text-fg hover:underline">
             Manage providers
           </Link>}
         </div>

@@ -5,21 +5,24 @@
 // inside one chat, while these are chats the person can open and continue.
 
 import {
-  DAILY_MESSAGE_LIMIT,
+  CLAUDE_AGENT_MIX,
+  CLAUDE_AGENT_ONLY_CHATS,
   DEFAULT_EFFORT,
   EFFORT_LEVELS,
   MAX_MESSAGE_CHARS,
   effortLabel,
   effortNamed,
   isEffortLevel,
+  otherKind,
+  parseClaudeAgentModelId,
   type EffortLevel,
   type ModelId,
   type ApprovalMode,
 } from '../shared/config'
-import type { ChatLaunch } from '../shared/types'
+import type { ChatKind, ChatLaunch } from '../shared/types'
 import { capabilitiesOf, chatgptWithModels, missingChatgptModel, resolveModel } from './ai'
 import { deleteConversation, duplicateConversation } from './conversationOps'
-import { id, mapConversation, now, repliesToday, titleFrom } from './db'
+import { dailyReplies, id, mapConversation, now, repliesToday, titleFrom } from './db'
 import type { Env } from './env'
 import { pauseGoal } from './goals'
 import { replies } from './replyRegistry'
@@ -40,6 +43,8 @@ export type ChatToolContext = {
   projectId: string | null
   /** The folder set for this chat alone. Without it a chat it makes could reach more than it does. */
   workdir: string | null
+  /** Chat or Code; the chats it makes are the same. */
+  kind: ChatKind
   /** The chat running this reply; it must never delete itself. */
   conversationId: string
   /** The scheduled task behind this chat, or ''. The chats it makes carry the mark on. */
@@ -96,6 +101,7 @@ async function planChats(ctx: ChatToolContext, input: unknown): Promise<Draft[] 
       return `Unknown model ${String(requestedModel)}. Use an id from list_models.`
     }
     const model: ModelId = resolved ? resolved.id : ctx.model
+    if (parseClaudeAgentModelId(model)) return `${CLAUDE_AGENT_ONLY_CHATS} Give each chat a model from list_models.`
     const picked = await pickEffort(ctx, model, chat.effort)
     if ('error' in picked) return picked.error
     const { effort } = picked
@@ -122,7 +128,7 @@ async function createChats(ctx: ChatToolContext, input: unknown): Promise<ToolOu
   // includes it. Refuse the whole batch rather than starting some chats and
   // failing the rest.
   const used = await repliesToday(ctx.db, ctx.owner)
-  const remaining = Math.max(0, DAILY_MESSAGE_LIMIT - used)
+  const remaining = Math.max(0, (dailyReplies(ctx.env) ?? Infinity) - used)
   if (launches.length > remaining) {
     return {
       error: `Only ${remaining} more ${remaining === 1 ? 'reply is' : 'replies are'} available today after this one, so no chats were started. Ask again when the limit resets.`,
@@ -133,9 +139,9 @@ async function createChats(ctx: ChatToolContext, input: unknown): Promise<ToolOu
     drafts.map((chat) =>
       ctx.db
         .prepare(
-          `INSERT INTO conversations (id, owner_sub, title, model, project_id, created_at, updated_at, titled, workdir, approvals, schedule_id, effort) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO conversations (id, owner_sub, title, model, project_id, created_at, updated_at, titled, workdir, approvals, schedule_id, effort, kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
-        .bind(chat.id, ctx.owner, chat.title, chat.model, ctx.projectId, t, t, chat.titled, ctx.workdir, ctx.approvals, ctx.scheduleId, chat.effort ?? ''),
+        .bind(chat.id, ctx.owner, chat.title, chat.model, ctx.projectId, t, t, chat.titled, ctx.workdir, ctx.approvals, ctx.scheduleId, chat.effort ?? '', ctx.kind === 'chat' || ctx.env.CLOUD ? 'chat' : ''),
     ),
   )
   const started: ChatLaunch[] = launches.map((chat) => ({
@@ -185,7 +191,8 @@ const listModels = async (ctx: ChatToolContext, input: unknown): Promise<ToolOut
   // An agent asks once, so it waits for a list that is still to be read.
   await chatgptWithModels(ctx.env, ctx.owner)
   const { items, chatgpt } = await listedModels(ctx.env, ctx.db, ctx.owner, () => {})
-  const list = describeModels(items, text(args(input).query, 100))
+  // Claude Agent is for the person's own messages, not for work that an agent hands on.
+  const list = describeModels(items.filter((model) => !parseClaudeAgentModelId(model.id)), text(args(input).query, 100))
   return { output: chatgpt === 'unread' || chatgpt === 'reading' ? `${list}\nThe models of the ChatGPT account could not be read, so none of them is listed.` : list }
 }
 
@@ -239,12 +246,13 @@ async function startChat(ctx: ChatToolContext, input: unknown): Promise<ToolOutc
   const gone = wanted ? null : await missingChatgptModel(ctx.env, ctx.owner, row.model)
   if (gone) return { error: `${gone} Give start_chat one from list_models if the person agrees.` }
   const model: ModelId = wanted?.id ?? ((await resolveModel(ctx.env, ctx.owner, row.model)) ? row.model : ctx.model)
+  if (parseClaudeAgentModelId(model) || parseClaudeAgentModelId(row.model)) return { error: CLAUDE_AGENT_ONLY_CHATS }
   // Without one asked for, that chat goes on with its own level, not with this chat's.
   const picked = await pickEffort(ctx, model, value.effort, row.effort)
   if ('error' in picked) return { error: picked.error }
-  const used = await repliesToday(ctx.db, ctx.owner)
-  if (used >= DAILY_MESSAGE_LIMIT) {
-    return { error: `Today's limit of ${DAILY_MESSAGE_LIMIT} replies is reached. Try again when it resets.` }
+  const limit = dailyReplies(ctx.env)
+  if (limit !== null && (await repliesToday(ctx.db, ctx.owner)) >= limit) {
+    return { error: `Today's limit of ${limit} replies is reached. Try again when it resets.` }
   }
   await ctx.db
     .prepare(`UPDATE conversations SET model = ?, effort = ?, updated_at = ? WHERE owner_sub = ? AND id = ?`)
@@ -287,6 +295,7 @@ async function updateChat(ctx: ChatToolContext, input: unknown): Promise<ToolOut
   if (newModel) {
     const known = await resolveModel(ctx.env, ctx.owner, value.model)
     if (!known) return { error: `Unknown model ${String(value.model)}.` }
+    if (otherKind(known.id, row.model)) return { error: CLAUDE_AGENT_MIX }
     model = known.id
   }
   let effort = row.effort

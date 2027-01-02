@@ -6,7 +6,8 @@ import path from 'node:path'
 // @ts-expect-error plain ESM module of the desktop service
 import { startAgentService } from '../electron/agent-service.mjs'
 // @ts-expect-error plain ESM module of the desktop service
-import { createIndex, insideRoot, safeName } from '../electron/mentions.mjs'
+import { safeName } from '../electron/mention-rules.mjs'
+import { createIndex, insideRoot } from '../electron/mentions.mjs'
 // @ts-expect-error plain ESM module of the desktop service
 import { fuzzyScore, ignoreRules, isIgnored, isSecret } from '../electron/mention-rules.mjs'
 import { activeMention, compactMentions, expandLabels, fullOffset, mentionToken, plainMentions, shownOffset, uniqueLabel } from '../src/shared/mentions'
@@ -244,6 +245,19 @@ test('uploads get unique names inside .sircode/attachments', async () => {
   expect(await ask({ action: 'read', kind: 'attachment', path: second.path, content: true })).toMatchObject({ type: 'text', content: 'two' })
   expect((await send('.env', 'A=1')).error).toBeString()
   expect((await fetch(`http://127.0.0.1:${service.port}/mentions/upload?name=a`, { method: 'POST', body: 'x' })).status).toBe(403)
+})
+
+test('an upload keeps the date of the file and says what it is', async () => {
+  const picture = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
+  const at = new Date('2026-01-02T03:04:00').getTime()
+  const send = async (modified: string) =>
+    (await fetch(`http://127.0.0.1:${service.port}/mentions/upload?name=dot.png&modified=${modified}`, { method: 'POST', headers: { 'x-sircode-key': TEST_KEY }, body: picture })).json() as Promise<any>
+  const saved = await send(String(at))
+  const known = { width: 1, height: 1, modified: '2026-01-02 03:04' }
+  expect(saved.facts).toEqual(known)
+  expect(await ask({ action: 'read', kind: 'attachment', path: saved.path })).toMatchObject({ type: 'image', facts: known })
+  // A date that cannot be is not taken over.
+  for (const odd of ['', 'x', String(Date.now() + 1e9)]) expect((await send(odd)).facts.modified.slice(0, 4)).toBe(String(new Date().getFullYear()))
 })
 
 // ---- what the model gets ----

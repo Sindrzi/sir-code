@@ -413,7 +413,7 @@ export class VoiceSpeaker {
       return
     }
     if (!voices.length) {
-      this.on.problem('This computer has no speech voices. Connect an audio API in Settings → AI providers to hear answers.')
+      this.on.problem('This device has no speech voices. Connect an audio API in Settings → AI providers to hear answers.')
       return
     }
     const { settings } = this.status

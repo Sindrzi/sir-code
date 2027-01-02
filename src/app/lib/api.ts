@@ -1,11 +1,11 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 
-import { DEFAULT_EFFORT } from '../../shared/config'
+import { DEFAULT_EFFORT, type ModelMode } from '../../shared/config'
 import type { ChatGptList, Conversation, ConversationMark, Me, MemoryFact, MemoryNote, MemoryNoteFull, Message, Project, SearchHit } from '../../shared/types'
 import type { TransportRequest } from '../../shared/transport'
 import { forgetChats } from './keptForReload'
 import type { ModelsPage } from './modelGroups'
-import { send } from './transport'
+import { between, send } from './transport'
 
 export class ApiError extends Error {
   constructor(
@@ -59,7 +59,7 @@ export function meRefetch(me: Me | undefined, now = Date.now()): number | false 
   // At the limit typing is closed until it renews. A timer stands still while
   // the computer sleeps, so a long wait is taken in short steps.
   const { used, limit, resetsAt } = me.usage
-  return used >= limit ? Math.min(30_000, Math.max(5_000, resetsAt - now)) : false
+  return limit !== null && used >= limit ? Math.min(30_000, Math.max(5_000, resetsAt - now)) : false
 }
 
 export const useMe = () =>
@@ -78,7 +78,7 @@ export const useModels = () =>
     queryKey: ['models'],
     queryFn: () => api<ModelsPage>('/models'),
     staleTime: 60_000,
-    refetchInterval: (query) => lookAgain(query.state.data?.chatgpt),
+    refetchInterval: (query) => (query.state.data?.claude?.reading ? 1_500 : lookAgain(query.state.data?.chatgpt)),
   })
 /** Asks the providers for their lists: `true` for all of them now, `false` for those older than a day. */
 export const useRefreshModels = () => {
@@ -97,7 +97,7 @@ export const useConversations = () =>
     queryFn: () => api<{ items: Conversation[] }>('/conversations'),
     // Replies also start and end without this window: finished work wakes a
     // chat. Watch closely while one runs, and look in now and then otherwise.
-    refetchInterval: (query) => (query.state.data?.items.some((chat) => chat.working || chat.needsApproval) ? 3_000 : 10_000),
+    refetchInterval: (query) => (query.state.data?.items.some((chat) => chat.working || chat.needsApproval) ? between(3_000) : between(10_000)),
   })
 
 /** The chats of one project, also those too old for the general list. */
@@ -165,9 +165,16 @@ export function useRenameConversation() {
 export function useSetConversationModel() {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: ({ id, model, effort }: { id: string; model: string; effort?: string }) => api<{ conversation: Conversation }>(`/conversations/${id}`, { method: 'PATCH', json: { model, effort } }),
-    onMutate: ({ id, model, effort }) => {
-      client.setQueryData<ConversationPage>(['conversation', id], (old) => old && { ...old, conversation: { ...old.conversation, model, ...(effort === undefined ? {} : { effort: effort === DEFAULT_EFFORT ? '' : effort }) } })
+    mutationFn: ({ id, ...choice }: { id: string; model: string; effort?: string; modelMode?: ModelMode | ''; costLimit?: number }) => api<{ conversation: Conversation }>(`/conversations/${id}`, { method: 'PATCH', json: choice }),
+    onMutate: ({ id, model, effort, modelMode, costLimit = 0 }) => {
+      client.setQueryData<ConversationPage>(['conversation', id], (old) => old && { ...old, conversation: { ...old.conversation, model, ...(effort === undefined ? {} : { effort: effort === DEFAULT_EFFORT ? '' : effort }), ...(modelMode === undefined ? {} : { modelMode, costLimit }) } })
+    },
+    // Whether another model goes on with Fast is for the server to say, and it may refuse.
+    onSuccess: ({ conversation: { modelMode, costLimit } }, { id }) => {
+      client.setQueryData<ConversationPage>(['conversation', id], (old) => old && { ...old, conversation: { ...old.conversation, modelMode, costLimit } })
+    },
+    onError: (_error, { id, modelMode }) => {
+      if (modelMode !== undefined) void client.invalidateQueries({ queryKey: ['conversation', id] })
     },
   })
 }
@@ -336,7 +343,8 @@ export function useUpdateConversation() {
 export function useDuplicateConversation() {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: (id: string) => api<{ conversation: Conversation }>(`/conversations/${id}/duplicate`, { method: 'POST' }),
+    /** With `model` the copy goes on with that one. */
+    mutationFn: ({ id, model }: { id: string; model?: string }) => api<{ conversation: Conversation }>(`/conversations/${id}/duplicate`, { method: 'POST', json: { model } }),
     onSuccess: ({ conversation }) => {
       void client.invalidateQueries({ queryKey: ['projects'] })
       client.setQueryData<{ items: Conversation[] }>(['conversations'], (old) =>

@@ -19,6 +19,7 @@ The person will be away, so ask now, in one ask_questions: what may change, what
 | The work | How |
 | --- | --- |
 | One slow command | run_command with run_in_background; you are told when it ends |
+| Something outside has to happen first | wait_for, then end the reply; you are woken when it does |
 | Steps that build on each other | This chat, one by one, with a progress file |
 | Stages too big for one reply | The queue (open_tools ["chats/queue"]): one self-contained prompt for each stage |
 | Independent parts | Helpers, each with its own files. See **subagent-driven-development** |
@@ -28,7 +29,7 @@ Never let two workers write to the same file. Do not poll or sleep for something
 
 ## 3. Keep the state outside your head
 
-Older messages are folded into a summary, and a reply can stop at any time. So keep a file in the folder, e.g. \`.sircode/progress/<topic>.md\`:
+A long conversation is replaced by a summary, also in the middle of a reply, and a reply can stop at any time. So keep a file in the folder, e.g. \`.sircode/progress/<topic>.md\`:
 - the goal and the rules agreed, in a few lines
 - the steps, with done, doing, failed and why
 - the exact command for the next step

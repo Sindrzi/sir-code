@@ -3,7 +3,7 @@
 
 import { goalBody } from './goal'
 
-export type TaskKind = 'tool' | 'command' | 'subagent' | 'chat'
+export type TaskKind = 'tool' | 'command' | 'subagent' | 'chat' | 'wait' | 'persistent' | 'resumed'
 
 /** Why the agent was not woken for a notice. */
 export type Undelivered = 'limit' | 'error'
@@ -38,7 +38,14 @@ export function noticeLabel(meta: TaskNoticeMeta): string {
         ? `Chat “${title}” ${ended}`
         : meta.kind === 'command'
           ? `Command ${ended} · ${title}${meta.exitCode === undefined ? '' : ` · exit ${meta.exitCode}`}`
-          : `Task ${ended} · ${title}`
+          : meta.kind === 'wait'
+            ? `${meta.status === 'completed' ? 'It happened' : meta.status === 'failed' ? 'Did not happen' : 'Wait stopped'} · ${title}`
+            : // Not an end: the work goes on.
+              meta.kind === 'persistent'
+              ? 'Goes on after Sir Code was closed'
+              : meta.kind === 'resumed'
+                ? meta.title
+                : `Task ${ended} · ${title}`
   if (!meta.undelivered) return label
   return `${label} · ${undeliveredText(meta.undelivered)}`
 }

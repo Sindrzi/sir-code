@@ -1,13 +1,15 @@
 // The keyboard shortcuts, for Settings and for the agent's guide to the app.
 
+export const SHOT_LABEL = 'Screenshot the active app'
+
 export const SHORTCUT_GROUPS: { name: string; items: { keys: string[]; label: string; description?: string }[] }[] = [
   {
     name: 'Global',
     items: [
       {
         keys: ['Alt', 'P'],
-        label: 'Screenshot the active app',
-        description: 'Captures only that application window and adds it to the composer.',
+        label: SHOT_LABEL,
+        description: 'Captures only that application window and adds it to the composer. Control + Option + P on a Mac. Change it or turn it off in Settings, Shortcuts.',
       },
     ],
   },

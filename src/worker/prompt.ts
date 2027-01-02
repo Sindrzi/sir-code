@@ -12,6 +12,8 @@
 
 import { chatPlace } from '../shared/chatPlace'
 import { SYSTEM_PROMPT, THINK_PROMPT } from '../shared/config'
+import { adviceHere } from './available'
+import type { Env } from './env'
 import type { NoteSummary, UserFact } from './memory'
 import { situationPrompt } from './situation'
 import { skillsGuide, type SkillEntry } from './skills'
@@ -82,8 +84,27 @@ export function projectMemoryLayer(text: string | undefined): PromptLayer | null
  * The folder a chat may work in. Without one the whole computer is open, and
  * the model is told so plainly instead of assuming a project root.
  */
-export function workdirLayer(workdir: { path: string; source: 'chat' | 'project' } | null, chat?: string): PromptLayer {
+export function workdirLayer(workdir: { path: string; source: 'chat' | 'project' } | null, chat?: string, chatMode?: { cloud: boolean; phone?: boolean; project: boolean }): PromptLayer {
   const place = chatPlace(chat)
+  if (chatMode) {
+    const { cloud, phone, project } = chatMode
+    // Without a computer a project has files of its own; on one its folder belongs to Code mode.
+    const shared = cloud && project
+    return {
+      id: 'workdir',
+      source: 'context',
+      content: [
+        '# Where you work',
+        `${phone ? "This chat runs in Sir Code on the person's phone, without a computer" : cloud ? "This chat runs in Sir Code's cloud, not on a computer" : 'This chat is in Chat mode'}. You have files, the web and the tools listed here. ${cloud ? 'There are no commands, terminals, browser, version control or servers. The one way to run code is run_python: a short Python program on the person\'s phone, without network. Code in another language you cannot run or test: say so instead of claiming it works.' : 'There are no commands, programs, terminals, browser, version control or servers, so you cannot run or test code: say so instead of claiming it works.'} ${shared ? 'The chats of this project share one folder of files' : 'This chat has a folder of files of its own'}, where a relative path resolves${cloud ? '' : ', and no other folder is open to you'}.${phone ? ' All files together may take 500 MB, 25 MB each.' : cloud ? ' An account may keep 100 MB of files, 25 MB each.' : ''}`,
+        ...(place && shared ? [`What the person attached to this chat is in ${place}/, which goes when the chat is deleted.`] : ['What the person attached is in attachments/. All of it goes when the chat is deleted.']),
+        'Name a file you finished, such as a page or a document, as @ and its path, so the person can open it.',
+        cloud
+          ? 'When a task needs a computer, do the part that works here, then say what is left and that the person can do it in a chat on their own computer, connected in the app.'
+          : 'When a task needs commands, a project folder or the computer, do the part that works here, then say what is left and that a new chat in Code mode can do it.',
+        ...(cloud ? ["Use run_python whenever an answer depends on counting, calculating, hashing, dates or data, and to make or read charts, pictures, sound, Word, Excel, PowerPoint and PDF files: a result you ran is right, one you worked out may not be. Look at a picture you made before you show it, if you can see images. A page with HTML, CSS and JavaScript in one file works in the chat and may load libraries from the web.", phone ? 'The reply can stop while the app is not on the screen, and goes on when it is opened again.' : 'The reply is stopped when the app is closed for more than two minutes, and goes on when it is opened again.'] : []),
+      ].join('\n'),
+    }
+  }
   const own = place
     ? `\nThis chat also has a folder of its own, ${place}/, which every tool takes by that name from anywhere. The app keeps there what the person attached to this chat and the pictures, audio and screenshots your tools make without a path. It is deleted with the chat, so never write code or documents there: those go in the working folder, and so does a copy of any made file the work needs. Every other chat has such a folder too. Searches leave those out, and what is in them is not from this conversation: open one only when the person points to it with @ or asks for it. A picture belongs to whoever this chat says made or sent it; when you cannot tell, ask.`
     : ''
@@ -160,6 +181,8 @@ export type ChatPromptInput = {
   chat?: string
   /** Where the chat may work, or null for the whole computer. */
   workdir?: { path: string; source: 'chat' | 'project' } | null
+  /** The app runs in the cloud, without a computer. */
+  env?: Pick<Env, 'TOOLS' | 'CLOUD'>
   /** /think: verify the draft before it is shown. */
   think?: boolean
 }
@@ -187,17 +210,18 @@ export function chatPromptLayers(input: ChatPromptInput): PromptLayer[] {
     settingsLayer(input.instructions),
     projectLayer(input.project),
     projectMemoryLayer(input.projectMemory),
-    workdirLayer(input.workdir ?? null, input.chat),
+    workdirLayer(input.workdir ?? null, input.chat, input.env?.TOOLS && { cloud: Boolean(input.env.CLOUD), phone: input.env.CLOUD?.phone, project: Boolean(input.project) }),
     factsLayer(input.facts),
     notesLayer(input.notes),
     { id: 'skills', source: 'built-in', content: skillsGuide(input.skills) },
     {
       id: 'tools',
       source: 'built-in',
-      content: toolsGuide({
+      content: adviceHere(toolsGuide({
         maxSubagentDepth: input.maxSubagentDepth,
         maxActiveSubagents: input.maxActiveSubagents,
-      }),
+        chat: Boolean(input.env?.TOOLS),
+      }), input.env ?? {}),
     },
     ...(input.catalog ? [{ id: 'catalog', source: 'built-in' as const, content: input.catalog }] : []),
     { id: 'memoryCheck', source: 'built-in', content: memoryCheckGuide() },
@@ -225,6 +249,8 @@ export type SubagentPromptInput = {
   catalog?: string
   /** The chat's skills; the built-in ones when absent. */
   skills?: SkillEntry[]
+  /** Where the app runs. */
+  env?: Pick<Env, 'TOOLS' | 'CLOUD'>
   /** The model the helper runs on, as the person knows it. */
   model?: string
 }
@@ -240,18 +266,19 @@ export function buildSubagentPrompt(input: SubagentPromptInput): string {
     settingsLayer(input.instructions),
     projectLayer(input.project),
     projectMemoryLayer(input.projectMemory),
-    workdirLayer(input.workdir ?? null, input.chat),
+    workdirLayer(input.workdir ?? null, input.chat, input.env?.TOOLS && { cloud: Boolean(input.env.CLOUD), phone: input.env.CLOUD?.phone, project: Boolean(input.project) }),
     { id: 'skills', source: 'built-in', content: skillsGuide(input.skills) },
     {
       id: 'tools',
       source: 'built-in',
-      content: toolsGuide({
+      content: adviceHere(toolsGuide({
+        chat: Boolean(input.env?.TOOLS),
         chats: false,
         queue: false,
         subagents: false,
         maxSubagentDepth: input.maxDepth,
         maxActiveSubagents: 0,
-      }),
+      }), input.env ?? {}),
     },
     ...(input.catalog ? [{ id: 'catalog', source: 'built-in' as const, content: input.catalog }] : []),
     {

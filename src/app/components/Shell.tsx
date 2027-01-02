@@ -17,9 +17,11 @@ import { desktop, type AppNotice } from '../lib/desktop'
 import { DAY_GROUPS, dayGroup } from '../lib/format'
 import { draftOf, useChats, useDraftAt, useNewChat, useNewChatReplaces } from '../lib/newChats'
 import { isPhone } from '../lib/platform'
+import { noComputer } from '../lib/transport'
 import { isLoose } from '../lib/projects'
 import { ConnectionBar } from '../remote/ConnectionBar'
 import { usePhone } from '../lib/phoneLayout'
+import { useSyncedChats } from '../lib/sync'
 import { readViewport, viewportSize } from '../lib/viewport'
 import { onOpenChat, onTurnFinished, turnOf, useTurns, watchReplies } from '../lib/turn'
 import { hasWindowBar } from '../lib/windowBar'
@@ -200,7 +202,7 @@ export function Shell() {
   }, [tabs])
   const updateChat = (change: (current: ChatTabs) => ChatTabs) =>
     changeTabs((state) => changeChat(state, chatKey, change))
-  // App-wide keyboard shortcuts. Global ones (Alt+P) live in Electron and are
+  // App-wide keyboard shortcuts. The global one (the screenshot) lives in Electron and is
   // listed alongside these in Settings → Shortcuts.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -352,6 +354,7 @@ export function Shell() {
   // A clicked notification opens its chat.
   useEffect(() => desktop()?.onOpenChat?.((conversationId) => navigate(`/c/${conversationId}`)), [navigate])
   useEffect(() => desktop()?.onNewChat?.(() => navigate('/')), [navigate])
+  useSyncedChats()
   // open_chat from the agent brings the requested chat on screen.
   useEffect(() => onOpenChat((conversationId) => navigate(`/c/${conversationId}`)), [navigate])
   // The tools only reach folders the desktop app has opened; every project's
@@ -641,7 +644,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
           <Search className="size-4 shrink-0" />
           Search
         </button>
-        <NavLink
+        {!noComputer() && <NavLink
           to="/artifacts"
           onClick={() => onClose?.()}
           className={({ isActive }) =>
@@ -653,8 +656,8 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
         >
           <Boxes className="size-4 shrink-0" />
           Artifacts
-        </NavLink>
-        <NavLink
+        </NavLink>}
+        {!noComputer() && <NavLink
           to="/scheduled"
           onClick={() => onClose?.()}
           className={({ isActive }) =>
@@ -666,7 +669,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
         >
           <CalendarClock className="size-4 shrink-0" />
           Scheduled
-        </NavLink>
+        </NavLink>}
         <NavLink
           to="/plugins"
           onClick={() => onClose?.()}

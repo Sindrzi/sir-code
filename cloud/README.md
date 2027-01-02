@@ -1,8 +1,48 @@
 # The cloud
 
-Sir Code's chat server for people without a computer is meant to run on
-Cloudflare, one Durable Object per account. So far this folder holds only the
-probe that measured what the free plan allows.
+The service behind Sir Code's accounts, on Cloudflare. `Desk` is one object that
+signs people in, and every account has an `Account` of its own with its devices and
+its chats. `Brain` is the whole chat server for one account: the agent of a phone
+without a computer. Below is also the probe that measured what the free plan
+allows.
+
+## Run the service
+
+Nothing is deployed by itself. The code is in `src/worker/cloud/`.
+
+1. Deploy it: `bunx wrangler deploy --config cloud/wrangler.jsonc`. Note the address,
+   such as `https://sir-code-cloud.<name>.workers.dev`.
+2. Set up at least one way to sign in. The app shows only those that are.
+
+   | Way | What you need | Secrets |
+   | --- | --- | --- |
+   | Google | Free. In Google Cloud an OAuth client of the type "Web application" with the redirect address `<address>/v1/auth/google/finish` | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` |
+   | E-mail | A Resend account and a domain of your own, confirmed there. Free up to 100 mails a day | `MAIL_KEY`, `MAIL_FROM` such as `Sir Code <hello@example.com>` |
+   | Apple | The Apple Developer Program, 99 $ a year: a Services ID with the return address `<address>/v1/auth/apple/finish`, and a key for Sign in with Apple | `APPLE_SERVICES_ID`, `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY` |
+
+   Each secret: `bunx wrangler secret put <NAME> --config cloud/wrangler.jsonc`, or in
+   Cloudflare's dashboard: the worker, Settings, Variables and Secrets.
+3. Give it a secret of its own, which seals the keys that people add for the agent:
+   `openssl rand -base64 32 | bunx wrangler secret put KEYS_SECRET --config cloud/wrangler.jsonc`.
+   Without it a phone cannot work without a computer. If it is lost or changed,
+   everyone has to add their keys again.
+4. Say who may make an account, in one more secret, `INVITED`: mail addresses with
+   spaces between, or `*` for everyone. Without it nobody can. It is a secret so that
+   the addresses are in no file of the repository.
+5. Put the address in `service` in `package.json` and build the app. To try it
+   first, start the app with `SIRCODE_SERVICE=<address>`. An address at `workers.dev`
+   has the name of your Cloudflare account in it, and `service` is public with the
+   repository.
+
+An account holds 100 MB of chats, 25 MB at most in one, and 20 devices. Each device
+asks once a minute, about 1,440 requests a day, so the free plan with its 100,000
+requests is enough for about 70 devices that are always on. A phone that is open and
+works in the cloud asks about 15 times a minute, and more while it answers. After that the
+Workers Paid plan is needed.
+
+The service keeps the mail address, the name, the devices and the chats. It has the
+key of the chats, so you could read them: say so in your privacy policy. Logs are
+off. Deleting an account deletes all of it.
 
 ## What the free plan allows
 

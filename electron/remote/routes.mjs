@@ -35,11 +35,28 @@ export const ROUTES = {
   // An imported chat starts in Ask, with no folder and no project.
   'POST /conversations/import': 'bytes',
 
+  // Between this person's computers, and only the desktop app itself asks.
+  'GET /sync/chats': 'no',
+  'GET /sync/chats/:id': 'no',
+  'PUT /sync/chats/:id': 'no',
+  'POST /sync/chats/:id/copy': 'no',
+  'POST /sync/chats/:id/bring': 'no',
+  'DELETE /sync/chats/:id': 'no',
+  'GET /sync/state/:place': 'no',
+  'PUT /sync/state/:place': 'no',
+  'DELETE /sync/state/:place': 'no',
+
   'POST /chat': 'yes',
   'POST /chat/stop': 'yes',
   'POST /chat/steer': 'yes',
   'GET /chat/running': 'yes',
   'GET /chat/live/:conversationId': 'yes',
+
+  // Programs for a phone without a computer: only an agent without one has any (src/worker/cloud/door.ts).
+  'POST /phone-jobs/:id/take': 'no',
+  'POST /phone-jobs/:id/alive': 'no',
+  'PUT /phone-jobs/:id/file': 'no',
+  'POST /phone-jobs/:id/done': 'no',
 
   'GET /projects': 'yes',
   'GET /projects/:id': 'yes',
@@ -68,6 +85,10 @@ export const ROUTES = {
   'GET /usage/report': 'yes',
   'GET /usage/limits': 'yes',
   'GET /search': 'yes',
+  // On a computer the app window has them, with their keys.
+  'GET /search-apis': 'no',
+  'PUT /search-apis': 'no',
+  'POST /search-apis/:id/test': 'no',
   'GET /mentions': 'yes',
   'GET /mentions/open': 'yes',
   'POST /mentions/upload': 'bytes',
@@ -132,6 +153,8 @@ export const ROUTES = {
   'POST /providers/opencode/poll': 'no',
   'DELETE /providers/opencode': 'no',
   'GET /providers/chatgpt': 'no',
+  'GET /providers/claude': 'no',
+  'PUT /providers/claude': 'no',
   'PUT /providers/chatgpt': 'no',
   'DELETE /providers/chatgpt': 'no',
   'POST /providers/:id/test': 'no',
@@ -166,16 +189,18 @@ export const ROUTES = {
 // An id has no dots, percent signs or slashes, so nothing in its place can
 // lead the server to another route.
 const ID = '[A-Za-z0-9_-]{1,200}'
-const TABLE = Object.entries(ROUTES).map(([route, kind]) => {
-  const [method, path] = route.split(' ')
-  return { method, kind, pattern: new RegExp(`^${path.replace(/:\w+/g, ID)}$`) }
-})
+export const tableOf = (routes) =>
+  Object.entries(routes).map(([route, kind]) => {
+    const [method, path] = route.split(' ')
+    return { method, kind, pattern: new RegExp(`^${path.replace(/:\w+/g, ID)}$`) }
+  })
+const TABLE = tableOf(ROUTES)
 
 /** The kind of a route; `no` for everything that is not listed. */
-export function routeKind(method, path) {
+export function routeKind(method, path, table = TABLE) {
   if (typeof method !== 'string' || typeof path !== 'string' || path.includes('#')) return 'no'
   const [name] = path.split('?', 1)
-  const kinds = TABLE.filter((route) => route.method === method && route.pattern.test(name)).map((route) => route.kind)
+  const kinds = table.filter((route) => route.method === method && route.pattern.test(name)).map((route) => route.kind)
   return kinds.length && !kinds.includes('no') ? kinds[0] : 'no'
 }
 

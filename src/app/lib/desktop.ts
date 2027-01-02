@@ -4,6 +4,7 @@
 // bigger as a copy inside the agent's workspace. In a browser there is no
 // bridge: a plain file input can only hand over the text of small files.
 
+import type { FileFacts } from '../../shared/fileFacts'
 import type { FileKind } from '../../shared/fileKinds'
 
 /** A card from a page of the built-in browser. */
@@ -17,6 +18,10 @@ export type Attachment = {
   kind: 'inline' | 'workspace' | 'image'
   name: string
   size: number
+  /** When the person's file was last changed, in ms. */
+  modified?: number
+  /** Its dimensions, length and dates, once the desktop service has read them. */
+  facts?: FileFacts
   /** The text, when it travelled inline. */
   content?: string
   /** Where it lives: the workspace path for copied files, the disk path for inline ones. */
@@ -77,7 +82,12 @@ export type AppMenu = { label: string; items: ({ separator: true } | { id: strin
 /** As electron/updates.mjs keeps it. `installed` is false for a copy that runs from its source folder. */
 export type UpdateState = {
   version: string
+  /** It can replace itself. */
   installed: boolean
+  /** Why it cannot: run from its source folder, or it stands where nothing can be replaced. */
+  why: 'source' | 'place' | null
+  /** Quitting installs what was downloaded; not where the system asks for a password. */
+  onQuit: boolean
   auto: boolean
   status: 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'ready' | 'error'
   latest: string | null
@@ -171,6 +181,17 @@ export type SearchApiTest = {
 /** Which automatic notifications the person wants. */
 export type NotificationSettings = { done: boolean; error: boolean; needsYou: boolean }
 
+export interface ShotState {
+  /** As Electron writes it, such as "Alt+P"; null when it is off. */
+  shortcut: string | null
+  standard: string
+  /** Another program has it, so it does nothing. */
+  taken: boolean
+  /** The one that the last save refused because another program has it. */
+  refused: string | null
+  wayland: boolean
+}
+
 /** keep: closing the window leaves the app running; login: starts with the computer, null where it cannot. */
 export type BackgroundSettings = { keep: boolean; notice: boolean; login: boolean | null }
 
@@ -186,6 +207,28 @@ export type AppNotice = { kind?: 'done' | 'error' | 'approval' | 'question'; con
 export type PhoneOptions = { way: 'network' | 'relay'; relay: string; address: string; allowShell: boolean; neverAuto: boolean }
 
 /** The phone connection, as the desktop app reports it. */
+export type SyncPlace = { kind: 'account' | 'host' | 'join' | 'folder' | 'webdav' | 's3'; label: string; code?: string; port?: number }
+/** Where the chats of this computer are kept the same, and the account. */
+export type SyncStatus = {
+  /** This copy knows where accounts are kept. */
+  service: boolean
+  device: string
+  /** What was chosen at the first start; null before that. */
+  start: null | 'guest' | 'account'
+  account: { id: string; email: string; name: string } | null
+  place: SyncPlace | null
+  paused: boolean
+  state: 'off' | 'working' | 'ok' | 'problem'
+  message: string
+  last: number
+  problems: { title: string; message: string }[]
+  waiting: number
+  /** Grows when a round changed chats here. */
+  changes: number
+}
+export type SignInOptions = { ready: boolean; open: boolean; google: boolean; apple: boolean; email: boolean; problem?: string }
+export type AccountPage = { id: string; email: string; name: string; used: number; room: number; devices: { id: string; name: string; way: string; since: number; seen: number; here: boolean }[] }
+
 export type PhoneStatus = {
   enabled: boolean
   /** What an own relay has to be told; not a secret. Null until the connection was on once. */
@@ -256,6 +299,10 @@ type DesktopBridge = {
     remove: (id: string) => Promise<PhoneStatus>
     onChange: (listener: (status: PhoneStatus) => void) => () => void
   }
+  sync?: {
+    act: <Answer = SyncStatus>(action: string, value?: unknown) => Promise<Answer>
+    onChange: (listener: (status: SyncStatus) => void) => () => void
+  }
   onNotice?: (listener: (notice: AppNotice) => void) => () => void
   onOpenChat?: (listener: (conversationId: string) => void) => () => void
   /** The sidebar's Files app, available in the desktop app only. */
@@ -269,7 +316,7 @@ type DesktopBridge = {
     find: (text: string, base: string | null, chat?: string) => Promise<{ length: number; dir: boolean } | null>
     preview: (file: string) => Promise<string>
     /** The file a reply shows with @path; null when there is no one such file. */
-    embed: (text: string, base: string | null, chat?: string) => Promise<EmbeddedFile | null>
+    embed: (text: string, base: string | null, chat?: string, /** Only at that very place, not one with the same name elsewhere. */ exact?: boolean) => Promise<EmbeddedFile | null>
     open: (text: string, base: string | null, chat?: string) => Promise<{ ok: boolean; error?: string }>
     /** The right-click menu of a file, drawn by the system. */
     menu: (text: string, base: string | null, chat?: string) => Promise<{ ok: boolean; error?: string }>
@@ -350,8 +397,23 @@ type DesktopBridge = {
   onPreviewClose?: (listener: (event: { chat?: string }) => void) => () => void
   /** The agent asked to reload the file in the sidebar preview. */
   onPreviewReload?: (listener: (event: { chat?: string }) => void) => () => void
-  /** A window screenshot taken with the global Alt+P shortcut. */
+  /** The shortcut that takes a screenshot of the window in front. */
+  shot?: {
+    get: () => Promise<ShotState | null>
+    /** null turns it off, 'default' takes the one the app came with. */
+    save: (shortcut: string | null) => Promise<ShotState | null>
+    /** While a new one is recorded, pressing the present one only says so. */
+    recording: (on: boolean) => void
+    onPressed: (listener: () => void) => () => void
+  }
+  /** A window screenshot taken with that shortcut. */
   onAppScreenshot?: (listener: (event: { dataUrl: string; target: string; summary?: string; context: string }) => void) => () => void
+  /** Removing the app; the kind is null where the system does that, as Windows does, or for a copy run from its source. */
+  uninstall?: {
+    kind: () => Promise<'mac' | 'appimage' | 'deb' | null>
+    /** Removes the data named here and the program, for good. */
+    run: (kinds: ('chats' | 'settings' | 'keys' | 'models')[]) => Promise<boolean>
+  }
   /** New versions of the app itself. */
   updates?: {
     state: () => Promise<UpdateState | null>

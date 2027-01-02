@@ -10,6 +10,7 @@ import { app, BrowserWindow, clipboard, desktopCapturer, dialog, globalShortcut,
 import { spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -47,7 +48,10 @@ import { connectChatGpt, moveChatGptHint } from './chatgpt-auth.mjs'
 import { isFilePage, isSystemLink, pageAddress, watchGestures } from './webAddress.mjs'
 import { createWebGuard, PAGE_SCRIPT, windowMay } from './webGuard.mjs'
 import { keyEvent, webInput, within } from './webInput.mjs'
-import { frontSource, windowKey } from './frontWindow.mjs'
+import { captureFront, windowKey } from './frontWindow.mjs'
+import { portalShot } from './portalShot.mjs'
+import { createShotShortcut, SHOT } from './shotShortcut.mjs'
+import { activeWindowInfo, isWayland } from './activeWindow.mjs'
 import { mkdir, writeFile } from './checkpoints.mjs'
 import { APP_USER_MODEL_ID, chatInUrl, createNotifier, registerWithWindows } from './notifications.mjs'
 import { createKeyStore } from './keyStore.mjs'
@@ -61,12 +65,18 @@ import { PAGE_ROOM, shortText, snapshotText, snippetText } from '../src/shared/t
 import { APP_PORT, APP_ORIGINS, APP_URL, PACKED } from './appPlace.mjs'
 import { backupBefore, bringChats, bringSettings, countChats, findSourceFolder, noteSourceFolder, sourceState } from './moveData.mjs'
 import { startServer } from './server.mjs'
-import { removalAsked, removeData } from './uninstallData.mjs'
+import { startAgain } from './startAgain.mjs'
+import { KINDS, removalAsked, removeData } from './uninstallData.mjs'
+import { installKind, REMOVE_APP, removeProgram } from './uninstallApp.mjs'
+import { bundleOf, canReplace, createMacUpdater, isLoose } from './macUpdater.mjs'
+import { addToMenu, canWrite, cleanEnv, dataHomeOf } from './linuxApp.mjs'
+import { joinPaths, shellPath } from './shellPath.mjs'
 import { createUpdates } from './updates.mjs'
 import { keySession } from './window-key.mjs'
 import { barOptions, followWindow, serveWindowBar } from './windowBar.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
+if (process.env.APPIMAGE) cleanEnv(process.env)
 // Before the rename the app's data folder was named after the package
 // ("ai-chat"): search keys, the ChatGPT sign-in and the preview token live
 // there. Keep using it, so the update loses none of them.
@@ -75,7 +85,8 @@ if (existsSync(legacyUserData)) app.setPath('userData', legacyUserData)
 const projectRoot = path.dirname(here)
 /** Without it a copy run from its source folder shows Electron's own icon. */
 const APP_ICON = path.join(here, 'assets', 'icon.png')
-const VERSION = JSON.parse(readFileSync(path.join(projectRoot, 'package.json'), 'utf8')).version
+const OWN = JSON.parse(readFileSync(path.join(projectRoot, 'package.json'), 'utf8'))
+const VERSION = OWN.version
 /** What belongs to the installation itself, wherever the rest of the data is: the installer writes here too. */
 const installData = path.join(app.getPath('appData'), 'Sir Code')
 const userData = app.getPath('userData')
@@ -99,6 +110,7 @@ let mainWindow = null
 let quitting = false
 let searchApis = null
 let phone = null
+let sync = null
 const runningServers = new Map()
 
 /** The system's key manager, for the keys of AI providers and search APIs. */
@@ -209,7 +221,7 @@ async function askToQuit(count) {
     type: 'warning',
     title: 'Sir Code',
     message: count === 1 ? 'A chat is still working. Quit anyway?' : `${count} chats are still working. Quit anyway?`,
-    detail: 'Quitting stops the work. What is done so far stays, and you can continue it later. To let it go on, only close the window.',
+    detail: 'Quitting stops the work. What is done so far stays, and you can continue it later. Only work in persistent mode goes on, at OpenAI. To let the rest go on too, only close the window.',
     buttons: ['Quit', 'Cancel'],
     defaultId: 1,
     cancelId: 1,
@@ -1628,27 +1640,75 @@ async function chooseOldChats(window) {
   await stopServer()
   await takeChats(folder)
   sureToQuit = true
-  app.relaunch()
+  startAgain(app)
   app.quit()
 }
 
 async function stopServer() {
   const running = server
   server = null
+  // A round must not meet half a server, but a slow cloud must not hold the quitting either.
+  await Promise.race([sync?.then((made) => made.close()).catch(() => {}), new Promise((done) => setTimeout(done, 3_000))])
   await running?.close().catch(() => {})
+}
+
+const installedPackage = () => existsSync(path.join(process.resourcesPath, 'package-type'))
+const uninstallKind = () => installKind({ packed: PACKED, hasPackage: installedPackage() })
+ipcMain.handle('sircode:uninstall-kind', (event) => (fromApp(event) ? uninstallKind() : null))
+/** Starts the run that removes what the person ticked and the program, and quits. */
+ipcMain.handle('sircode:uninstall', (event, kinds) => {
+  if (!fromApp(event) || !uninstallKind() || !Array.isArray(kinds)) return false
+  sureToQuit = true
+  updates?.skip()
+  if (canStartAtLogin) app.setLoginItemSettings({ ...LOGIN, openAtLogin: false })
+  startAgain(app, [`--remove-data=${KINDS.filter((kind) => kinds.includes(kind)).join()}`, REMOVE_APP])
+  app.quit()
+  return true
+})
+
+/** Opened from the .dmg or from Downloads the app cannot update itself, so it offers to move. True when it goes. */
+async function moveToApplications() {
+  if (!PACKED || process.platform !== 'darwin' || !isLoose(bundleOf(process.execPath) ?? '')) return false
+  const { response } = await dialog.showMessageBox({ type: 'question', message: 'Move Sir Code to the Applications folder?', detail: 'It can only update itself from there.', buttons: ['Move', 'Not now'], defaultId: 0, cancelId: 1 })
+  try {
+    return response === 0 && app.moveToApplicationsFolder()
+  } catch {
+    dialog.showErrorBox('Sir Code could not be moved', 'Drag it to the Applications folder yourself.')
+    return false
+  }
 }
 
 let updates = null
 async function openUpdates() {
   let updater = null
+  let why = 'source'
+  const feedFile = path.join(process.resourcesPath, 'app-update.yml')
+  // A .deb is installed by the system, which asks for the password.
+  const asks = process.platform === 'linux' && !process.env.APPIMAGE
   // Only an installed copy can replace itself; the installer leaves this file.
-  if (PACKED && process.platform === 'win32' && existsSync(path.join(process.resourcesPath, 'app-update.yml'))) {
-    updater = (await import('electron-updater')).default.autoUpdater
-    updater.logger = null
+  if (PACKED && existsSync(feedFile)) {
+    const { platform } = process
+    if (platform === 'darwin') {
+      const bundle = bundleOf(process.execPath)
+      if (canReplace(bundle)) updater = createMacUpdater({ app, bundle, feedFile, cache: path.join(app.getPath('home'), 'Library', 'Caches', 'sir-code-updater') })
+    } else {
+      const kinds = (await import('electron-updater')).default
+      if (platform === 'win32') updater = kinds.autoUpdater
+      // Chosen here: both Linux packages hold the same files.
+      else if (process.env.APPIMAGE) updater = canWrite(path.dirname(process.env.APPIMAGE)) ? new kinds.AppImageUpdater() : null
+      else if (installedPackage()) {
+        updater = new kinds.DebUpdater()
+        updater.app.relaunch = () => startAgain(app)
+      }
+      if (updater) updater.logger = null
+    }
+    why = updater ? null : 'place'
   }
   updates = createUpdates({
     version: VERSION,
     updater,
+    why,
+    onQuit: !asks,
     file: path.join(installData, 'updates.json'),
     tell: (state) => {
       sendToWindow('sircode:updates', state)
@@ -1656,7 +1716,17 @@ async function openUpdates() {
     },
     beforeInstall: () => {
       sureToQuit = true
+      // It may still be refused there, and the files can be replaced while the app runs.
+      if (asks) return
+      // The new one starts before this one is gone, and must not find it.
+      if (process.platform === 'linux') app.releaseSingleInstanceLock()
       return stopServer()
+    },
+    notInstalled: () => {
+      if (asks) return (sureToQuit = false)
+      // The page server has stopped already.
+      startAgain(app)
+      app.quit()
     },
   })
   updates.start()
@@ -1774,8 +1844,9 @@ function createWindow({ hidden = false } = {}) {
   })
   window.webContents.on('did-attach-webview', (_event, contents) => watchWeb(contents))
   window.on('focus', () => window.flashFrame(false))
+  window.on('focus', () => syncSeen(true))
   // The page itself does not always notice: it counts as visible while its browser pages are drawn.
-  for (const event of ['minimize', 'hide']) window.on(event, () => sendToWindow('sircode:window-away', {}))
+  for (const event of ['minimize', 'hide']) window.on(event, () => (sendToWindow('sircode:window-away', {}), syncSeen(false)))
   window.loadURL(APP_URL)
   // Links go to the user's browser, not into the app's window. A preview in it
   // can ask for one too, so it takes a click.
@@ -1901,10 +1972,10 @@ const pickMatch = (matches, items) =>
   Menu.buildFromTemplate(matches.map((match) => ({ label: match.path.replace(/&/g, '&&'), ...items(match) }))).popup({ window: mainWindow ?? undefined })
 
 ipcMain.handle('sircode:files-find', (_event, text, base, chat) => pathFinder().find(text, base, idOf(chat)))
-/** The file a reply shows with @path. Asked for each one that is drawn, so never for a file on another computer. */
-ipcMain.handle('sircode:files-embed', async (_event, text, base, chat) => {
+/** The file a reply shows with @path, or the one a tool worked on (`exact`). Asked for each one that is drawn, so never for a file on another computer. */
+ipcMain.handle('sircode:files-embed', async (_event, text, base, chat, exact) => {
   if (isNetwork(String(text))) return null
-  const { matches } = await pathFinder().resolve(text, base, idOf(chat))
+  const { matches } = await pathFinder().resolve(text, base, idOf(chat), exact === true)
   const [match] = matches
   if (matches.length !== 1 || match.dir) return null
   const info = await stat(match.path)
@@ -2133,6 +2204,29 @@ ipcMain.handle('sircode:phone', async (_event, action, value) => {
   phone ??= openPhone()
   return (await phone)[action](value)
 })
+
+// The same chats on other computers, and the account. Apart from the rest too.
+async function openSync() {
+  const [{ createSync }, { serviceAddress }, { localRequest }] = await Promise.all([import('./sync/sync.mjs'), import('./sync/service.mjs'), import('./remote/request.mjs')])
+  const made = createSync({
+    folder: path.join(app.getPath('userData'), 'sync'),
+    seal: systemSeal,
+    request: localRequest({ origin: APP_URL, key: await ensureLocalKey() }),
+    base: serviceAddress(process.env.SIRCODE_SERVICE || OWN.service),
+    device: os.hostname(),
+    openExternal: (url) => shell.openExternal(url),
+    onChange: (status) => sendToWindow('sircode:sync-status', status),
+  })
+  await made.loaded
+  return made
+}
+const chatSync = () => (sync ??= openSync())
+ipcMain.handle('sircode:sync', async (event, action, value) => {
+  if (!fromApp(event)) throw new Error('Unknown action')
+  return (await chatSync()).act(String(action), value)
+})
+const syncSeen = (front) => void sync?.then((made) => made.seen(front)).catch(() => {})
+
   // Sign in with ChatGPT: the browser does the OAuth, this process listens on
   // the loopback callback and hands the tokens to the page once.
   ipcMain.handle('sircode:chatgpt-connect', () =>
@@ -2277,85 +2371,9 @@ ipcMain.handle('sircode:capture-rect', async (event, rect) => {
 })
 
 // ---------------------------------------------------------------------------
-// A global screenshot shortcut: Alt+P captures the application window that is
-// in front, then puts it straight into the composer. It never captures the
-// whole desktop.
-
-const ACTIVE_WINDOW_SCRIPT = `
-$ErrorActionPreference = 'Stop'
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-Add-Type @'
-using System;
-using System.Text;
-using System.Runtime.InteropServices;
-public static class SirCodeWindow {
-  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int count);
-  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
-}
-'@
-$handle = [SirCodeWindow]::GetForegroundWindow()
-$buffer = New-Object System.Text.StringBuilder 1024
-[void][SirCodeWindow]::GetWindowText($handle, $buffer, $buffer.Capacity)
-$procId = [uint32]0
-[void][SirCodeWindow]::GetWindowThreadProcessId($handle, [ref]$procId)
-$proc = Get-Process -Id $procId -ErrorAction SilentlyContinue
-[pscustomobject]@{
-  title = $buffer.ToString()
-  process = if ($proc) { $proc.ProcessName } else { '' }
-  pid = [int]$procId
-  handle = $handle.ToInt64()
-} | ConvertTo-Json -Compress
-`
-
-/** The foreground window's title and process, on Windows. */
-const activeWindowInfo = () =>
-  new Promise((resolve) => {
-    if (process.platform !== 'win32') return resolve(null)
-    let child
-    try {
-      child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', ACTIVE_WINDOW_SCRIPT], {
-        windowsHide: true,
-      })
-    } catch {
-      return resolve(null)
-    }
-    let output = ''
-    let settled = false
-    const timer = setTimeout(() => {
-      try {
-        child.kill()
-      } catch {
-        /* already gone */
-      }
-      finish(null)
-    }, 6_000)
-    const finish = (value) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      resolve(value)
-    }
-    child.stdout.on('data', (chunk) => {
-      if (output.length < 12_000) output += chunk.toString('utf8')
-    })
-    child.on('error', () => finish(null))
-    child.on('close', () => {
-      try {
-        const start = output.indexOf('{')
-        const end = output.lastIndexOf('}')
-        if (start < 0 || end <= start) return finish(null)
-        const data = JSON.parse(output.slice(start, end + 1))
-        finish({
-          title: typeof data.title === 'string' ? data.title : '',
-          process: typeof data.process === 'string' ? data.process : '',
-          pid: Number(data.pid) || 0,
-        })
-      } catch {
-        finish(null)
-      }
-    })
-  })
+// The global screenshot shortcut (shotShortcut.mjs) captures the application
+// window that is in front, then puts it straight into the composer. It never
+// captures the whole desktop.
 
 const screenshotError = (message) => {
   console.warn(`[screenshot] ${message}`)
@@ -2370,7 +2388,9 @@ async function screenshotActiveApp() {
     let image = null
     let appName = ''
     let title = ''
-    const active = await activeWindowInfo()
+    let picked = false
+    const wayland = isWayland()
+    const active = wayland ? null : await activeWindowInfo()
     const sircodeActive = active
       ? active.pid === process.pid || windowKey(active.title) === windowKey(mainWindow?.getTitle())
       : Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused())
@@ -2383,23 +2403,39 @@ async function screenshotActiveApp() {
         image = null
       }
     }
+    if (!image && wayland) {
+      const shot = await portalShot()
+      // They closed the desktop's dialog.
+      if (!shot) return
+      image = nativeImage.createFromBuffer(shot.png)
+      picked = shot.picked
+      appName = picked ? 'Chosen by you' : 'Active window'
+    }
     if (!image) {
-      // Only Windows says which window is in front. Sending another one would
-      // show the model something the person did not choose.
+      if (process.platform === 'darwin' && systemPreferences.getMediaAccessStatus('screen') !== 'granted') {
+        // The first look at the screen makes macOS ask and puts the app on its list.
+        await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: 1, height: 1 } }).catch(() => [])
+        throw new Error('macOS has to allow this first: turn on Sir Code in System Settings, Privacy & Security, Screen Recording, then start Sir Code again.')
+      }
+      // Sending another window than the one in front would show the model
+      // something the person did not choose.
       const unknown = 'Which window was in front is not known, so no screenshot was taken.'
-      if (!active?.title && !active?.process) throw new Error(unknown)
+      if (!active?.id && !active?.title && !active?.process) throw new Error(unknown)
       const displays = screen.getAllDisplays()
       const width = Math.max(800, ...displays.map((display) => Math.round(display.size.width * display.scaleFactor)))
       const height = Math.max(600, ...displays.map((display) => Math.round(display.size.height * display.scaleFactor)))
-      const sources = await desktopCapturer.getSources({
-        types: ['window'],
-        thumbnailSize: { width: Math.min(width, 7_680), height: Math.min(height, 4_320) },
-        fetchWindowIcons: false,
+      const captured = await captureFront({
+        active,
+        look: () =>
+          desktopCapturer.getSources({
+            types: ['window'],
+            thumbnailSize: { width: Math.min(width, 7_680), height: Math.min(height, 4_320) },
+            fetchWindowIcons: false,
+          }),
       })
-      if (!sources.length) throw new Error('No application windows were available to capture.')
-      const source = frontSource(sources, active)
+      const { source } = captured
       if (!source) throw new Error(unknown)
-      image = source.thumbnail
+      image = captured.image
       // “electron” is a process name, not a useful application name; the
       // window source usually has the readable title in that case.
       appName = active?.process && !/^electron(\.exe)?$/i.test(active.process) ? active.process : source.name || active?.process || 'Application'
@@ -2410,12 +2446,16 @@ async function screenshotActiveApp() {
     if (!width || !height) throw new Error('The application window could not be captured.')
     const label = appName.replace(/\.exe$/i, '').replace(/[-_]+/g, ' ').trim().slice(0, 80) || 'Application'
     const target = `Screenshot — ${label}`
-    const summary = title && windowKey(title) !== windowKey(label) ? title : 'Application window'
-    const context = [
-      'Screenshot of the application window that was in front when Alt+P was pressed.',
-      `Application: ${label}${title ? `\nWindow: ${title}` : ''}`,
-      `Captured window only (${width}×${height} px), not the full screen.`,
-    ].join('\n')
+    const summary = title && windowKey(title) !== windowKey(label) ? title : picked ? 'Screenshot' : 'Application window'
+    const context = (
+      picked
+        ? ['Screenshot the person chose in the dialog of their desktop.', `${width}×${height} px.`]
+        : [
+            'Screenshot of the application window that was in front when the screenshot shortcut was pressed.',
+            ...(wayland && !title ? [] : [`Application: ${label}${title ? `\nWindow: ${title}` : ''}`]),
+            `Captured window only (${width}×${height} px), not the full screen.`,
+          ]
+    ).join('\n')
     if (!mainWindow || mainWindow.isDestroyed()) throw new Error('The Sir Code window is not open.')
     if (mainWindow.isMinimized()) mainWindow.restore()
     mainWindow.show()
@@ -2430,22 +2470,34 @@ async function screenshotActiveApp() {
   }
 }
 
-// Electron registers Alt, not a particular side of it. That covers the left
-// Alt the shortcut is meant for (and the right one too).
-const registerScreenshotShortcut = () => {
-  let registered = false
-  try {
-    registered = globalShortcut.register('Alt+P', () => void screenshotActiveApp())
-  } catch {
-    registered = false
-  }
-  if (!registered) console.warn('[screenshot] Alt+P could not be registered; another application may own it.')
-}
+const shotShortcut = createShotShortcut({
+  file: path.join(userData, 'screenshot.json'),
+  globalShortcut,
+  take: () => void screenshotActiveApp(),
+  pressed: () => sendToWindow('sircode:shot-pressed'),
+})
+const shotState = () => ({ ...shotShortcut.state(), wayland: isWayland() })
+ipcMain.handle('sircode:shot', (event) => (fromApp(event) ? shotState() : null))
+ipcMain.handle('sircode:shot-save', (event, shortcut) => {
+  if (!fromApp(event)) return null
+  shotShortcut.save(shortcut)
+  return shotState()
+})
+ipcMain.on('sircode:shot-recording', (event, on) => {
+  if (fromApp(event)) shotShortcut.recording(on === true)
+})
 
 // One instance: a second launch focuses the window rather than starting a
 // second file service on the same port.
 if (removal) {
-  void removeData({ kinds: removal, userData, installData, home: app.getPath('home'), workspace: defaultWorkspace(), clearKeys: () => systemKeys.clearAll() }).then((failed) => app.exit(failed.length ? 1 : 0))
+  void removeData({ kinds: removal, userData, installData, home: app.getPath('home'), workspace: defaultWorkspace(), clearKeys: () => systemKeys.clearAll() }).then(async (failed) => {
+    if (process.argv.includes(REMOVE_APP)) {
+      await app.whenReady()
+      const left = await removeProgram({ kind: uninstallKind(), home: app.getPath('home'), trash: (file) => shell.trashItem(file) })
+      if (left) dialog.showErrorBox('Sir Code', left)
+    }
+    app.exit(failed.length ? 1 : 0)
+  })
 } else if (!app.requestSingleInstanceLock() || process.argv.includes(QUIT)) {
   app.quit()
 } else {
@@ -2455,10 +2507,14 @@ if (removal) {
       // An installer asked for it; a waiting update must not start beside it.
       updates?.skip()
       app.quit()
-    } else if (!argv.includes(HIDDEN)) showWindow()
+    } else if (argv.includes(SHOT)) void screenshotActiveApp()
+    else if (!argv.includes(HIDDEN)) showWindow()
   })
 
   app.whenReady().then(async () => {
+    if (await moveToApplications()) return
+    if (PACKED && process.platform !== 'win32') process.env.PATH = joinPaths(await shellPath(), process.env.PATH)
+    if (process.env.APPIMAGE) addToMenu({ file: process.env.APPIMAGE, icon: APP_ICON, dataHome: dataHomeOf(app.getPath('home')), log: console.warn })
     workspace = workspace || defaultWorkspace()
     registerWithWindows({ app, shell, icon: PACKED ? process.execPath : APP_ICON.replace(/png$/, 'ico'), main: PACKED ? '' : path.join(here, 'main.mjs'), cwd: PACKED ? path.dirname(process.execPath) : projectRoot, log: (line) => console.warn(line) })
     keySession(session.defaultSession, await ensureLocalKey())
@@ -2480,11 +2536,12 @@ if (removal) {
     Menu.setApplicationMenu(menu(window))
     window.setTitle(`Sir Code — ${path.basename(workspace)}`)
     console.log(`[files] workspace: ${workspace}`)
-    registerScreenshotShortcut()
+    shotShortcut.start()
     void openUpdates()
     void moveFileKeys()
     phone ??= openPhone()
     phone.catch((error) => console.warn('[phone] could not start:', error instanceof Error ? error.message : error))
+    chatSync().catch((error) => console.warn('[sync] could not start:', error instanceof Error ? error.message : error))
 
     app.on('activate', () => showWindow())
   }).catch((error) => {

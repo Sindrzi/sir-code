@@ -5,6 +5,7 @@ import { Button, Input, Spinner } from '../components/ui'
 import { platform } from '../lib/platform'
 import type { Link } from './link'
 import { pair, parsePairingLink } from './pairing'
+import { phoneName } from './phoneName'
 import { writeComputer, type Saved } from './store'
 
 /** A full page with one thing to do. */
@@ -20,21 +21,12 @@ export function Page({ icon, title, children }: { icon: ReactNode; title: string
   )
 }
 
-/** What the computer calls this phone in its list. */
-export function phoneName(agent: string): string {
-  if (/iPhone/.test(agent)) return 'iPhone'
-  if (/iPad/.test(agent)) return 'iPad'
-  // "K" is what a browser says instead of the model.
-  const model = /Android [^;)]*; ([^;)]+)/.exec(agent)?.[1].replace(/ Build\/.*/, '').trim()
-  return model && model !== 'K' && model !== 'wv' ? model.slice(0, 60) : /Android/.test(agent) ? 'Android phone' : 'Phone'
-}
-
 type Step = { at: 'start' } | { at: 'link' } | { at: 'working' } | { at: 'digits'; digits: string }
 
 const text = 'mt-2 text-[14px] leading-relaxed text-muted'
 const wide = 'h-12 w-full text-[15px]'
 
-export function PairScreen({ onPaired }: { onPaired: (saved: Saved, link: Link) => void }) {
+export function PairScreen({ onPaired, onBack }: { onPaired: (saved: Saved, link: Link) => void; onBack: () => void }) {
   const [step, setStep] = useState<Step>({ at: 'start' })
   const [pasted, setPasted] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -159,6 +151,9 @@ export function PairScreen({ onPaired }: { onPaired: (saved: Saved, link: Link) 
         )}
         <Button variant={scanCode ? 'secondary' : 'primary'} className={wide} onClick={() => (setError(null), setStep({ at: 'link' }))}>
           Paste the link
+        </Button>
+        <Button variant="ghost" className={wide} onClick={onBack}>
+          Back
         </Button>
       </div>
     </Page>

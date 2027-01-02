@@ -8,7 +8,7 @@ import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState
 import { useNavigate } from 'react-router'
 
 import { useConversations, useModels, useProjects, useSearchHistory } from '../lib/api'
-import { isPhone } from '../lib/platform'
+import { byComputer } from '../lib/platform'
 import { cx } from '../lib/cx'
 import { desktop, type ArtifactInfo } from '../lib/desktop'
 import { ITEMS as PLUGINS } from '../lib/pluginCatalog'
@@ -95,7 +95,7 @@ function Palette({ onClose }: { onClose: () => void }) {
       { kind: 'action', id: 'new-project', title: 'New project', href: NEW_PROJECT },
       { kind: 'action', id: 'projects', title: 'All projects', href: '/projects' },
       { kind: 'action', id: 'settings', title: 'Open settings', href: '/settings' },
-      ...(isPhone() ? [] : [{ kind: 'action' as const, id: 'providers', title: 'Connect a provider', href: '/settings?tab=providers' }]),
+      ...(byComputer() ? [] : [{ kind: 'action' as const, id: 'providers', title: 'Connect a provider', href: '/settings?tab=providers' }]),
     ]
     const grouped = buildPalette({
       query,

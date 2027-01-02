@@ -43,6 +43,11 @@ export function toToolCall(raw: { id?: string; function?: { name?: string; argum
 export const notRun = (calls: ToolCall[]): ToolCall[] =>
   calls.map((call) => ({ ...call, status: 'error', error: 'Not run: the answer reached its longest length before it was finished. Do it in smaller steps.' }))
 
+/** The ways in which servers say that a request does not fit the model's window. */
+const TOO_LONG = /context[ _-]?(?:length|window|size|limit)|maximum context|(?:prompt|input|request|messages?) (?:is |are |was )?too (?:long|large)|too many (?:input |prompt )?tokens|reduce the length/i
+export const isTooLong = (code: string | undefined, message: string | undefined): boolean => TOO_LONG.test(code ?? '') || TOO_LONG.test(message ?? '')
+export const contextFull = (name = 'the model', detail = ''): AiError => new AiError('context_full', `This chat has filled what ${name} can read at once. Use /compact, or start a new chat.${detail ? ` (${detail})` : ''}`, 400)
+
 const CONTINUE = 'Write "continue" to go on from there.'
 /** Such an answer without a call ends the reply. `said`: it has text, which is kept. */
 export function cutOff(name = 'The model', said: boolean, longest?: number): AiError {

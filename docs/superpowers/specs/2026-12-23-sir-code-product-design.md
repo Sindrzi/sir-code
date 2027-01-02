@@ -1,6 +1,8 @@
 # Sir Code dla innych: konta, plany, kredyty i kolejność części
 
 Status: **zatwierdzony 23 grudnia 2026**. Ceny są propozycją do policzenia po pomiarze.
+Plany, kredyty i ceny VM zastąpił 1 stycznia 2027 projekt
+`2027-01-01-subscription-design.md`.
 
 ## Po co
 

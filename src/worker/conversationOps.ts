@@ -59,8 +59,8 @@ export async function duplicateConversation(env: Env, db: D1Database, owner: str
   const statements = [
     db
       .prepare(
-        `INSERT INTO conversations (id, owner_sub, title, model, created_at, updated_at, project_id, workdir, pinned, titled, summary, summary_up_to, tokens, cost, imported_at, imported_from, approvals, effort)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?, 0, 0, ?, ?, ?, ?)`,
+        `INSERT INTO conversations (id, owner_sub, title, model, created_at, updated_at, project_id, workdir, pinned, titled, summary, summary_up_to, tokens, cost, imported_at, imported_from, approvals, effort, kind)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?, 0, 0, ?, ?, ?, ?, ?)`,
       )
       .bind(
         nextId,
@@ -78,6 +78,7 @@ export async function duplicateConversation(env: Env, db: D1Database, owner: str
         row.imported_from ?? '',
         row.imported_at ? 'ask' : '',
         row.effort ?? '',
+        row.kind ?? '',
       ),
     db
       .prepare(`INSERT INTO chat_pictures (owner_sub, conversation_id, picture_id, part, media_type, data) SELECT owner_sub, ?, picture_id, part, media_type, data FROM chat_pictures WHERE owner_sub = ? AND conversation_id = ?`)
@@ -210,6 +211,7 @@ export const chatRows = (db: D1Database, owner: string, conversationId: string):
   db.prepare(`DELETE FROM side_usage WHERE owner_sub = ? AND conversation_id = ?`).bind(owner, conversationId),
   db.prepare(`DELETE FROM messages WHERE owner_sub = ? AND conversation_id = ?`).bind(owner, conversationId),
   db.prepare(`DELETE FROM reply_drafts WHERE owner_sub = ? AND conversation_id = ?`).bind(owner, conversationId),
+  db.prepare(`DELETE FROM claude_turns WHERE owner_sub = ? AND conversation_id = ?`).bind(owner, conversationId),
   db.prepare(`DELETE FROM conversation_marks WHERE owner_sub = ? AND conversation_id = ?`).bind(owner, conversationId),
   db.prepare(`DELETE FROM prompt_queue WHERE owner_sub = ? AND conversation_id = ?`).bind(owner, conversationId),
   db.prepare(`DELETE FROM turn_steering WHERE owner_sub = ? AND conversation_id = ?`).bind(owner, conversationId),

@@ -5,21 +5,17 @@
 // files that hold keys are neither listed nor read.
 
 import { createWriteStream } from 'node:fs'
-import { mkdir, open, readFile, readdir, realpath, rename, rm, stat } from 'node:fs/promises'
+import { mkdir, open, readFile, readdir, realpath, rename, rm, stat, utimes } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
 import path from 'node:path'
 import { Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 
-import { fuzzyScore, holdsPrivateKey, ignoreRules, isIgnored, isSecret } from './mention-rules.mjs'
+import { fileFacts } from './fileFacts.mjs'
+import { fuzzyScore, holdsPrivateKey, ignoreRules, isIgnored, isSecret, safeName, SKIPPED } from './mention-rules.mjs'
 import { fullPath, shownPath } from './resolvePaths.mjs'
 import { chatOfFile, chatPlace } from '../src/shared/chatPlace.ts'
 
-/** Folders that only hold downloaded or generated files. */
-const SKIPPED = new Set([
-  'node_modules', '.git', '.hg', '.svn', '.cache', 'dist', 'build', 'out', 'target', '.next', '.nuxt', '.svelte-kit', '.turbo',
-  'coverage', '__pycache__', '.venv', 'venv', '.wrangler', '.sircode', '.quill', '$recycle.bin', 'system volume information',
-])
 const UPLOADS = '.sircode/attachments'
 const MAX_UPLOAD = 200 * 1024 * 1024
 /** Text read from one file; the note for the model cuts further. */
@@ -36,16 +32,6 @@ export function insideRoot(root, relative, p = path) {
   const target = p.resolve(root, relative)
   const rel = p.relative(root, target)
   return rel === '..' || rel.startsWith(`..${p.sep}`) || p.isAbsolute(rel) ? null : target
-}
-
-/** A file name every system accepts, without any folder in front of it. */
-export function safeName(name) {
-  const base = String(name ?? '').replace(/^[a-z]:(?=[\\/])/i, '').split(/[\\/]/).pop() ?? ''
-  let clean = base.replace(/[<>:"|?*\u0000-\u001f]/g, '_').replace(/[. ]+$/, '').trim()
-  if (/^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(clean)) clean = `_${clean}`
-  if (!clean) return 'file'
-  const extension = path.extname(clean).slice(0, 20)
-  return `${clean.slice(0, clean.length - path.extname(clean).length).slice(0, 100)}${extension}`
 }
 
 /**
@@ -130,6 +116,13 @@ export function createMentionRoutes({ defaultRoot, home, allowed, listArtifacts,
   const rootOf = (value) => {
     const root = typeof value === 'string' && value.trim() ? path.resolve(value.trim()) : defaultRoot
     return allowed.has(root) ? root : null
+  }
+
+  /** In Chat mode the folder of the chat itself stands for the root (`own` is the chat). */
+  const rootFor = (input) => {
+    if (input?.own === undefined) return rootOf(input?.root)
+    const place = chatPlace(input.own)
+    return place && path.join(defaultRoot, place)
   }
 
   const search = async ({ root, q, limit }) => {
@@ -234,7 +227,7 @@ export function createMentionRoutes({ defaultRoot, home, allowed, listArtifacts,
     if (!info.isFile()) return { error: 'It is not a file.' }
     const mediaType = mimeFor(file).split(';')[0]
     const url = previewUrl(file)
-    const found = { ...about, mediaType, url, downloadUrl: `${url}?download=1` }
+    const found = { ...about, mediaType, url, downloadUrl: `${url}?download=1`, facts: await fileFacts(file, info) }
     if (mediaType.startsWith('image/') && mediaType !== 'image/svg+xml') {
       const wanted = input.image === true && MODEL_IMAGES.has(mediaType) && info.size <= MAX_IMAGE
       return { type: 'image', ...found, ...(wanted ? { dataUrl: `data:${mediaType};base64,${(await readFile(file)).toString('base64')}` } : {}) }
@@ -255,7 +248,7 @@ export function createMentionRoutes({ defaultRoot, home, allowed, listArtifacts,
   }
 
   /** Saves an uploaded body under a free name in the chat's folder. */
-  const upload = async (req, root, rawName, chat) => {
+  const upload = async (req, root, rawName, chat, modified) => {
     const name = safeName(rawName)
     if (isSecret(name)) return { error: REFUSED }
     const place = chatPlace(chat)
@@ -279,7 +272,10 @@ export function createMentionRoutes({ defaultRoot, home, allowed, listArtifacts,
           // Creating the name first fails when it is taken, so two uploads never collide.
           await (await open(target, 'wx')).close()
           await rename(partial, target)
-          return { path: slashes(target), name: path.basename(target), bytes, mediaType: mimeFor(target).split(';')[0], url: previewUrl(target) }
+          // The copy keeps the date of the person's file.
+          const at = Number(modified)
+          if (at > 0 && at <= Date.now()) await utimes(target, new Date(), new Date(at)).catch(() => {})
+          return { path: slashes(target), name: path.basename(target), bytes, mediaType: mimeFor(target).split(';')[0], url: previewUrl(target), facts: await fileFacts(target, await stat(target)) }
         } catch (error) {
           if (error?.code !== 'EEXIST') throw error
         }
@@ -297,7 +293,7 @@ export function createMentionRoutes({ defaultRoot, home, allowed, listArtifacts,
     if (address.pathname === '/mentions/upload') {
       // A folder the app has not opened is not written to; the workspace is.
       const root = rootOf(address.searchParams.get('root')) ?? defaultRoot
-      return respond(res, 200, await upload(req, root, address.searchParams.get('name'), address.searchParams.get('chat')))
+      return respond(res, 200, await upload(req, root, address.searchParams.get('name'), address.searchParams.get('chat'), address.searchParams.get('modified')))
     }
     if (address.pathname !== '/mentions') return respond(res, 404, { error: 'Not found.' })
     let raw = ''
@@ -311,7 +307,7 @@ export function createMentionRoutes({ defaultRoot, home, allowed, listArtifacts,
     } catch {
       return respond(res, 400, { error: 'Invalid JSON.' })
     }
-    const root = rootOf(input?.root)
+    const root = rootFor(input)
     if (!root) return respond(res, 200, { error: NOT_OPEN })
     try {
       return respond(res, 200, input.action === 'search' ? await search({ ...input, root }) : await read({ ...input, root }))
